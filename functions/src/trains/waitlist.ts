@@ -16,6 +16,7 @@ import {
   cnfLabel,
   inventoryFromSnap,
   loadTrain,
+  sellableCapacity,
   takeBerth,
   trainInventoryId,
   wlPrefixOf,
@@ -92,7 +93,7 @@ export function promoteQueue(inv: TrainInventoryState, cls: TrainClass, racLimit
 
   // 1. RAC passengers get freed berths, in queue order.
   for (const e of entries) {
-    if (inv.booked >= inv.capacity) break;
+    if (inv.booked >= sellableCapacity(inv)) break;
     if (e.p.allocation!.status !== "RAC") continue;
     const b = takeBerth(inv, cls);
     inv.booked++;
@@ -103,7 +104,7 @@ export function promoteQueue(inv: TrainInventoryState, cls: TrainClass, racLimit
   // 2. Waitlisted passengers take any berth still free, then RAC places.
   for (const e of entries) {
     if (e.p.allocation!.status !== "WL") continue;
-    if (inv.booked < inv.capacity) {
+    if (inv.booked < sellableCapacity(inv)) {
       const b = takeBerth(inv, cls);
       inv.booked++;
       inv.wl = Math.max(0, inv.wl - 1);

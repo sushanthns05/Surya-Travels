@@ -530,3 +530,56 @@ describe("UPI payments awaiting admin approval", () => {
     expect(b.passengers[0].allocation.status).toBe("CNF");
   });
 });
+
+describe("Blocked berths and counter bookings", () => {
+  it("holds berths back from online sale, sells them at the counter, and releases them to RAC first", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "KAWR", date: addDays(DATE, 7) });
+    const t = s.results.find((r) => r.classes.some((c) => c.classCode === "SL"))!;
+    const invId = `${t.trainId}_${t.startDate}_SL`;
+    await db().collection("trainInventory").doc(invId).set({ trainId: t.trainId, startDate: t.startDate, classCode: "SL", quota: "GN", capacity: 3, booked: 0, rac: 0, wl: 0, nextBerthSeq: 0 });
+    const ops = ctx("ops-c", "ops_admin");
+
+    const r = await call<{ results: { blocked: number }[] }>(adminOps, ops, "setBlockedBerths", { trainId: t.trainId, classCode: "SL", fromDate: t.startDate, toDate: t.startDate, blocked: 2, reason: "Counter quota" });
+    expect(r.results[0].blocked).toBe(2);
+    const after = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "KAWR", date: addDays(DATE, 7) });
+    expect(after.results.find((x) => x.trainId === t.trainId)!.classes.find((c) => c.classCode === "SL")).toMatchObject({ status: "AVAILABLE", count: 1 });
+
+    // Online: one berth left, then RAC.
+    const online = async (uid: string) => {
+      const c = await call<{ bookingId: string }>(customerOps, ctx(uid), "createBooking", {
+        mode: "train", trainId: t.trainId, date: t.journeyDate, from: t.from, to: t.to, classCode: "SL",
+        passengers: [{ name: `Online ${uid.slice(2).toUpperCase()}`, age: 33, gender: "M" }], contact, idempotencyKey: key(),
+      });
+      await call(paymentOps, ctx(uid), "completeDemoPayment", { bookingId: c.bookingId, outcome: "success" });
+      return c.bookingId;
+    };
+    await online("u-on");
+    const racBooking = await online("u-rac");
+    const label = async (id: string) => (await db().collection("bookings").doc(id).get()).data()!.passengers[0].allocation.label as string;
+    expect(await label(racBooking)).toBe("RAC 1");
+
+    // Counter sale from the blocked berths: confirmed, no convenience fee, paid.
+    const quote = await call<{ fare: { convenienceFeePaise: number; totalPaise: number } }>(adminOps, ops, "counterQuote", { trainId: t.trainId, classCode: "SL", from: t.from, to: t.to, date: t.journeyDate, passengers: [{ age: 50 }] });
+    expect(quote.fare.convenienceFeePaise).toBe(0);
+    await expectCode(call(adminOps, ctx("sup", "support"), "createCounterBooking", { booking: { mode: "train", trainId: t.trainId, date: t.journeyDate, from: t.from, to: t.to, classCode: "SL", passengers: [{ name: "Walk In", age: 50, gender: "F" }], contact, idempotencyKey: key() }, method: "CASH" }), "permission-denied");
+    const counter = await call<{ bookingId: string; reference: string; fare: { totalPaise: number }; passengers: { allocation: { label: string } }[] }>(adminOps, ops, "createCounterBooking", {
+      booking: { mode: "train", trainId: t.trainId, date: t.journeyDate, from: t.from, to: t.to, classCode: "SL", passengers: [{ name: "Walk In", age: 50, gender: "F" }], contact: { phone: "9876501234", email: "walkin@example.com" }, idempotencyKey: key() },
+      method: "CASH",
+      useBlocked: true,
+    });
+    expect(counter.passengers[0].allocation.label).toMatch(/^CNF/);
+    expect(counter.fare.totalPaise).toBe(quote.fare.totalPaise);
+    const cb = (await db().collection("bookings").doc(counter.bookingId).get()).data()!;
+    expect(cb).toMatchObject({ status: "CONFIRMED", paymentStatus: "PAID", channel: "COUNTER" });
+    let inv = (await db().collection("trainInventory").doc(invId).get()).data()!;
+    expect(inv).toMatchObject({ booked: 2, blocked: 1, rac: 1 });
+    const lookup = await call<{ status: string }>(publicOps, ctx(null), "lookupBooking", { reference: counter.reference, contact: "9876501234" });
+    expect(lookup.status).toBe("CONFIRMED");
+
+    // Releasing the last blocked berth confirms the RAC passenger.
+    await call(adminOps, ops, "setBlockedBerths", { trainId: t.trainId, classCode: "SL", fromDate: t.startDate, toDate: t.startDate, blocked: 0, reason: "Release counter quota" });
+    expect(await label(racBooking)).toMatch(/^CNF/);
+    inv = (await db().collection("trainInventory").doc(invId).get()).data()!;
+    expect(inv).toMatchObject({ booked: 3, blocked: 0, rac: 0 });
+  });
+});

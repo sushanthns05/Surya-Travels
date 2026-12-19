@@ -52,7 +52,12 @@ export interface TrainInventoryState {
   freeBerths?: Berth[];
   /** Order in which RAC/WL passengers joined the queue (first come, first promoted). */
   nextQueueSeq?: number;
+  /** Berths held back by Surya Travels (staff, emergency, counter quota): not sold online. */
+  blocked?: number;
 }
+
+/** Berths that can still be confirmed: capacity minus berths held back. */
+export const sellableCapacity = (inv: Pick<TrainInventoryState, "capacity" | "blocked">) => Math.max(0, inv.capacity - (inv.blocked ?? 0));
 
 export interface Berth {
   coach: string;
@@ -102,6 +107,7 @@ export function inventoryFromSnap(
       nextBerthSeq: d.nextBerthSeq ?? d.booked ?? 0,
       freeBerths: Array.isArray(d.freeBerths) ? d.freeBerths : [],
       nextQueueSeq: d.nextQueueSeq ?? 0,
+      blocked: d.blocked ?? 0,
       capacity: d.capacity ?? capacity,
       bookingOpen: scheduleOpen && d.bookingOpen !== false,
       exists: true,
@@ -116,7 +122,7 @@ export function inventoryFromSnap(
 
 export function availabilityOf(inv: TrainInventoryState, cls: TrainClass): { status: AvailabilityStatus; count: number } {
   if (!inv.bookingOpen) return { status: "BOOKING_CLOSED", count: 0 };
-  const free = inv.capacity - inv.booked;
+  const free = sellableCapacity(inv) - inv.booked;
   if (free > 0) return { status: "AVAILABLE", count: free };
   if (inv.rac < racLimitOf(inv, cls)) return { status: "RAC", count: inv.rac + 1 };
   if (inv.wl < wlLimitOf(inv)) return { status: "WAITLIST", count: inv.wl + 1 };
@@ -324,7 +330,7 @@ export function allocatePassengers(inv: TrainInventoryState, cls: TrainClass, ag
   const wlPrefix = wlPrefixOf(inv);
   return ages.map((age) => {
     if (age < childFreeAge) return { status: "CHILD_NO_BERTH", label: "Child – no berth" };
-    if (inv.booked < inv.capacity) {
+    if (inv.booked < sellableCapacity(inv)) {
       inv.booked++;
       const b = takeBerth(inv, cls);
       const label = cnfLabel(b);

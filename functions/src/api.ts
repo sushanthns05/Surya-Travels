@@ -9,6 +9,7 @@ import { fail } from "./lib/errors";
 import { demoPaymentsEnabled, getSettings, paymentMode } from "./lib/settings";
 import {
   dateSchema,
+  trainBookingInputSchema,
   trainClassSchema,
   bookingInputSchema,
   couponCodeSchema,
@@ -24,7 +25,7 @@ import { lookupRailwayPnr } from "./providers/authorized/FutureAuthorizedTrainPr
 import { releaseHold } from "./buses/service";
 import { findTrains, getRunningStatus, reportTrainDelay } from "./trains/tracking";
 import { findBuses, getBusRunningStatus, reportBusDelay } from "./buses/tracking";
-import { cancelBooking, createBooking, lookupBooking, quoteBooking, quoteCancellation } from "./bookings/service";
+import { cancelBooking, createBooking, createCounterBooking, lookupBooking, quoteBooking, quoteCancellation } from "./bookings/service";
 import { adminRefundAction, checkRefundStatus, completeDemoPayment, createPaymentOrder, reviewUpiPayment, submitUpiPayment, verifyPayment } from "./payments/service";
 import { bootstrapSuperAdmin, ensureUserProfile, setUserDisabled, setUserRole } from "./auth/service";
 import * as admin from "./admin/service";
@@ -32,7 +33,8 @@ import * as S from "./admin/schemas";
 import { seedDemoCatalog } from "./admin/seed";
 import { writeAuditAsync } from "./lib/audit";
 import { getLiveActivity } from "./stats/activity";
-import { getTrainChart, updateTrainPassenger } from "./trains/chart";
+import { findTrainByNumber, getTrainChart, updateTrainPassenger } from "./trains/chart";
+import { setBlockedBerths } from "./trains/blocking";
 import { deleteStation, listAllStations, listCustomStations, stationInputSchema, upsertStation } from "./stations/service";
 
 const stationCode = z.string().trim().toUpperCase().refine((c) => !!getStation(c), "Unknown station");
@@ -318,6 +320,38 @@ export const adminOps: OpMap = {
       .refine((q) => q.trainId || q.trainNumber, "Choose a train"),
     access: ALL_ADMINS,
     handler: (_ctx, q) => getTrainChart(q),
+  }),
+  findTrainByNumber: op({
+    schema: z.object({ number: z.string().trim().regex(/^\d{4,6}$/, "Enter a train number") }),
+    access: ALL_ADMINS,
+    handler: (_ctx, q) => findTrainByNumber(q.number),
+  }),
+  setBlockedBerths: op({
+    schema: z.object({
+      trainId: docId,
+      classCode: trainClassSchema,
+      fromDate: dateSchema,
+      toDate: dateSchema,
+      blocked: z.number().int().min(0).max(1000),
+      reason: z.string().trim().min(3).max(300),
+    }),
+    access: OPS,
+    handler: (ctx, q) => setBlockedBerths(ctx, q),
+  }),
+  counterQuote: op({
+    schema: z.object({ trainId: docId, classCode: trainClassSchema, quota: z.enum(["GN", "TQ"]).default("GN"), from: stationCode, to: stationCode, date: dateSchema, passengers: z.array(z.object({ age: z.number().int().min(1).max(120) })).min(1).max(6) }),
+    access: OPS,
+    handler: (ctx, q) => quoteBooking(ctx, { mode: "train", ...q } as never, { counter: true }),
+  }),
+  createCounterBooking: op({
+    schema: z.object({
+      booking: trainBookingInputSchema,
+      method: z.enum(["CASH", "UPI", "CARD"]),
+      paymentReference: z.string().trim().max(40).optional(),
+      useBlocked: z.boolean().optional(),
+    }),
+    access: OPS,
+    handler: (ctx, q) => createCounterBooking(ctx, q),
   }),
   updateTrainPassenger: op({
     schema: z.object({

@@ -80,7 +80,7 @@ export interface BookingDoc {
   holdId: string | null;
   inventoryReserved: boolean;
   /** "demo" only on bookings made before launch. */
-  paymentMode: "upi" | "razorpay" | "demo";
+  paymentMode: "upi" | "razorpay" | "demo" | "upi_direct" | "counter";
   expiresAt: number;
   idempotencyKey: string;
   payment?: { provider: string; orderId: string | null; paymentId: string; paidAt: number } | null;
@@ -171,8 +171,10 @@ export interface QuoteInput {
 }
 
 /** Server-side price quote (with optional coupon). The client never supplies amounts. */
-export async function quoteBooking(ctx: CallContext, input: QuoteInput) {
-  const { fees, smartFare: smartRules } = await getSettings();
+export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { counter?: boolean } = {}) {
+  const settings = await getSettings();
+  const smartRules = settings.smartFare;
+  const fees = opts.counter ? { ...settings.fees, convenienceFeeFlatRupees: 0, convenienceFeePercent: 0 } : settings.fees;
   let basePaise = 0;
   let label = "Base fare";
   if (input.mode === "train") {
@@ -259,12 +261,101 @@ export async function createBooking(
   return result;
 }
 
+export interface CounterBookingInput {
+  booking: TrainBookingInput;
+  method: "CASH" | "UPI" | "CARD";
+  /** UTR for UPI, card slip number for cards; optional for cash. */
+  paymentReference?: string;
+  useBlocked?: boolean;
+}
+
+/**
+ * Books a train ticket sold at a Surya Travels counter: payment was collected by staff, so the booking is created
+ * already CONFIRMED (no convenience fee). Seats come from normal inventory, or from blocked berths when asked.
+ * The ticket is linked to the customer's account when one exists with the booking email.
+ */
+export async function createCounterBooking(ctx: CallContext, input: CounterBookingInput) {
+  const staff = ctx.uid!;
+  const bookingRef = db().collection("bookings").doc(idempotentId(staff, input.booking.idempotencyKey));
+  const ref = (input.paymentReference ?? "").trim();
+  if (input.method === "UPI" && !/^\d{12}$/.test(ref)) fail("invalid-argument", "Enter the 12-digit UPI reference (UTR) of the customer's payment.");
+  if (input.method === "CARD" && ref.length < 4) fail("invalid-argument", "Enter the card slip or approval number.");
+  if (input.method === "UPI") {
+    const dup = await db().collection("payments").where("utr", "==", ref).limit(1).get();
+    if (!dup.empty) fail("already-exists", "This UTR has already been used for another booking.");
+  }
+  if (!input.booking.passengers.some((p) => p.age >= MIN_LEAD_ADULT_AGE)) fail("invalid-argument", `At least one passenger must be ${MIN_LEAD_ADULT_AGE} years or older.`);
+  const owner = await db().collection("users").where("email", "==", input.booking.contact.email.toLowerCase()).limit(1).get();
+  const uid = owner.empty ? `counter:${staff}` : owner.docs[0].id;
+
+  const result = await db().runTransaction(async (tx) => {
+    const existing = await tx.get(bookingRef);
+    if (existing.exists) {
+      const d = existing.data() as BookingDoc;
+      return { bookingId: existing.id, reference: d.reference, b: d, existing: true };
+    }
+    const doc = await buildTrainBooking(tx, { ...ctx, uid }, { ...input.booking, couponCode: undefined }, { counter: true, useBlocked: input.useBlocked });
+    const reference = bookingReference("train");
+    const paymentId = input.method === "UPI" ? `upi_${ref}` : `COUNTER-${input.method}-${reference}`;
+    const b: BookingDoc = {
+      ...doc,
+      reference,
+      uid,
+      mode: "train",
+      status: "CONFIRMED",
+      paymentStatus: "PAID",
+      contact: input.booking.contact,
+      paymentMode: "counter",
+      expiresAt: ctx.now,
+      idempotencyKey: input.booking.idempotencyKey,
+      payment: { provider: "counter", orderId: null, paymentId, paidAt: ctx.now },
+      cancellation: null,
+      refund: null,
+      providerRef: null,
+    };
+    tx.set(bookingRef, { ...b, channel: "COUNTER", soldBy: staff, counterPayment: { method: input.method, reference: ref || null }, createdAt: FieldValue.serverTimestamp(), confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    tx.set(db().collection("payments").doc(`counter_${bookingRef.id}`), {
+      bookingId: bookingRef.id,
+      reference,
+      uid,
+      provider: "counter",
+      orderId: null,
+      paymentId,
+      method: input.method.toLowerCase(),
+      ...(input.method === "UPI" ? { utr: ref } : {}),
+      amountPaise: b.fare.totalPaise,
+      currency: "INR",
+      isDemo: false,
+      status: "CAPTURED",
+      collectedBy: staff,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    writeAudit(ctx, { action: "booking.counter.create", entityType: "booking", entityId: bookingRef.id, after: { reference, amountPaise: b.fare.totalPaise, method: input.method, paymentReference: ref || null, useBlocked: !!input.useBlocked } }, tx);
+    return { bookingId: bookingRef.id, reference, b, existing: false };
+  });
+
+  if (!result.existing) {
+    const b = result.b;
+    await sendBookingConfirmation({ id: result.bookingId, uid: b.uid, reference: b.reference, mode: "train", isDemo: false, contact: b.contact, summary: summarize(b) });
+    const j = b.journey as Record<string, unknown>;
+    await recordBookingActivity({ mode: "train", from: String(j.fromName), to: String(j.toName), service: `${j.trainNumber} ${j.trainName}`, travellers: b.passengers.length, at: ctx.now });
+  }
+  return {
+    bookingId: result.bookingId,
+    reference: result.reference,
+    existing: result.existing,
+    fare: result.b.fare,
+    passengers: result.b.passengers.map((p) => ({ name: p.name, allocation: (p as { allocation?: PassengerAllocation }).allocation ?? null })),
+  };
+}
+
 type BuiltBooking = Omit<
   BookingDoc,
   "reference" | "uid" | "mode" | "status" | "paymentStatus" | "contact" | "paymentMode" | "expiresAt" | "idempotencyKey"
 >;
 
-async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: TrainBookingInput): Promise<BuiltBooking> {
+/** counter: sold by Surya staff (no convenience fee); useBlocked: confirm from berths held back for the counter. */
+async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: TrainBookingInput, opts: { counter?: boolean; useBlocked?: boolean } = {}): Promise<BuiltBooking> {
   const { fees, smartFare: smartRules } = await getSettings();
   const train = await loadTrain(input.trainId, tx);
   if (!train.active) fail("failed-precondition", "This train is not accepting bookings.");
@@ -296,6 +387,10 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     const ev = evaluateCoupon(coupon.coupon, { mode: "train", basePaise: pricing.basePaise, now: ctx.now, userRedemptions: coupon.userCount });
     if (!ev.ok) fail("failed-precondition", ev.reason ?? "Coupon is not valid.");
     discount = ev.discountPaise;
+  }
+  if (opts.useBlocked && quota === "GN") {
+    const need = input.passengers.filter((p) => p.age >= CHILD_FREE_AGE).length;
+    inv.blocked = Math.max(0, (inv.blocked ?? 0) - Math.min(inv.blocked ?? 0, need));
   }
   const allocations = allocatePassengers(inv, input.classCode, input.passengers.map((p) => p.age), CHILD_FREE_AGE);
   if (times.departureEpoch - ctx.now <= CHART_LEAD_MS && allocations.some((a) => a.status === "WL"))
@@ -334,7 +429,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     passengers: input.passengers.map((p, i) => ({ ...p, seatId: undefined, allocation: allocations[i] })),
     fare: computeTotals(
       pricing.basePaise,
-      fees,
+      opts.counter ? { ...fees, convenienceFeeFlatRupees: 0, convenienceFeePercent: 0 } : fees,
       discount,
       coupon && discount > 0 ? coupon.coupon!.code : null,
       pricing.label,
@@ -362,6 +457,7 @@ function writeTrainInventory(tx: Transaction, ref: DocumentReference, trainId: s
       nextBerthSeq: inv.nextBerthSeq,
       freeBerths: inv.freeBerths ?? [],
       nextQueueSeq: inv.nextQueueSeq ?? 0,
+      blocked: inv.blocked ?? 0,
       simulated: true,
       updatedAt: FieldValue.serverTimestamp(),
     },
@@ -493,7 +589,7 @@ async function planRelease(tx: Transaction, bookingId: string, b: BookingDoc, no
 // ───────────── payment finalisation ─────────────
 
 export interface VerifiedPayment {
-  provider: "demo" | "razorpay" | "upi_direct";
+  provider: "demo" | "razorpay" | "upi_direct" | "counter";
   orderId: string | null;
   paymentId: string;
   amountPaise: number;

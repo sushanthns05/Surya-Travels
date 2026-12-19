@@ -68,7 +68,7 @@ export async function getTrainChart(q: { trainId?: string; trainNumber?: string;
   const inventory = invs.docs
     .map((d) => {
       const v = d.data();
-      return { classCode: v.classCode as TrainClass, quota: (v.quota ?? "GN") as Quota, capacity: v.capacity ?? 0, booked: v.booked ?? 0, rac: v.rac ?? 0, wl: v.wl ?? 0, freeBerths: (v.freeBerths ?? []) as Berth[] };
+      return { classCode: v.classCode as TrainClass, quota: (v.quota ?? "GN") as Quota, capacity: v.capacity ?? 0, booked: v.booked ?? 0, rac: v.rac ?? 0, wl: v.wl ?? 0, blocked: (v.blocked ?? 0) as number, blockedReason: (v.blockedReason ?? null) as string | null, freeBerths: (v.freeBerths ?? []) as Berth[] };
     })
     .sort((a, b) => TRAIN_CLASSES.indexOf(a.classCode) - TRAIN_CLASSES.indexOf(b.classCode) || a.quota.localeCompare(b.quota));
   return { train, startDate: q.startDate, inventory, passengers };
@@ -181,4 +181,20 @@ export async function updateTrainPassenger(ctx: CallContext, input: PassengerEdi
     );
     return { ok: true, allocation: next.allocation ?? null };
   });
+}
+
+/** Train lookup by number for admin forms: stops, classes and running days. */
+export async function findTrainByNumber(number: string) {
+  const t = await findTrainId({ trainNumber: number });
+  const s = await db().collection("trains").doc(t.id).get();
+  const d = s.data()!;
+  return {
+    id: t.id,
+    number: d.number as string,
+    name: d.name as string,
+    runningDays: d.runningDays as number[],
+    serviceStartDate: (d.serviceStartDate as string | undefined) ?? null,
+    classes: TRAIN_CLASSES.filter((c) => d.classes?.[c]).map((c) => ({ classCode: c, capacity: d.classes[c].capacity as number })),
+    stops: (d.stops as { code: string; name?: string; departure?: string | null; arrival?: string | null; day?: number }[]).map((x) => ({ code: x.code, name: x.name ?? x.code, departure: x.departure ?? null, arrival: x.arrival ?? null, day: x.day ?? 1 })),
+  };
 }

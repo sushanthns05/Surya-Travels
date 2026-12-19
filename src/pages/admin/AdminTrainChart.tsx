@@ -28,8 +28,9 @@ interface ChartRow {
   gender: "M" | "F" | "O";
   allocation: Allocation | null;
 }
-interface Inventory { classCode: TrainClass; quota: "GN" | "TQ"; capacity: number; booked: number; rac: number; wl: number; freeBerths: Berth[] }
+interface Inventory { classCode: TrainClass; quota: "GN" | "TQ"; capacity: number; booked: number; rac: number; wl: number; blocked: number; blockedReason: string | null; freeBerths: Berth[] }
 interface Chart { train: { id: string; number: string; name: string }; startDate: string; inventory: Inventory[]; passengers: ChartRow[] }
+interface TrainInfo { id: string; number: string; name: string; classes: { classCode: TrainClass; capacity: number }[] }
 
 const GENDER: Record<string, string> = { M: "Male", F: "Female", O: "Other" };
 const coachNo = (c?: string) => Number(c?.replace(/\D/g, "") ?? 0);
@@ -53,6 +54,8 @@ export function AdminTrainChart() {
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<ChartRow | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  const [blocking, setBlocking] = useState<TrainClass | null>(null);
+  const [info, setInfo] = useState<TrainInfo | null>(null);
 
   const load = async (keepMsg = false) => {
     if (!/^\d{4,6}$/.test(trainNumber.trim())) return setError("Enter a train number, for example 93701.");
@@ -60,8 +63,12 @@ export function AdminTrainChart() {
     setError(null);
     if (!keepMsg) setMsg(null);
     try {
-      const c = await adminApi<Chart>("getTrainChart", { trainNumber: trainNumber.trim(), startDate: date });
+      const [c, t] = await Promise.all([
+        adminApi<Chart>("getTrainChart", { trainNumber: trainNumber.trim(), startDate: date }),
+        adminApi<TrainInfo>("findTrainByNumber", { number: trainNumber.trim() }),
+      ]);
       setChart(c);
+      setInfo(t);
       if (cls && !c.passengers.some((p) => p.classCode === cls) && !c.inventory.some((i) => i.classCode === cls)) setCls("");
     } catch (e) {
       setError(errorMessage(e));
@@ -80,7 +87,13 @@ export function AdminTrainChart() {
   const cnf = rows.filter((r) => r.allocation?.status === "CNF" || r.allocation?.status === "CHILD_NO_BERTH").sort((a, b) => a.classCode.localeCompare(b.classCode) || coachNo(a.allocation?.coach) - coachNo(b.allocation?.coach) || (a.allocation?.berth ?? 0) - (b.allocation?.berth ?? 0));
   const rac = rows.filter((r) => r.allocation?.status === "RAC").sort((a, b) => a.classCode.localeCompare(b.classCode) || a.quota.localeCompare(b.quota) || (a.allocation?.position ?? 0) - (b.allocation?.position ?? 0));
   const wl = rows.filter((r) => r.allocation?.status === "WL").sort((a, b) => a.classCode.localeCompare(b.classCode) || a.quota.localeCompare(b.quota) || (a.allocation?.position ?? 0) - (b.allocation?.position ?? 0));
-  const classes = [...new Set([...(chart?.inventory.map((i) => i.classCode) ?? []), ...(chart?.passengers.map((p) => p.classCode) ?? [])])];
+  const classes = [...new Set([...(info?.classes.map((c) => c.classCode) ?? []), ...(chart?.inventory.map((i) => i.classCode) ?? []), ...(chart?.passengers.map((p) => p.classCode) ?? [])])];
+  // One card per class (general quota, plus Tatkal when it has bookings), even before anyone has booked.
+  const cards: Inventory[] = classes.flatMap((c) => {
+    const gn = chart?.inventory.find((i) => i.classCode === c && i.quota === "GN") ?? { classCode: c, quota: "GN" as const, capacity: info?.classes.find((x) => x.classCode === c)?.capacity ?? 0, booked: 0, rac: 0, wl: 0, blocked: 0, blockedReason: null, freeBerths: [] };
+    const tq = chart?.inventory.find((i) => i.classCode === c && i.quota === "TQ");
+    return tq ? [gn, tq] : [gn];
+  });
 
   const exportCsv = () => {
     if (!chart) return;
@@ -193,14 +206,19 @@ export function AdminTrainChart() {
             </div>
           </div>
 
-          {chart.inventory.length > 0 && (
+          {cards.length > 0 && (
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {chart.inventory.filter((i) => !cls || i.classCode === cls).map((i) => (
+              {cards.filter((i) => !cls || i.classCode === cls).map((i) => (
                 <div key={`${i.classCode}-${i.quota}`} className="card p-3 text-sm">
-                  <p className="font-semibold">{i.classCode}{i.quota === "TQ" ? " · Tatkal" : ""}</p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-semibold">{i.classCode}{i.quota === "TQ" ? " · Tatkal" : ""}</p>
+                    {canEdit && i.quota === "GN" && <button className="text-xs font-semibold text-royal-700" onClick={() => setBlocking(i.classCode)}>Block berths</button>}
+                  </div>
                   <p className="mt-1 text-muted">
                     <b className="text-ink">{i.booked}</b>/{i.capacity} confirmed · <b className="text-ink">{i.rac}</b> RAC · <b className="text-ink">{i.wl}</b> WL
                   </p>
+                  {i.blocked > 0 && <p className="mt-1 text-xs text-amber-800"><b>{i.blocked}</b> blocked{i.blockedReason ? ` · ${i.blockedReason}` : ""}</p>}
+                  {i.quota === "GN" && <p className="mt-1 text-xs text-muted">{Math.max(0, i.capacity - i.blocked - i.booked)} for sale online</p>}
                   {i.freeBerths.length > 0 && <p className="mt-1 text-xs text-muted">{i.freeBerths.length} berth{i.freeBerths.length > 1 ? "s" : ""} freed by cancellations</p>}
                 </div>
               ))}
@@ -227,6 +245,20 @@ export function AdminTrainChart() {
           onClose={() => setEditing(null)}
           onSaved={async (text) => {
             setEditing(null);
+            setMsg(text);
+            await load(true);
+          }}
+        />
+      )}
+      {blocking && chart && (
+        <BlockBerths
+          trainId={chart.train.id}
+          classCode={blocking}
+          startDate={chart.startDate}
+          current={cards.find((c) => c.classCode === blocking && c.quota === "GN")!}
+          onClose={() => setBlocking(null)}
+          onSaved={async (text) => {
+            setBlocking(null);
             setMsg(text);
             await load(true);
           }}
@@ -306,6 +338,60 @@ function EditPassenger({ row, free, others, onClose, onSaved }: { row: ChartRow;
           <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted">RAC and waitlisted passengers move up automatically, in booking order, when berths are freed.</p>
         )}
         <TextInput label="Reason (for the audit log)" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Name spelling corrected at the passenger's request" />
+        {error && <Alert kind="error">{error}</Alert>}
+      </div>
+    </Modal>
+  );
+}
+
+function BlockBerths({ trainId, classCode, startDate, current, onClose, onSaved }: { trainId: string; classCode: TrainClass; startDate: string; current: Inventory; onClose: () => void; onSaved: (msg: string) => void }) {
+  const [count, setCount] = useState(String(current.blocked || ""));
+  const [toDate, setToDate] = useState(startDate);
+  const [reason, setReason] = useState(current.blockedReason ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    const n = Number(count || 0);
+    if (!Number.isInteger(n) || n < 0) return setError("Enter a whole number of berths (0 releases them all).");
+    if (reason.trim().length < 3) return setError("Enter a reason (kept in the audit log).");
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await adminApi<{ results: { date: string; blocked: number; requested: number }[] }>("setBlockedBerths", { trainId, classCode, fromDate: startDate, toDate, blocked: n, reason: reason.trim() });
+      const short = r.results.filter((x) => x.blocked < x.requested);
+      onSaved(
+        `${classCode}: ${n} berth${n === 1 ? "" : "s"} blocked on ${r.results.length} run${r.results.length === 1 ? "" : "s"}.` +
+          (short.length ? ` On ${short.map((x) => `${x.date} (${x.blocked})`).join(", ")} fewer were blocked because the rest are already booked.` : ""),
+      );
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Block berths · ${classCode}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <Button loading={busy} onClick={save}>Save</Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-sm text-muted">
+          Blocked berths are held back from online sale (for staff, emergencies or counter sales) and shown nowhere as booked. Only free berths can be blocked. Counter bookings can use them, and setting a lower number releases them: RAC and waitlisted passengers get them first.
+        </p>
+        <p className="text-sm">Now: <b>{current.blocked}</b> blocked, <b>{current.booked}</b>/{current.capacity} confirmed.</p>
+        <TextInput label="Berths to block (0 = release all)" type="number" min={0} max={current.capacity} value={count} onChange={(e) => setCount(e.target.value)} />
+        <div className="grid grid-cols-2 gap-3">
+          <TextInput label="From (start date)" type="date" value={startDate} disabled onChange={() => undefined} />
+          <TextInput label="Until (same number every run)" type="date" min={startDate} max={addDays(startDate, 119)} value={toDate} onChange={(e) => setToDate(e.target.value)} />
+        </div>
+        <TextInput label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Counter quota for Bengaluru office" />
         {error && <Alert kind="error">{error}</Alert>}
       </div>
     </Modal>

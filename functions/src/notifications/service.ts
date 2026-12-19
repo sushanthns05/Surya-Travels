@@ -15,6 +15,7 @@ export type NotificationType =
 
 /** In-app notification (users/{uid}/notifications). Owners may only toggle `read`. */
 export async function createNotification(uid: string, n: { type: NotificationType; title: string; body: string; bookingId?: string }): Promise<void> {
+  if (uid.startsWith("counter:")) return; // counter ticket for a customer without an account
   try {
     await db().collection("users").doc(uid).collection("notifications").add({
       ...n,
@@ -48,7 +49,7 @@ export async function sendBookingConfirmation(b: { id: string; uid: string; refe
   const status = await queueEmail(
     b.contact.email,
     `Surya Travels booking ${b.reference}${b.isDemo ? " [TEST PAYMENT]" : ""}`,
-    `Your ${b.mode} booking ${b.reference} is confirmed.\n${b.summary}\n${b.isDemo ? "\nThis booking was confirmed with a test payment; nothing was charged.\n" : ""}\nView it at https://suryatravels.web.app/booking/confirmation/${b.id}`,
+    `Your ${b.mode} booking ${b.reference} is confirmed.\n${b.summary}\n${b.isDemo ? "\nThis booking was confirmed with a test payment; nothing was charged.\n" : ""}${b.uid.startsWith("counter:") ? `\nCheck its status any time at https://suryatravels.web.app/pnr-status with this reference and your phone number or email.` : `\nView it at https://suryatravels.web.app/booking/confirmation/${b.id}`}`,
   );
   await db().collection("bookings").doc(b.id).set({ emailStatus: status }, { merge: true });
 }

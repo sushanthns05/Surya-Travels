@@ -333,14 +333,15 @@ export async function adminRefundAction(ctx: CallContext, input: { refundId: str
     const next = target[input.action];
     if (r.status === "SUCCESSFUL") fail("failed-precondition", "This refund is already complete.");
     result = await setRefundStatus(input.refundId, next, { simulated: true, lastNote: input.note ?? null });
-  } else if (r.provider === "upi_direct") {
-    // Direct-UPI payments are refunded by a Surya admin sending the money back by UPI, then recording its UTR.
+  } else if (r.provider === "upi_direct" || r.provider === "counter") {
+    // Direct-UPI and counter payments are refunded by Surya staff (UPI transfer, or cash at the counter), then recorded.
     if (r.status === "SUCCESSFUL") fail("failed-precondition", "This refund is already complete.");
-    if (input.action === "sync") fail("failed-precondition", "UPI refunds are updated by an admin after the money is sent.");
+    if (input.action === "sync") fail("failed-precondition", "These refunds are updated by an admin after the money is returned.");
     if (input.action === "mark_successful") {
       const utr = (input.note ?? "").trim();
-      if (!/^\d{12}$/.test(utr)) fail("invalid-argument", "Enter the 12-digit UPI reference (UTR) of the refund you sent.");
-      result = await setRefundStatus(input.refundId, "SUCCESSFUL", { refundUtr: utr, refundedBy: ctx.uid });
+      if (r.provider === "upi_direct" && !/^\d{12}$/.test(utr)) fail("invalid-argument", "Enter the 12-digit UPI reference (UTR) of the refund you sent.");
+      if (r.provider === "counter" && utr.length < 3) fail("invalid-argument", "Enter how the refund was paid, e.g. the UPI UTR or \"cash at Bengaluru counter\".");
+      result = await setRefundStatus(input.refundId, "SUCCESSFUL", /^\d{12}$/.test(utr) ? { refundUtr: utr, refundedBy: ctx.uid } : { refundNote: utr, refundedBy: ctx.uid });
     } else {
       result = await setRefundStatus(input.refundId, input.action === "mark_failed" ? "FAILED" : "PROCESSING", { lastNote: input.note ?? null });
     }
