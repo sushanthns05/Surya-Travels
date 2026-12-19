@@ -14,6 +14,14 @@ import {
 import { distanceAlongRouteKm, estimateBusEtaEpoch } from "./eta.service";
 import { validateGpsTimestamp, type GpsLocationInput } from "./gps.validation";
 import { emitBusLocationUpdate } from "./socket.server";
+import { supabaseEnabled } from "../lib/supabase";
+import {
+  getAllBusTrackingRows,
+  getBusTrackingRow,
+  getTripHistoryRows,
+  insertBusTrackingHistoryRow,
+  upsertBusTrackingRow,
+} from "./supabase.store";
 import type {
   BusLiveLocation,
   BusStopPoint,
@@ -349,16 +357,37 @@ export async function getBusLiveLocation(
   if (!meta) fail("not-found", "Bus not found.");
 
   let doc: BusTrackingDoc | null = null;
-  try {
-    const snap = await db()
-      .collection("busTracking")
-      .doc(`${busId}_${tripId}`)
-      .get();
-    if (snap.exists) {
-      doc = snap.data() as BusTrackingDoc;
+  if (supabaseEnabled()) {
+    const row = await getBusTrackingRow(busId, tripId);
+    if (row && row.latitude !== null && row.longitude !== null) {
+      doc = {
+        busId: row.bus_id,
+        tripId: row.trip_id,
+        driverId: row.driver_id ?? "",
+        latitude: row.latitude,
+        longitude: row.longitude,
+        speed: row.speed,
+        heading: row.heading,
+        accuracy: row.accuracy,
+        lastUpdatedAt: Number(row.last_updated_at),
+        trackingStatus: row.tracking_status,
+        source: row.source,
+        dataMode: row.data_mode === "LIVE" ? "LIVE" : "SCHEDULE",
+      };
     }
-  } catch {
-    // Proceed cleanly with UNAVAILABLE state
+  }
+  if (!doc) {
+    try {
+      const snap = await db()
+        .collection("busTracking")
+        .doc(`${busId}_${tripId}`)
+        .get();
+      if (snap.exists) {
+        doc = snap.data() as BusTrackingDoc;
+      }
+    } catch {
+      // Proceed cleanly with UNAVAILABLE state
+    }
   }
 
   return formatBusLocation(meta!, tripId, doc, now);
@@ -548,14 +577,48 @@ export async function ingestBusLocation(
     dataMode: sessionData?.dataMode === "SCHEDULE" ? "SCHEDULE" : "LIVE",
   };
 
-  await db().collection("busTracking").doc(id).set(doc, { merge: true });
-  // Append to separate history collection (never unbounded array in one doc)
-  await db()
-    .collection("busTrackingHistory")
-    .add({
-      ...doc,
-      recordedAt: FieldValue.serverTimestamp(),
+  if (supabaseEnabled()) {
+    const ok = await upsertBusTrackingRow({
+      id,
+      bus_id: doc.busId,
+      trip_id: doc.tripId,
+      driver_id: doc.driverId,
+      latitude: doc.latitude,
+      longitude: doc.longitude,
+      speed: doc.speed,
+      heading: doc.heading,
+      accuracy: doc.accuracy,
+      last_updated_at: doc.lastUpdatedAt,
+      tracking_status: doc.trackingStatus,
+      source: doc.source,
+      data_mode: "LIVE",
     });
+    await insertBusTrackingHistoryRow({
+      bus_id: doc.busId,
+      trip_id: doc.tripId,
+      driver_id: doc.driverId,
+      latitude: doc.latitude,
+      longitude: doc.longitude,
+      speed: doc.speed,
+      heading: doc.heading,
+      accuracy: doc.accuracy,
+      last_updated_at: doc.lastUpdatedAt,
+      source: doc.source,
+      data_mode: "LIVE",
+    });
+    if (!ok) {
+      await db().collection("busTracking").doc(id).set(doc, { merge: true });
+    }
+  } else {
+    await db().collection("busTracking").doc(id).set(doc, { merge: true });
+    // Append to separate history collection (never unbounded array in one doc)
+    await db()
+      .collection("busTrackingHistory")
+      .add({
+        ...doc,
+        recordedAt: FieldValue.serverTimestamp(),
+      });
+  }
 
   const loc = formatBusLocation(meta!, input.tripId, doc, ctx.now);
   // Look up active share tokens for this trip
@@ -575,6 +638,20 @@ export async function ingestBusLocation(
 
 export async function getTripHistory(tripId: string, limitCount = 100) {
   const safeLimit = Math.min(200, Math.max(1, limitCount));
+  if (supabaseEnabled()) {
+    const rows = await getTripHistoryRows(tripId, safeLimit);
+    if (rows) {
+      return rows.map((r) => ({
+        latitude: r.latitude,
+        longitude: r.longitude,
+        speed: r.speed,
+        heading: r.heading,
+        accuracy: r.accuracy,
+        lastUpdatedAt: Number(r.last_updated_at),
+        dataMode: r.data_mode,
+      }));
+    }
+  }
   const snap = await db()
     .collection("busTrackingHistory")
     .where("tripId", "==", tripId)
@@ -647,13 +724,39 @@ export async function revokeShareToken(ctx: CallContext, token: string) {
 
 export async function getAdminFleetOverview(ctx: CallContext) {
   if (!ctx.role) fail("permission-denied", "Admin access required.");
-  const snap = await db().collection("busTracking").limit(100).get();
   const vehicles: BusLiveLocation[] = [];
-  for (const d of snap.docs) {
-    const doc = d.data() as BusTrackingDoc;
-    const meta = await resolveBusMeta(doc.busId);
-    if (!meta) continue;
-    vehicles.push(formatBusLocation(meta, doc.tripId, doc, ctx.now));
+  if (supabaseEnabled()) {
+    const rows = await getAllBusTrackingRows(100);
+    if (rows) {
+      for (const r of rows) {
+        const meta = await resolveBusMeta(r.bus_id);
+        if (!meta) continue;
+        const doc: BusTrackingDoc = {
+          busId: r.bus_id,
+          tripId: r.trip_id,
+          driverId: r.driver_id ?? "",
+          latitude: r.latitude ?? 0,
+          longitude: r.longitude ?? 0,
+          speed: r.speed,
+          heading: r.heading,
+          accuracy: r.accuracy,
+          lastUpdatedAt: Number(r.last_updated_at),
+          trackingStatus: r.tracking_status,
+          source: r.source,
+          dataMode: r.data_mode === "LIVE" ? "LIVE" : "SCHEDULE",
+        };
+        vehicles.push(formatBusLocation(meta, doc.tripId, doc, ctx.now));
+      }
+    }
+  }
+  if (vehicles.length === 0) {
+    const snap = await db().collection("busTracking").limit(100).get();
+    for (const d of snap.docs) {
+      const doc = d.data() as BusTrackingDoc;
+      const meta = await resolveBusMeta(doc.busId);
+      if (!meta) continue;
+      vehicles.push(formatBusLocation(meta, doc.tripId, doc, ctx.now));
+    }
   }
   const active = vehicles.filter(
     (v) => v.trackingStatus === "ACTIVE" && v.freshness !== "OFFLINE",

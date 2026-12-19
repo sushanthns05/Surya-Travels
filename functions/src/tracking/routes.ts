@@ -2,6 +2,7 @@ import type http from "node:http";
 import { z } from "zod";
 import type { CallContext } from "../lib/context";
 import { fail, toHttpsError } from "../lib/errors";
+import { supabaseEnabled } from "../lib/supabase";
 import { todayIST } from "../shared";
 import { db, DATABASE_ID } from "../lib/firebase";
 import { gpsLocationSchema } from "./gps.validation";
@@ -86,8 +87,9 @@ export async function handleTrackingRequest(
       service: "surya-travels-api",
       version: "2.0.0",
       tracking: {
-        trainProvider: (process.env.TRAIN_TRACKING_PROVIDER ?? "timetable").toLowerCase(),
+        trainProvider: (process.env.TRAIN_TRACKING_PROVIDER ?? "authorized").toLowerCase(),
         realtime: "socket.io",
+        storage: supabaseEnabled() ? "supabase" : "firestore",
       },
       timestamp: Date.now(),
     });
