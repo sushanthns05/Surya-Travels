@@ -125,7 +125,8 @@ export async function downloadTicketPdf(b: Booking, support: { email: string; ph
     doc.text(p.name.slice(0, 36), cols[1], y);
     doc.text(String(p.age), cols[2], y);
     doc.text(GENDER_LABEL[p.gender] ?? p.gender, cols[3], y);
-    doc.text(b.mode === "train" ? (p.allocation?.label ?? "-") + (b.isDemo ? " (sim.)" : "") : `Seat ${p.seatId}`, cols[4], y);
+    const moved = b.mode === "train" && p.allocation?.bookingLabel && p.allocation.bookingLabel !== p.allocation.label;
+    doc.text(b.mode === "train" ? (p.allocation?.label ?? "-") + (moved ? ` (booked ${p.allocation!.bookingLabel})` : "") + (b.isDemo ? " (sim.)" : "") : `Seat ${p.seatId}`, cols[4], y);
     doc.setDrawColor(228, 231, 236);
     doc.line(40, y + 6, W - 40, y + 6);
   });

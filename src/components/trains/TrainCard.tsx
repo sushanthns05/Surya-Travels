@@ -1,7 +1,6 @@
 import { Link } from "react-router";
 import { clsx } from "clsx";
 import { ArrowRight } from "lucide-react";
-import { DemoBadge } from "@/components/common/ui";
 import { formatDuration, formatINR, getStation, runningDaysLabel, TRAIN_CLASS_NAMES, type ClassAvailability, type Quota, type TrainSearchResult } from "@shared";
 
 const opensLabel = (epoch: number) =>
@@ -35,6 +34,15 @@ export function quotaView(c: ClassAvailability, quota: Quota) {
   return c.tatkal ? { status: c.tatkal.status, count: c.tatkal.count, farePaise: c.tatkal.farePaise, opensAtEpoch: c.tatkal.opensAtEpoch } : null;
 }
 
+/** Demand shown under a class, worked out only from real bookings on this train and date. */
+export function DemandHint({ c, status, count, quota }: { c: ClassAvailability; status: ClassAvailability["status"]; count: number; quota: Quota }) {
+  if (c.chartPrepared) return <p className="text-[11px] font-medium text-muted">Chart prepared</p>;
+  if (status === "AVAILABLE" && count <= 10) return <p className="text-[11px] font-semibold text-red-600">Only {count} left</p>;
+  if (status === "AVAILABLE" && quota === "GN" && (c.bookedPct ?? 0) >= 75) return <p className="text-[11px] font-semibold text-orange-600">Filling fast · {c.bookedPct}% booked</p>;
+  if (status === "RAC" || status === "WAITLIST") return <p className="text-[11px] font-medium text-amber-700">All berths booked</p>;
+  return null;
+}
+
 export const isBookableStatus = (s: ClassAvailability["status"]) => s === "AVAILABLE" || s === "RAC" || s === "WAITLIST";
 
 export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchResult; preferredClass?: string; quota?: Quota }) {
@@ -55,7 +63,7 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
             </h3>
             <p className="mt-1 text-xs text-muted">{t.type} · Runs {runningDaysLabel(t.runningDays)} · {t.distanceKm} km</p>
           </div>
-          {t.isDemo && <DemoBadge label="Demo · simulated" />}
+
         </div>
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
           <div>
@@ -96,13 +104,14 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
                   <span className="text-sm font-semibold tabular-nums">{formatINR(v.farePaise)}</span>
                 </div>
                 <p className={clsx("mt-0.5 text-xs font-semibold", availabilityColor(v.status))}>{availabilityText(v, quota)}</p>
+                <DemandHint c={c} status={v.status} count={v.count} quota={quota} />
               </Link>
             );
           })}
         </div>
       </div>
       <div className="flex items-center justify-between gap-3 border-t border-line bg-canvas/60 px-4 py-2.5 sm:px-5">
-        <p className="text-xs text-muted">{t.isDemo ? "Availability is simulated for demo inventory." : "Live Surya Travels seat availability."}</p>
+        <p className="text-xs text-muted">Live seat availability · refreshes automatically</p>
         <div className="flex gap-2">
           <Link to={q()} className="hidden h-9 items-center rounded-lg px-3 text-sm font-semibold text-navy-900 hover:bg-white sm:inline-flex">View details</Link>
           <Link to={q(preferredClass || t.classes.find((c) => { const v = quotaView(c, quota); return v && isBookableStatus(v.status); })?.classCode)} className="inline-flex h-9 items-center gap-1 rounded-lg bg-royal-600 px-3 text-sm font-semibold text-white hover:bg-royal-700">

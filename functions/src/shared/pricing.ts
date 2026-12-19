@@ -118,6 +118,11 @@ export interface RefundQuote {
  * Refund on cancellation. Convenience fee and GST are non-refundable; refund is a percentage of
  * (base − discount) minus any flat per-passenger train cancellation charge.
  */
+/** Clerkage per passenger when an RAC or waitlisted train ticket is cancelled or not confirmed at chart time. */
+export const WAITLIST_CLERKAGE_RUPEES = 60;
+/** Charts are prepared 4 hours before departure; after that RAC/WL no longer moves and no WL is sold. */
+export const CHART_LEAD_MS = 4 * 3_600_000;
+
 export function computeRefund(
   rules: CancellationRules,
   args: {
@@ -130,11 +135,20 @@ export function computeRefund(
     chargeablePassengers?: number;
     /** True for a Tatkal booking with at least one confirmed passenger: no refund on cancellation. */
     tatkalConfirmed?: boolean;
+    /** True when no passenger holds a confirmed berth (all RAC or waitlisted): only clerkage is charged. */
+    waitlisted?: boolean;
   },
 ): RefundQuote {
   const hours = (args.departureEpoch - args.now) / 3_600_000;
   if (hours <= 0) {
     return { refundPaise: 0, refundPercent: 0, cancellationChargePaise: 0, slab: null, hoursBeforeDeparture: hours, allowed: false, reason: "The journey has already departed." };
+  }
+  if (args.mode === "train" && args.waitlisted) {
+    const refundable = Math.max(0, args.basePaise - args.discountPaise);
+    if (hours < 0.5)
+      return { refundPaise: 0, refundPercent: 0, cancellationChargePaise: 0, slab: null, hoursBeforeDeparture: hours, allowed: false, reason: "RAC and waitlisted tickets can be cancelled until 30 minutes before departure." };
+    const charge = Math.min(refundable, rupeesToPaise(WAITLIST_CLERKAGE_RUPEES) * (args.chargeablePassengers ?? 1));
+    return { refundPaise: refundable - charge, refundPercent: refundable ? Math.round(((refundable - charge) / refundable) * 100) : 0, cancellationChargePaise: charge, slab: null, hoursBeforeDeparture: hours, allowed: true };
   }
   if (args.tatkalConfirmed) {
     const refundable = Math.max(0, args.basePaise - args.discountPaise);

@@ -6,7 +6,7 @@ import { SearchWidget } from "@/components/booking/SearchWidget";
 import { TrainCard } from "@/components/trains/TrainCard";
 import { Alert, EmptyState, Skeleton } from "@/components/common/ui";
 import { Chip, FilterGroup, FilterPanel, SortBar } from "@/components/common/FilterPanel";
-import { useAsync } from "@/hooks/useAsync";
+import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicApi } from "@/services/api";
 import { emptyTrainFilters, filterTrains, TIME_BUCKETS, toggle, type TrainSort } from "@/utils/filters";
@@ -22,10 +22,12 @@ export function TrainSearchPage() {
   const valid = !!getStation(from) && !!getStation(to) && isValidDateString(date) && from !== to;
   useDocumentTitle(valid ? `Trains ${from} → ${to}` : "Search trains");
 
-  const { data, loading, error, reload } = useAsync(
+  const { data, loading, error, reload, refresh } = useAsync(
     () => (valid ? publicApi<{ results: TrainSearchResult[]; simulated: boolean }>("searchTrains", { from, to, date }) : Promise.resolve(null)),
     [from, to, date, valid],
   );
+  // Seats are sold continuously: keep availability current without a page reload.
+  const updatedAt = useLiveRefresh(refresh, 30_000, valid && !loading && !error);
   const [filters, setFilters] = useState(() => ({ ...emptyTrainFilters(), classes: cls ? [cls] : [] }));
   const [sort, setSort] = useState<TrainSort>("departure");
   const results = useMemo(() => filterTrains(data?.results ?? [], filters, sort), [data, filters, sort]);
@@ -92,7 +94,15 @@ export function TrainSearchPage() {
                 {data?.results.length ? "Try removing some filters." : "Try a different date or nearby stations. Searching a city includes all its stations."}
               </EmptyState>
             ) : (
-              <div className="space-y-4">{results.map((t) => <TrainCard key={`${t.trainId}-${t.from}`} t={t} preferredClass={filters.classes[0]} quota={quota} />)}</div>
+              <div className="space-y-4">
+                {updatedAt && (
+                  <p className="flex items-center gap-1.5 text-xs text-muted" aria-live="polite">
+                    <span className="relative flex size-2"><span className="absolute inline-flex size-full animate-ping rounded-full bg-green-500 opacity-60" /><span className="relative inline-flex size-2 rounded-full bg-green-600" /></span>
+                    Live availability · updated {new Date(updatedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}
+                  </p>
+                )}
+                {results.map((t) => <TrainCard key={`${t.trainId}-${t.from}`} t={t} preferredClass={filters.classes[0]} quota={quota} />)}
+              </div>
             )}
           </section>
         </div>

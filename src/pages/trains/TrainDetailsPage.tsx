@@ -4,8 +4,8 @@ import { clsx } from "clsx";
 import { ArrowLeft, ArrowRight, Clock, MapPin, Radio, Route as RouteIcon, Train } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, Money, Spinner } from "@/components/common/ui";
 import { PassengerForm, blankPassenger, validatePassengers, type PassengerRow } from "@/components/booking/PassengerForm";
-import { availabilityColor, availabilityText, isBookableStatus, quotaView } from "@/components/trains/TrainCard";
-import { useAsync } from "@/hooks/useAsync";
+import { availabilityColor, availabilityText, DemandHint, isBookableStatus, quotaView } from "@/components/trains/TrainCard";
+import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicApi } from "@/services/api";
@@ -54,7 +54,8 @@ export function TrainDetailsPage() {
   const setQuota = (q: Quota) => setParams((p) => { if (q === "TQ") p.set("quota", "TQ"); else p.delete("quota"); return p; }, { replace: true });
   const maxPassengers = quota === "TQ" ? TATKAL_MAX_PASSENGERS : MAX_PASSENGERS;
 
-  const { data, loading, error } = useAsync(() => publicApi<TrainDetails>("getTrainDetails", { trainId, from: from || undefined, to: to || undefined, date }), [trainId, from, to, date]);
+  const { data, loading, error, refresh } = useAsync(() => publicApi<TrainDetails>("getTrainDetails", { trainId, from: from || undefined, to: to || undefined, date }), [trainId, from, to, date]);
+  useLiveRefresh(refresh, 30_000, !loading && !error && !!data);
   useDocumentTitle(data ? `${data.number} ${data.name}` : "Train details");
 
   const existing = loadDraft("train");
@@ -197,6 +198,7 @@ export function TrainDetailsPage() {
                       <div className="flex items-baseline justify-between"><span className="font-bold">{c.classCode}</span><Money paise={v.farePaise} className="font-semibold" /></div>
                       <p className="text-xs text-muted">{TRAIN_CLASS_NAMES[c.classCode]}</p>
                       <p className={clsx("mt-1 text-xs font-semibold", availabilityColor(v.status))}>{availabilityText(v, quota)}</p>
+                      <DemandHint c={c} status={v.status} count={v.count} quota={quota} />
                     </button>
                   );
                 })}
@@ -208,7 +210,11 @@ export function TrainDetailsPage() {
               )}
               {tooMany && <Alert kind="error" className="mt-4">Tatkal bookings allow at most {TATKAL_MAX_PASSENGERS} passengers. Remove a passenger to continue.</Alert>}
               {selected && (selected.status === "RAC" || selected.status === "WAITLIST") && (
-                <Alert kind="warning" className="mt-4">This class is on {selected.status === "RAC" ? "RAC (shared berth)" : "waitlist"}. Your booking will be confirmed only if berths become available.</Alert>
+                <Alert kind="warning" className="mt-4">{selected.status === "RAC" ? (
+                    <>All berths in this class are booked, so you will get <b>RAC</b> (Reservation Against Cancellation): you can travel sharing a side-lower berth, and you move up to a full confirmed berth automatically as soon as someone cancels.</>
+                  ) : (
+                    <>All berths and RAC places are booked, so you will be <b>waitlisted</b>. You move up to RAC and then to a confirmed berth automatically as others cancel; we notify you at every step. If the ticket is still fully waitlisted when the chart is prepared 4 hours before departure, it is cancelled and refunded, minus ₹60 per passenger.</>
+                  )}</Alert>
               )}
             </section>
           )}

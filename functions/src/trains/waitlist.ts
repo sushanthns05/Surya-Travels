@@ -1,0 +1,249 @@
+/**
+ * RAC and waiting-list movement for Surya trains.
+ *
+ * - When a confirmed berth is given back (cancellation, unpaid booking expiring), the first RAC passenger gets it
+ *   and the first waitlisted passenger moves up to RAC. Queue order is first come, first served (queueSeq).
+ * - Positions are renumbered after every change, so "WL 5" becomes "WL 3" when two people ahead cancel.
+ * - The chart is prepared CHART_LEAD_MS before departure: RAC passengers travel on a shared berth, and bookings in
+ *   which every passenger is still waitlisted are cancelled automatically with a refund (fare minus clerkage).
+ */
+import { FieldValue, type DocumentReference, type Transaction } from "firebase-admin/firestore";
+import { db } from "../lib/firebase";
+import { logger } from "firebase-functions";
+import { CHART_LEAD_MS, WAITLIST_CLERKAGE_RUPEES, formatINR, rupeesToPaise, type Quota, type TrainClass } from "../shared";
+import { createNotification } from "../notifications/service";
+import {
+  cnfLabel,
+  inventoryFromSnap,
+  loadTrain,
+  takeBerth,
+  trainInventoryId,
+  wlPrefixOf,
+  type PassengerAllocation,
+  type TrainInventoryState,
+} from "./service";
+
+export { CHART_LEAD_MS };
+
+interface QueuedPassenger {
+  allocation?: PassengerAllocation;
+  [k: string]: unknown;
+}
+export interface QueueBooking {
+  id: string;
+  ref: DocumentReference;
+  uid: string;
+  reference: string;
+  status: string;
+  createdAtMs: number;
+  passengers: QueuedPassenger[];
+  departureEpoch: number;
+}
+export interface Movement {
+  bookingId: string;
+  uid: string;
+  reference: string;
+  changes: string[];
+}
+
+const isQueued = (a?: PassengerAllocation) => a?.status === "RAC" || a?.status === "WL";
+
+/** Reads the bookings waiting in the RAC/WL queue of one inventory (inside a transaction, before any write). */
+export async function readQueue(tx: Transaction, invId: string, excludeBookingId?: string): Promise<QueueBooking[]> {
+  const snap = await tx.get(db().collection("bookings").where("waitKey", "==", invId));
+  return snap.docs
+    .filter((d) => d.id !== excludeBookingId)
+    .map((d) => {
+      const b = d.data();
+      return {
+        id: d.id,
+        ref: d.ref,
+        uid: b.uid,
+        reference: b.reference,
+        status: b.status,
+        createdAtMs: typeof b.createdAt?.toMillis === "function" ? b.createdAt.toMillis() : 0,
+        passengers: (b.passengers ?? []) as QueuedPassenger[],
+        departureEpoch: b.journey?.departureEpoch ?? 0,
+      };
+    })
+    .filter((b) => b.status === "CONFIRMED" || b.status === "PENDING_PAYMENT");
+}
+
+/**
+ * Moves the queue up as far as the inventory allows (mutates `inv` and the queue's passengers), then renumbers
+ * every RAC and WL position. Returns what changed per booking. Pure apart from the mutation, so it is unit-tested.
+ */
+export function promoteQueue(inv: TrainInventoryState, cls: TrainClass, racLimit: number, queue: QueueBooking[], now = Date.now()): Movement[] {
+  const entries = queue.flatMap((b) =>
+    b.passengers.map((p, i) => ({ b, p, i })).filter((e) => isQueued(e.p.allocation) && e.b.departureEpoch - now > CHART_LEAD_MS),
+  );
+  const order = (e: (typeof entries)[number]) => e.p.allocation!.queueSeq ?? e.b.createdAtMs * 10 + e.i;
+  entries.sort((x, y) => order(x) - order(y));
+  const changes = new Map<string, Movement>();
+  const note = (b: QueueBooking, i: number, text: string) => {
+    const m = changes.get(b.id) ?? { bookingId: b.id, uid: b.uid, reference: b.reference, changes: [] };
+    m.changes.push(`Passenger ${i + 1}: ${text}`);
+    changes.set(b.id, m);
+  };
+  const setAlloc = (e: (typeof entries)[number], a: PassengerAllocation) => {
+    const prev = e.p.allocation!;
+    e.p.allocation = { ...a, queueSeq: prev.queueSeq, bookingLabel: prev.bookingLabel ?? prev.label };
+  };
+
+  // 1. RAC passengers get freed berths, in queue order.
+  for (const e of entries) {
+    if (inv.booked >= inv.capacity) break;
+    if (e.p.allocation!.status !== "RAC") continue;
+    const b = takeBerth(inv, cls);
+    inv.booked++;
+    inv.rac = Math.max(0, inv.rac - 1);
+    setAlloc(e, { status: "CNF", label: cnfLabel(b), ...b });
+    note(e.b, e.i, `confirmed, ${b.coach} berth ${b.berth} (${b.berthType})`);
+  }
+  // 2. Waitlisted passengers take any berth still free, then RAC places.
+  for (const e of entries) {
+    if (e.p.allocation!.status !== "WL") continue;
+    if (inv.booked < inv.capacity) {
+      const b = takeBerth(inv, cls);
+      inv.booked++;
+      inv.wl = Math.max(0, inv.wl - 1);
+      setAlloc(e, { status: "CNF", label: cnfLabel(b), ...b });
+      note(e.b, e.i, `confirmed, ${b.coach} berth ${b.berth} (${b.berthType})`);
+    } else if (inv.rac < racLimit) {
+      inv.rac++;
+      inv.wl = Math.max(0, inv.wl - 1);
+      setAlloc(e, { status: "RAC", label: "RAC", position: 0 });
+      note(e.b, e.i, "moved up to RAC");
+    } else break;
+  }
+  // 3. Renumber the queue.
+  let rac = 0;
+  let wl = 0;
+  const prefix = wlPrefixOf(inv);
+  for (const e of entries) {
+    const a = e.p.allocation!;
+    if (a.status !== "RAC" && a.status !== "WL") continue;
+    const position = a.status === "RAC" ? ++rac : ++wl;
+    const label = a.status === "RAC" ? `RAC ${position}` : `${prefix} ${position}`;
+    if (a.label !== label) {
+      const moved = a.position !== undefined && a.position > 0 && position < a.position;
+      e.p.allocation = { ...a, position, label };
+      if (moved && !changes.get(e.b.id)?.changes.some((c) => c.startsWith(`Passenger ${e.i + 1}:`))) note(e.b, e.i, `now ${label}`);
+      else if (!changes.has(e.b.id)) changes.set(e.b.id, { bookingId: e.b.id, uid: e.b.uid, reference: e.b.reference, changes: [] });
+    }
+  }
+  return [...changes.values()];
+}
+
+/** Writes the queue bookings changed by promoteQueue (inside the same transaction). */
+export function writeQueue(tx: Transaction, queue: QueueBooking[], moved: Movement[]): void {
+  const ids = new Set(moved.map((m) => m.bookingId));
+  for (const b of queue) {
+    if (!ids.has(b.id)) continue;
+    const stillQueued = b.passengers.some((p) => isQueued(p.allocation));
+    tx.update(b.ref, {
+      passengers: b.passengers,
+      ...(stillQueued ? {} : { waitKey: null, chartAt: null }),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+}
+
+/** Tells customers their RAC/WL status improved. */
+export async function notifyMovements(moved: Movement[]): Promise<void> {
+  for (const m of moved) {
+    if (!m.changes.length) continue;
+    await createNotification(m.uid, {
+      type: "BOOKING_STATUS",
+      title: `Status update for ${m.reference}`,
+      body: m.changes.join(". ") + ".",
+      bookingId: m.bookingId,
+    }).catch((e) => logger.warn("Status notification failed", { bookingId: m.bookingId, err: (e as Error).message }));
+  }
+}
+
+/** Queue fields stored on a booking that has RAC or WL passengers. */
+export function queueFields(invId: string, allocations: PassengerAllocation[], departureEpoch: number) {
+  return allocations.some(isQueued) ? { waitKey: invId, chartAt: departureEpoch - CHART_LEAD_MS } : { waitKey: null, chartAt: null };
+}
+
+/**
+ * Prepares charts that are due: RAC passengers keep their shared berth, bookings that are entirely waitlisted are
+ * cancelled with a refund of the fare minus clerkage. Safe to run repeatedly.
+ */
+export async function prepareDueCharts(now = Date.now()): Promise<{ charted: number; dropped: number }> {
+  const due = await db().collection("bookings").where("chartAt", "<=", now).limit(200).get();
+  let charted = 0;
+  let dropped = 0;
+  for (const d of due.docs) {
+    try {
+      const out = await db().runTransaction(async (tx) => {
+        const snap = await tx.get(d.ref);
+        const b = snap.data();
+        if (!b || b.chartAt == null || b.chartAt > now) return null;
+        const passengers = (b.passengers ?? []) as QueuedPassenger[];
+        const chargeable = passengers.filter((p) => p.allocation && p.allocation.status !== "CHILD_NO_BERTH");
+        const allWaitlisted = b.status === "CONFIRMED" && chargeable.length > 0 && chargeable.every((p) => p.allocation!.status === "WL");
+        if (!allWaitlisted) {
+          tx.update(d.ref, { waitKey: null, chartAt: null, chartPrepared: b.status === "CONFIRMED", updatedAt: FieldValue.serverTimestamp() });
+          return b.status === "CONFIRMED" ? { kind: "charted" as const, b } : null;
+        }
+        const j = b.journey as { trainId: string; startDate: string; classCode: TrainClass; quota?: Quota };
+        const train = await loadTrain(j.trainId, tx);
+        const invRef = db().collection("trainInventory").doc(trainInventoryId(j.trainId, j.startDate, j.classCode, j.quota ?? "GN"));
+        const inv = inventoryFromSnap(await tx.get(invRef), train, j.startDate, j.classCode, true, j.quota ?? "GN");
+        const refundable = Math.max(0, (b.fare?.basePaise ?? 0) - (b.fare?.discountPaise ?? 0));
+        const refundPaise = Math.max(0, refundable - rupeesToPaise(WAITLIST_CLERKAGE_RUPEES) * chargeable.length);
+        inv.wl = Math.max(0, inv.wl - chargeable.length);
+        tx.set(invRef, { wl: inv.wl, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        let refundId: string | null = null;
+        if (refundPaise > 0 && b.payment) {
+          const rRef = db().collection("refunds").doc();
+          refundId = rRef.id;
+          tx.set(rRef, {
+            bookingId: d.id,
+            reference: b.reference,
+            uid: b.uid,
+            amountPaise: refundPaise,
+            status: "PENDING",
+            reason: "WAITLIST_NOT_CONFIRMED",
+            provider: b.payment.provider,
+            paymentId: b.payment.paymentId,
+            isDemo: b.payment.provider === "demo",
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+        tx.update(d.ref, {
+          status: "CANCELLED",
+          paymentStatus: refundId ? "REFUND_PENDING" : b.paymentStatus,
+          inventoryReserved: false,
+          waitKey: null,
+          chartAt: null,
+          chartPrepared: true,
+          cancellation: { at: now, byUid: null, byRole: "system", reason: "Waitlisted when the chart was prepared", refundPaise, refundPercent: null, hoursBeforeDeparture: 4 },
+          refund: refundId ? { refundId, amountPaise: refundPaise, status: "PENDING" } : null,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return { kind: "dropped" as const, b, refundPaise };
+      });
+      if (!out) continue;
+      if (out.kind === "charted") {
+        charted++;
+        const finals = ((out.b.passengers ?? []) as QueuedPassenger[]).map((p, i) => `Passenger ${i + 1}: ${p.allocation?.label ?? "-"}`);
+        await createNotification(out.b.uid, { type: "BOOKING_STATUS", title: `Chart prepared for ${out.b.reference}`, body: `Final status. ${finals.join(". ")}.`, bookingId: d.id });
+      } else {
+        dropped++;
+        await createNotification(out.b.uid, {
+          type: "BOOKING_CANCELLED",
+          title: `${out.b.reference} was not confirmed`,
+          body: `Your waitlisted ticket was not confirmed when the chart was prepared, so it has been cancelled.${out.refundPaise > 0 ? ` A refund of ${formatINR(out.refundPaise)} is pending.` : ""}`,
+          bookingId: d.id,
+        });
+      }
+    } catch (e) {
+      logger.warn("Chart preparation failed", { bookingId: d.id, err: (e as Error).message });
+    }
+  }
+  return { charted, dropped };
+}

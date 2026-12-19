@@ -84,7 +84,7 @@ describe("Scenario 2 — train search and demo booking", () => {
       contact,
       idempotencyKey: key(),
     };
-    const quote = await call<{ fare: { totalPaise: number; basePaise: number } }>(customerOps, ctx("u-train"), "quoteBooking", { mode: "train", trainId: train.trainId, classCode: cls.classCode, from: train.from, to: train.to, passengers: input.passengers });
+    const quote = await call<{ fare: { totalPaise: number; basePaise: number } }>(customerOps, ctx("u-train"), "quoteBooking", { mode: "train", trainId: train.trainId, classCode: cls.classCode, from: train.from, to: train.to, date: DATE, passengers: input.passengers });
     const created = await call<{ bookingId: string; reference: string; fare: { totalPaise: number; basePaise: number } }>(customerOps, ctx("u-train"), "createBooking", input);
     expect(created.reference).toMatch(/^STT-/);
     expect(created.fare.totalPaise).toBe(quote.fare.totalPaise);
@@ -420,5 +420,43 @@ describe("Rate limiting", () => {
     const codes = await Promise.all(attempts);
     process.env.DISABLE_RATE_LIMIT = "true";
     expect(codes.filter((x) => x === "resource-exhausted").length).toBeGreaterThan(0);
+  });
+});
+
+describe("RAC and waiting list move up on cancellation", () => {
+  it("gives a cancelled berth to RAC, moves WL to RAC, and renumbers", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "KAWR", date: addDays(DATE, 3) });
+    const t = s.results.find((r) => r.classes.some((c) => c.classCode === "SL"))!;
+    // A one-berth SL coach for this run: 1 berth, 2 RAC places, then the waiting list.
+    await db().collection("trainInventory").doc(`${t.trainId}_${t.startDate}_SL`).set({ trainId: t.trainId, startDate: t.startDate, classCode: "SL", quota: "GN", capacity: 1, booked: 0, rac: 0, wl: 0, nextBerthSeq: 0 });
+    const book = async (uid: string, n: number) => {
+      const created = await call<{ bookingId: string }>(customerOps, ctx(uid), "createBooking", {
+        mode: "train", trainId: t.trainId, date: t.journeyDate, from: t.from, to: t.to, classCode: "SL",
+        passengers: Array.from({ length: n }, (_, i) => ({ name: `Traveller ${"ABCD"[i]} ${uid.slice(2).toUpperCase()}`, age: 30 + i, gender: "M" })),
+        contact, idempotencyKey: key(),
+      });
+      await call(paymentOps, ctx(uid), "completeDemoPayment", { bookingId: created.bookingId, outcome: "success" });
+      return created.bookingId;
+    };
+    const labels = async (id: string) => ((await db().collection("bookings").doc(id).get()).data()!.passengers as { allocation: { label: string; bookingLabel?: string } }[]).map((p) => p.allocation);
+    const a = await book("u-a", 1);
+    const b = await book("u-b", 1);
+    const c = await book("u-c", 1);
+    const d = await book("u-d", 2);
+    expect((await labels(a))[0].label).toMatch(/^CNF/);
+    expect((await labels(b))[0].label).toBe("RAC 1");
+    expect((await labels(c))[0].label).toBe("RAC 2");
+    expect((await labels(d)).map((x) => x.label)).toEqual(["WL 1", "WL 2"]);
+    const berth = (await labels(a))[0].label;
+
+    await call(customerOps, ctx("u-a"), "cancelBooking", { bookingId: a, reason: "Plans changed" });
+    expect((await labels(b))[0]).toMatchObject({ label: berth, bookingLabel: "RAC 1" });
+    expect((await labels(c))[0].label).toBe("RAC 1");
+    expect((await labels(d)).map((x) => x.label)).toEqual(["RAC 2", "WL 1"]);
+    const inv = (await db().collection("trainInventory").doc(`${t.trainId}_${t.startDate}_SL`).get()).data()!;
+    expect(inv).toMatchObject({ booked: 1, rac: 2, wl: 1 });
+    expect((await db().collection("bookings").doc(b).get()).data()!.waitKey).toBeNull();
+    const notes = await db().collection("users").doc("u-b").collection("notifications").where("type", "==", "BOOKING_STATUS").get();
+    expect(notes.size).toBe(1);
   });
 });

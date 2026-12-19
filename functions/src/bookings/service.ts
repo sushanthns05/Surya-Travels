@@ -4,6 +4,8 @@ import { db } from "../lib/firebase";
 import { fail, AppError } from "../lib/errors";
 import { bookingReference, idempotentId } from "../lib/ids";
 import { getSettings } from "../lib/settings";
+import { recordBookingActivity } from "../stats/activity";
+import { CHART_LEAD_MS, notifyMovements, promoteQueue, queueFields, readQueue, writeQueue, type Movement } from "../trains/waitlist";
 import type { CallContext } from "../lib/context";
 import { writeAudit } from "../lib/audit";
 import {
@@ -42,6 +44,7 @@ import {
   journeyTimes,
   smartTrainFare,
   loadTrain,
+  racQuota,
   releaseAllocations,
   scheduleId,
   segment,
@@ -62,6 +65,11 @@ export interface BookingDoc {
   status: "PENDING_PAYMENT" | "CONFIRMED" | "CANCELLED" | "EXPIRED" | "FAILED";
   paymentStatus: "PENDING" | "PAID" | "FAILED" | "REFUND_PENDING" | "REFUNDED" | "PARTIALLY_REFUNDED";
   isDemo: boolean;
+  /** Train inventory id while any passenger is RAC or waitlisted (the queue this booking is in). */
+  waitKey?: string | null;
+  /** When the chart is prepared for a queued booking (epoch ms). */
+  chartAt?: number | null;
+  chartPrepared?: boolean;
   provider: string;
   journey: Record<string, unknown> & { departureEpoch: number; arrivalEpoch: number; journeyDate: string };
   passengers: (Record<string, unknown> & { name: string; age: number; gender: string; allocation?: PassengerAllocation; seatId?: string })[];
@@ -290,6 +298,8 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     discount = ev.discountPaise;
   }
   const allocations = allocatePassengers(inv, input.classCode, input.passengers.map((p) => p.age), CHILD_FREE_AGE);
+  if (times.departureEpoch - ctx.now <= CHART_LEAD_MS && allocations.some((a) => a.status === "WL"))
+    fail("resource-exhausted", "The chart for this train has been prepared, so waitlisted tickets can no longer be booked.");
 
   // Writes (all reads are complete).
   writeTrainInventory(tx, invRef, train.id, times.startDate, input.classCode, inv, quota);
@@ -333,6 +343,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     couponReserved: !!coupon,
     holdId: null,
     inventoryReserved: true,
+    ...queueFields(invRef.id, allocations, times.departureEpoch),
   };
 }
 
@@ -349,6 +360,8 @@ function writeTrainInventory(tx: Transaction, ref: DocumentReference, trainId: s
       rac: inv.rac,
       wl: inv.wl,
       nextBerthSeq: inv.nextBerthSeq,
+      freeBerths: inv.freeBerths ?? [],
+      nextQueueSeq: inv.nextQueueSeq ?? 0,
       simulated: true,
       updatedAt: FieldValue.serverTimestamp(),
     },
@@ -445,8 +458,8 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
 // ───────────── inventory release (inside transactions) ─────────────
 
 /** Reads what is needed to release a booking's inventory; returns a function that performs the writes. */
-async function planRelease(tx: Transaction, bookingId: string, b: BookingDoc, now: number): Promise<() => void> {
-  if (!b.inventoryReserved) return () => undefined;
+async function planRelease(tx: Transaction, bookingId: string, b: BookingDoc, now: number): Promise<() => Movement[]> {
+  if (!b.inventoryReserved) return () => [];
   if (b.mode === "bus") {
     const j = b.journey as unknown as { busId: string; journeyDate: string; seatIds: string[] };
     const invRef = db().collection("busInventory").doc(busInventoryId(j.busId, j.journeyDate));
@@ -458,15 +471,22 @@ async function planRelease(tx: Transaction, bookingId: string, b: BookingDoc, no
       // update() replaces the whole maps; set(merge) would deep-merge and keep the removed seats.
       if (invSnap.exists) tx.update(invRef, { booked, holds, updatedAt: FieldValue.serverTimestamp() });
       if (b.holdId) tx.set(db().collection("seatHolds").doc(b.holdId), { status: "RELEASED", releasedAt: FieldValue.serverTimestamp() }, { merge: true });
+      return [];
     };
   }
   const j = b.journey as unknown as { trainId: string; startDate: string; classCode: TrainClass; quota?: Quota };
   const train = await loadTrain(j.trainId, tx);
   const invRef = db().collection("trainInventory").doc(trainInventoryId(j.trainId, j.startDate, j.classCode, j.quota ?? "GN"));
   const inv = inventoryFromSnap(await tx.get(invRef), train, j.startDate, j.classCode, true, j.quota ?? "GN");
+  const queue = await readQueue(tx, invRef.id, bookingId);
   return () => {
     releaseAllocations(inv, b.passengers.map((p) => p.allocation).filter((a): a is PassengerAllocation => !!a));
+    // A freed berth goes to the first RAC passenger, and the first waitlisted passenger moves up to RAC.
+    const moved = promoteQueue(inv, j.classCode, inv.racLimit ?? racQuota(j.classCode, inv.capacity), queue, now);
+    writeQueue(tx, queue, moved);
     writeTrainInventory(tx, invRef, j.trainId, j.startDate, j.classCode, inv, j.quota ?? "GN");
+    tx.update(db().collection("bookings").doc(bookingId), { waitKey: null, chartAt: null });
+    return moved;
   };
 }
 
@@ -579,7 +599,11 @@ export async function finalizeBooking(bookingId: string, pay: VerifiedPayment, n
       const inv = inventoryFromSnap(await tx.get(invRef), train, j.startDate, j.classCode, true, j.quota ?? "GN");
       try {
         allocations = allocatePassengers(inv, j.classCode, b.passengers.map((p) => p.age), CHILD_FREE_AGE);
-        invWrite = () => writeTrainInventory(tx, invRef, j.trainId, j.startDate, j.classCode, inv, j.quota ?? "GN");
+        const qf = queueFields(invRef.id, allocations, b.journey.departureEpoch);
+        invWrite = () => {
+          writeTrainInventory(tx, invRef, j.trainId, j.startDate, j.classCode, inv, j.quota ?? "GN");
+          tx.update(bookingRef, qf);
+        };
       } catch (e) {
         if (e instanceof AppError) ok = false;
         else throw e;
@@ -625,6 +649,17 @@ export async function finalizeBooking(bookingId: string, pay: VerifiedPayment, n
         logger.error("Provider booking failed", { bookingId, err: (e as Error).message });
       }
       await sendBookingConfirmation({ id: bookingId, uid: b.uid, reference: b.reference, mode: b.mode, isDemo: pay.provider === "demo", contact: b.contact, summary: summarize(b) });
+      if (pay.provider !== "demo") {
+        const j = b.journey as Record<string, unknown>;
+        await recordBookingActivity({
+          mode: b.mode,
+          from: String(b.mode === "train" ? j.fromName : j.fromCity),
+          to: String(b.mode === "train" ? j.toName : j.toCity),
+          service: b.mode === "train" ? `${j.trainNumber} ${j.trainName}` : String(j.operatorName ?? "Surya bus"),
+          travellers: b.passengers.length,
+          at: now,
+        });
+      }
       await createNotification(b.uid, {
         type: "PAYMENT_SUCCESS",
         title: "Payment received",
@@ -692,9 +727,13 @@ export async function expireBooking(bookingId: string, now = Date.now()): Promis
     const b = snap.data() as BookingDoc;
     if (b.status !== "PENDING_PAYMENT" || b.expiresAt > now) return false;
     const apply = await planRelease(tx, bookingId, b, now);
-    apply();
+    const moved = apply();
     if (b.couponReserved && b.couponCode) releaseCoupon(tx, b.couponCode, b.uid);
     tx.update(ref, { status: "EXPIRED", inventoryReserved: false, couponReserved: false, updatedAt: FieldValue.serverTimestamp() });
+    return moved;
+  }).then(async (moved) => {
+    if (moved === false) return false;
+    await notifyMovements(moved.filter((m) => m.bookingId !== bookingId));
     return true;
   });
 }
@@ -735,6 +774,13 @@ function refundQuoteFor(b: BookingDoc, now: number, rules: Awaited<ReturnType<ty
     now,
     classCode: (b.journey as { classCode?: TrainClass }).classCode,
     chargeablePassengers: chargeablePassengers(b.passengers.map((p) => p.age)),
+    waitlisted:
+      b.mode === "train" &&
+      b.passengers.some((p) => (p as { allocation?: PassengerAllocation }).allocation?.status !== "CHILD_NO_BERTH") &&
+      b.passengers.every((p) => {
+        const s = (p as { allocation?: PassengerAllocation }).allocation?.status;
+        return s === "RAC" || s === "WL" || s === "CHILD_NO_BERTH";
+      }),
     tatkalConfirmed:
       (b.journey as { quota?: Quota }).quota === "TQ" &&
       b.passengers.some((p) => (p as { allocation?: PassengerAllocation }).allocation?.status === "CNF"),
@@ -776,7 +822,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
       refundPaise = quote.refundPaise;
     }
     // Writes
-    apply();
+    const moved = apply();
     if (b.status === "PENDING_PAYMENT" && b.couponReserved && b.couponCode) releaseCoupon(tx, b.couponCode, b.uid);
     if (refundPaise > 0 && b.payment) {
       const rRef = db().collection("refunds").doc();
@@ -816,9 +862,10 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
     tx.set(db().collection("cancellationAudit").doc(), { bookingId, reference: b.reference, uid: b.uid, ...record, previousStatus: b.status, createdAt: FieldValue.serverTimestamp() });
     if (b.uid !== ctx.uid)
       writeAudit(ctx, { action: "booking.cancel", entityType: "booking", entityId: bookingId, before: { status: b.status }, after: { status: "CANCELLED", refundPaise }, note: reason }, tx);
-    return { b, refundPaise, refundId, already: false };
+    return { b, refundPaise, refundId, already: false, moved };
   });
   if (!res.already) {
+    if ("moved" in res && res.moved) await notifyMovements(res.moved);
     const provider = res.b.mode === "train" ? getTrainProvider() : getBusProvider();
     await provider
       .cancelTicket({ id: bookingId, providerRef: res.b.providerRef })

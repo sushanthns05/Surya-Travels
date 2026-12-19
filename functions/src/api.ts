@@ -31,6 +31,7 @@ import * as admin from "./admin/service";
 import * as S from "./admin/schemas";
 import { seedDemoCatalog } from "./admin/seed";
 import { writeAuditAsync } from "./lib/audit";
+import { getLiveActivity } from "./stats/activity";
 import { deleteStation, listAllStations, listCustomStations, stationInputSchema, upsertStation } from "./stations/service";
 
 const stationCode = z.string().trim().toUpperCase().refine((c) => !!getStation(c), "Unknown station");
@@ -119,6 +120,11 @@ export const publicOps: OpMap = {
     schema: z.object({}),
     access: "public",
     handler: async () => ({ stations: listCustomStations() }),
+  }),
+  liveActivity: op({
+    schema: z.object({}),
+    access: "public",
+    handler: async () => getLiveActivity(),
   }),
   getConfig: op({
     schema: z.object({}),

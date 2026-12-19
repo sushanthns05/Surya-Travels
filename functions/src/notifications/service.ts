@@ -10,7 +10,8 @@ export type NotificationType =
   | "BOOKING_CANCELLED"
   | "REFUND_UPDATE"
   | "ANNOUNCEMENT"
-  | "BOOKING_FAILED";
+  | "BOOKING_FAILED"
+  | "BOOKING_STATUS";
 
 /** In-app notification (users/{uid}/notifications). Owners may only toggle `read`. */
 export async function createNotification(uid: string, n: { type: NotificationType; title: string; body: string; bookingId?: string }): Promise<void> {

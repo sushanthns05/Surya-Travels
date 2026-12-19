@@ -6,6 +6,7 @@ import { getFaqs, getPublicSettings } from "@/services/content";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { addDays, getCity, getStation, todayIST } from "@shared";
 import { Spinner } from "@/components/common/ui";
+import { LiveActivity } from "@/components/home/LiveActivity";
 
 const POPULAR_TRAINS = [
   ["SBC", "MYS"],
@@ -50,6 +51,7 @@ export function HomePage() {
         </div>
       </section>
 
+      <LiveActivity />
       <section className="container-page mt-8 grid gap-4 sm:grid-cols-2">
         <Link
           to="/tracking/trains"

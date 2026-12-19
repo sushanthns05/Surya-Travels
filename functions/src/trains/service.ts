@@ -27,6 +27,7 @@ import {
   type TrainClass,
   type TrainSearchResult,
   type TrainStop,
+  CHART_LEAD_MS,
 } from "../shared";
 
 export const WL_QUOTA = 40;
@@ -47,6 +48,16 @@ export interface TrainInventoryState {
   quota?: Quota;
   racLimit?: number;
   wlLimit?: number;
+  /** Berths given back by cancellations, reused before new berths are numbered. */
+  freeBerths?: Berth[];
+  /** Order in which RAC/WL passengers joined the queue (first come, first promoted). */
+  nextQueueSeq?: number;
+}
+
+export interface Berth {
+  coach: string;
+  berth: number;
+  berthType: string;
 }
 
 export const trainInventoryId = (trainId: string, startDate: string, cls: TrainClass, quota: Quota = "GN") =>
@@ -89,6 +100,8 @@ export function inventoryFromSnap(
       rac: d.rac ?? 0,
       wl: d.wl ?? 0,
       nextBerthSeq: d.nextBerthSeq ?? d.booked ?? 0,
+      freeBerths: Array.isArray(d.freeBerths) ? d.freeBerths : [],
+      nextQueueSeq: d.nextQueueSeq ?? 0,
       capacity: d.capacity ?? capacity,
       bookingOpen: scheduleOpen && d.bookingOpen !== false,
       exists: true,
@@ -98,7 +111,7 @@ export function inventoryFromSnap(
   const b = train.isDemo ? simulatedBaseline(train.id, startDate, cls, capacity, quota) : { booked: 0, rac: 0, wl: 0 };
   // Tatkal berths are numbered after the general quota so simulated berth numbers never collide.
   const seqBase = quota === "TQ" ? classCapacity : 0;
-  return { ...limits, ...b, nextBerthSeq: seqBase + b.booked, capacity, bookingOpen: scheduleOpen, exists: false };
+  return { ...limits, ...b, nextBerthSeq: seqBase + b.booked, freeBerths: [], nextQueueSeq: 0, capacity, bookingOpen: scheduleOpen, exists: false };
 }
 
 export function availabilityOf(inv: TrainInventoryState, cls: TrainClass): { status: AvailabilityStatus; count: number } {
@@ -197,10 +210,13 @@ export async function buildResults(
     const open = !departed && journeyDate <= lastBookable && (schedules.get(scheduleId("train", m.train.id, times.startDate)) ?? true);
     const classes: ClassAvailability[] = TRAIN_CLASSES.filter((c) => m.train.classes[c]).map((cls) => {
       const inv = inventoryFromSnap(invMap.get(trainInventoryId(m.train.id, times.startDate, cls)), m.train, times.startDate, cls, open);
-      const av = availabilityOf(inv, cls);
+      const chartPrepared = !departed && times.departureEpoch - now <= CHART_LEAD_MS;
+      let av = availabilityOf(inv, cls);
+      if (chartPrepared && av.status === "WAITLIST") av = { status: "NOT_AVAILABLE", count: 0 };
+      const bookedPct = inv.capacity > 0 ? Math.min(100, Math.round((inv.booked / inv.capacity) * 100)) : 0;
       const sf = smartTrainFare(m.train, cls, m.from, m.to, times.departureEpoch, now, rules);
       const farePaise = sf.farePaise;
-      const out: ClassAvailability = { classCode: cls, ...av, farePaise, simulated: m.train.isDemo, ...(sf.pct ? { smartFare: { pct: sf.pct, reasons: sf.reasons } } : {}) };
+      const out: ClassAvailability = { classCode: cls, ...av, farePaise, simulated: m.train.isDemo, bookedPct, ...(chartPrepared ? { chartPrepared } : {}), ...(sf.pct ? { smartFare: { pct: sf.pct, reasons: sf.reasons } } : {}) };
       if (isTatkalClass(cls)) {
         const opensAtEpoch = tatkalOpensAt(times.startDate, cls);
         const charge = tatkalChargePaise(cls, farePaise);
@@ -283,29 +299,48 @@ export interface PassengerAllocation {
   berth?: number;
   berthType?: string;
   position?: number;
+  /** Order in the RAC/WL queue for this train, date, class and quota. */
+  queueSeq?: number;
+  /** Status when the ticket was booked (e.g. "WL 7"), kept after the passenger moves up. */
+  bookingLabel?: string;
 }
+
+/** Gives the next berth: a berth freed by a cancellation if any, otherwise a new one. */
+export function takeBerth(inv: TrainInventoryState, cls: TrainClass): Berth {
+  const freed = inv.freeBerths?.shift();
+  if (freed) return freed;
+  inv.nextBerthSeq++;
+  const berthCap = inv.quota === "TQ" ? Number.MAX_SAFE_INTEGER : inv.capacity;
+  return simulatedBerth(cls, Math.min(inv.nextBerthSeq, berthCap));
+}
+
+export const cnfLabel = (b: Berth) => `CNF / ${b.coach} / ${b.berth} / ${b.berthType}`;
+export const wlPrefixOf = (inv: Pick<TrainInventoryState, "quota">) => (inv.quota === "TQ" ? "TQWL" : "WL");
 
 /** Allocates passengers against the inventory state (mutates `inv`). Throws if the class is full. */
 export function allocatePassengers(inv: TrainInventoryState, cls: TrainClass, ages: number[], childFreeAge: number): PassengerAllocation[] {
   const rq = racLimitOf(inv, cls);
   const wlLimit = wlLimitOf(inv);
-  const wlPrefix = inv.quota === "TQ" ? "TQWL" : "WL";
-  const berthCap = inv.quota === "TQ" ? Number.MAX_SAFE_INTEGER : inv.capacity;
+  const wlPrefix = wlPrefixOf(inv);
   return ages.map((age) => {
     if (age < childFreeAge) return { status: "CHILD_NO_BERTH", label: "Child – no berth" };
     if (inv.booked < inv.capacity) {
       inv.booked++;
-      inv.nextBerthSeq++;
-      const b = simulatedBerth(cls, Math.min(inv.nextBerthSeq, berthCap));
-      return { status: "CNF", label: `CNF / ${b.coach} / ${b.berth} / ${b.berthType}`, ...b };
+      const b = takeBerth(inv, cls);
+      const label = cnfLabel(b);
+      return { status: "CNF", label, bookingLabel: label, ...b };
     }
     if (inv.rac < rq) {
       inv.rac++;
-      return { status: "RAC", label: `RAC ${inv.rac}`, position: inv.rac };
+      inv.nextQueueSeq = (inv.nextQueueSeq ?? 0) + 1;
+      const label = `RAC ${inv.rac}`;
+      return { status: "RAC", label, bookingLabel: label, position: inv.rac, queueSeq: inv.nextQueueSeq };
     }
     if (inv.wl < wlLimit) {
       inv.wl++;
-      return { status: "WL", label: `${wlPrefix} ${inv.wl}`, position: inv.wl };
+      inv.nextQueueSeq = (inv.nextQueueSeq ?? 0) + 1;
+      const label = `${wlPrefix} ${inv.wl}`;
+      return { status: "WL", label, bookingLabel: label, position: inv.wl, queueSeq: inv.nextQueueSeq };
     }
     return fail("resource-exhausted", "No seats, RAC or waitlist available in this class for the selected date.");
   });
@@ -313,7 +348,10 @@ export function allocatePassengers(inv: TrainInventoryState, cls: TrainClass, ag
 
 export function releaseAllocations(inv: TrainInventoryState, allocations: PassengerAllocation[]): void {
   for (const a of allocations) {
-    if (a.status === "CNF") inv.booked = Math.max(0, inv.booked - 1);
+    if (a.status === "CNF") {
+      inv.booked = Math.max(0, inv.booked - 1);
+      if (a.coach && a.berth) (inv.freeBerths ??= []).push({ coach: a.coach, berth: a.berth, berthType: a.berthType ?? "" });
+    }
     else if (a.status === "RAC") inv.rac = Math.max(0, inv.rac - 1);
     else if (a.status === "WL") inv.wl = Math.max(0, inv.wl - 1);
   }

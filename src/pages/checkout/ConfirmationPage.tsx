@@ -124,7 +124,7 @@ export function ConfirmationPage() {
         </div>
         <div className="relative overflow-x-auto px-5">
           <table className="table-base min-w-[30rem]">
-            <thead><tr><th>#</th><th>Passenger</th><th>Age</th><th>Gender</th><th>{b.mode === "train" ? "Status / coach / berth" : "Seat"}</th></tr></thead>
+            <thead><tr><th>#</th><th>Passenger</th><th>Age</th><th>Gender</th>{b.mode === "train" && <th>Booking status</th>}<th>{b.mode === "train" ? "Current status / coach / berth" : "Seat"}</th></tr></thead>
             <tbody>
               {b.passengers.map((p, i) => (
                 <tr key={i}>
@@ -132,11 +132,19 @@ export function ConfirmationPage() {
                   <td className="font-medium">{p.name}</td>
                   <td>{p.age}</td>
                   <td>{GENDER_LABEL[p.gender] ?? p.gender}</td>
-                  <td className={clsx(p.allocation?.status === "WL" && "text-amber-700", "font-medium")}>{b.mode === "train" ? `${p.allocation?.label ?? "—"}${b.isDemo ? " (simulated)" : ""}` : p.seatId}</td>
+                  {b.mode === "train" && <td className="text-muted">{p.allocation?.bookingLabel ?? p.allocation?.label ?? "—"}</td>}
+                  <td className={clsx(p.allocation?.status === "WL" && "text-amber-700", p.allocation?.status === "RAC" && "text-amber-700", "font-medium")}>{b.mode === "train" ? `${p.allocation?.label ?? "—"}${b.isDemo ? " (simulated)" : ""}` : p.seatId}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {b.mode === "train" && b.passengers.some((p) => p.allocation?.status === "RAC" || p.allocation?.status === "WL") && (
+            <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              {b.chartPrepared || b.status !== "CONFIRMED"
+                ? "The chart has been prepared. RAC passengers travel sharing a berth."
+                : "RAC and waitlisted passengers move up automatically when others cancel, and we notify you at every step. The chart is prepared 4 hours before departure: RAC passengers travel sharing a berth, and a ticket that is still fully waitlisted is cancelled and refunded, minus ₹60 per passenger."}
+            </p>
+          )}
         </div>
         <div className="relative grid gap-6 p-5 sm:grid-cols-2">
           <FareSummary fare={b.fare} title="Fare" />

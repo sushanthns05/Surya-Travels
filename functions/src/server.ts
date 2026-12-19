@@ -5,6 +5,7 @@ import { toHttpsError } from "./lib/errors";
 import type { CallContext } from "./lib/context";
 import { adminOps, customerOps, paymentOps, publicOps } from "./api";
 import { expireStaleBookings } from "./bookings/service";
+import { prepareDueCharts } from "./trains/waitlist";
 import { handleRazorpayWebhook } from "./payments/service";
 import { ADMIN_ROLES, type AdminRole } from "./shared";
 import { handleTrackingRequest } from "./tracking/routes";
@@ -177,7 +178,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const result = await expireStaleBookings();
+      const result = { ...(await expireStaleBookings()), ...(await prepareDueCharts()) };
       sendJson(res, 200, { data: result });
     } catch (e) {
       console.error("Expiry job failed", e instanceof Error ? e.message : String(e));
@@ -226,6 +227,18 @@ const server = http.createServer(async (req, res) => {
 });
 
 initSocketServer(server, configuredOrigins);
+
+// Background upkeep while the server is awake: release unpaid bookings (moving RAC/WL passengers up) and prepare
+// charts that are due. Both are idempotent, so overlapping runs or the /internal endpoint are harmless.
+const UPKEEP_MS = 2 * 60_000;
+let upkeepRunning = false;
+setInterval(() => {
+  if (upkeepRunning) return;
+  upkeepRunning = true;
+  Promise.all([expireStaleBookings(), prepareDueCharts()])
+    .catch((e) => console.error("Upkeep failed", e instanceof Error ? e.message : String(e)))
+    .finally(() => (upkeepRunning = false));
+}, UPKEEP_MS).unref();
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Surya Travels API + Socket.IO listening on port ${PORT}`);

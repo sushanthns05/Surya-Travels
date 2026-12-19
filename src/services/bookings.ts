@@ -5,6 +5,8 @@ import type { FareBreakdown, TransportMode } from "@shared";
 export interface Allocation {
   status: "CNF" | "RAC" | "WL" | "CHILD_NO_BERTH";
   label: string;
+  /** Status when booked (e.g. "WL 7"); differs from label once the passenger has moved up. */
+  bookingLabel?: string;
   coach?: string;
   berth?: number;
   berthType?: string;
@@ -26,6 +28,8 @@ export interface Booking {
   fare: FareBreakdown;
   couponCode: string | null;
   paymentMode: "upi" | "razorpay" | "demo";
+  /** Set once the chart is prepared (4 hours before departure) for a booking that had RAC or WL passengers. */
+  chartPrepared?: boolean;
   expiresAt: number;
   payment?: { provider: string; orderId: string | null; paymentId: string; paidAt: number } | null;
   cancellation?: { at: number; reason: string; refundPaise: number; refundPercent: number; byRole: string } | null;

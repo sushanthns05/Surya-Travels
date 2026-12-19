@@ -59,6 +59,10 @@ export interface ClassAvailability {
   simulated: boolean;
   /** Smart Fare increase included in farePaise, when any. */
   smartFare?: { pct: number; reasons: string[] };
+  /** Share of this class's berths already booked (0–100), from real bookings. */
+  bookedPct?: number;
+  /** True once the chart is prepared (4 h before departure): RAC/WL no longer moves. */
+  chartPrepared?: boolean;
   /** Tatkal quota for this class, when offered. farePaise includes the Tatkal charge. */
   tatkal?: TatkalAvailability;
 }
