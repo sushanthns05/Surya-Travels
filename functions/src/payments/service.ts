@@ -60,9 +60,26 @@ export async function createPaymentOrder(ctx: CallContext, bookingId: string) {
   const amountPaise = b.fare.totalPaise;
   const mode = paymentMode();
 
-  if (mode === "demo") {
-    if (!demoPaymentsEnabled()) fail("failed-precondition", "Payments are not available right now.");
-    return { mode: "demo" as const, bookingId, reference: b.reference, amountPaise, expiresAt: b.expiresAt, isDemo: true };
+  // Direct UPI QR + UTR verification (no Razorpay required).
+  const upiId = (process.env.MERCHANT_UPI_ID ?? "").trim();
+  const payeeName = (process.env.MERCHANT_UPI_NAME ?? "Surya Travels").trim();
+  if (mode !== "razorpay") {
+    const amountRupees = (amountPaise / 100).toFixed(2);
+    const upiUri = upiId
+      ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${encodeURIComponent(amountRupees)}&cu=INR&tn=${encodeURIComponent(`Surya Travels ${b.reference}`)}`
+      : "";
+    return {
+      mode: "upi" as const,
+      bookingId,
+      reference: b.reference,
+      amountPaise,
+      expiresAt: b.expiresAt,
+      configured: Boolean(upiId),
+      upiId: upiId || null,
+      payeeName,
+      upiUri,
+      isDemo: false,
+    };
   }
 
   let orderId = b.razorpayOrderId;
@@ -115,6 +132,95 @@ export async function verifyPayment(ctx: CallContext, input: { bookingId: string
   if (payment.order_id !== input.razorpayOrderId) fail("invalid-argument", "Payment does not match this booking.");
   if (payment.status !== "captured" && payment.status !== "authorized") fail("failed-precondition", "Payment is not complete yet.");
   return finalizeBooking(input.bookingId, { provider: "razorpay", orderId: input.razorpayOrderId, paymentId: input.razorpayPaymentId, amountPaise: payment.amount, method: payment.method ?? null }, ctx.now);
+}
+
+/**
+ * Direct UPI payment: customer submits their 12-digit UTR / transaction reference after paying to
+ * MERCHANT_UPI_ID. Booking moves to AWAITING_VERIFICATION until an admin verifies and confirms it.
+ */
+export async function submitUpiPayment(ctx: CallContext, input: { bookingId: string; utr: string }) {
+  const { ref, b } = await ownedPendingBooking(ctx, input.bookingId);
+  if (b.status === "CONFIRMED") return { status: "CONFIRMED", alreadyProcessed: true };
+  if (b.status !== "PENDING_PAYMENT") fail("failed-precondition", "This booking is no longer awaiting payment.");
+  const utr = input.utr.trim();
+  if (!/^\d{12}$/.test(utr)) fail("invalid-argument", "Please enter a valid 12-digit UPI UTR / transaction reference number.");
+
+  const dupSnap = await db().collection("payments").where("utr", "==", utr).limit(1).get();
+  if (!dupSnap.empty) {
+    const existing = dupSnap.docs[0]!.data() as { bookingId?: string };
+    if (existing.bookingId !== input.bookingId) {
+      fail("already-exists", "This UTR reference has already been submitted for another booking.");
+    }
+  }
+
+  const paymentId = `upi_${utr}`;
+  await Promise.all([
+    db().collection("payments").doc(paymentId).set(
+      {
+        bookingId: input.bookingId,
+        reference: b.reference,
+        uid: b.uid,
+        provider: "upi_direct",
+        orderId: null,
+        paymentId,
+        utr,
+        amountPaise: b.fare.totalPaise,
+        currency: "INR",
+        status: "AWAITING_VERIFICATION",
+        isDemo: false,
+        submittedAt: ctx.now,
+        createdAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    ),
+    ref.update({
+      paymentMode: "upi_direct",
+      paymentStatus: "AWAITING_VERIFICATION",
+      upiUtr: utr,
+      updatedAt: FieldValue.serverTimestamp(),
+    }),
+  ]);
+
+  await writeAuditAsync(ctx, {
+    action: "payment.upi.submit",
+    entityType: "booking",
+    entityId: input.bookingId,
+    after: { utr, amountPaise: b.fare.totalPaise, status: "AWAITING_VERIFICATION" },
+  });
+
+  return { ok: true, status: "PENDING_PAYMENT", paymentStatus: "AWAITING_VERIFICATION", utr };
+}
+
+/** Admin action to approve or reject a submitted Direct UPI UTR payment. */
+export async function reviewUpiPayment(
+  ctx: CallContext,
+  input: { bookingId: string; decision: "approve" | "reject"; note?: string },
+) {
+  const ref = db().collection("bookings").doc(input.bookingId);
+  const snap = await ref.get();
+  if (!snap.exists) return fail("not-found", "Booking not found.");
+  const b = snap.data() as BookingDoc & { upiUtr?: string };
+  if (b.status === "CONFIRMED") return { status: "CONFIRMED", alreadyProcessed: true };
+  const utr = b.upiUtr;
+  if (!utr) return fail("failed-precondition", "No UPI UTR has been submitted for this booking.");
+
+  if (input.decision === "reject") {
+    const reason = input.note?.trim() || "UPI reference could not be verified by Surya Travels.";
+    await Promise.all([
+      db().collection("payments").doc(`upi_${utr}`).set({ status: "FAILED", reviewNote: reason, reviewedBy: ctx.uid, reviewedAt: ctx.now }, { merge: true }),
+      ref.update({ paymentStatus: "FAILED", lastPaymentError: reason, updatedAt: FieldValue.serverTimestamp() }),
+    ]);
+    await writeAuditAsync(ctx, { action: "payment.upi.reject", entityType: "booking", entityId: input.bookingId, after: { utr, reason } });
+    return { status: "PENDING_PAYMENT", paymentStatus: "FAILED", utr };
+  }
+
+  await db().collection("payments").doc(`upi_${utr}`).set({ status: "CAPTURED", reviewedBy: ctx.uid, reviewedAt: ctx.now, reviewNote: input.note ?? null }, { merge: true });
+  await writeAuditAsync(ctx, { action: "payment.upi.approve", entityType: "booking", entityId: input.bookingId, after: { utr, amountPaise: b.fare.totalPaise } });
+  return finalizeBooking(
+    input.bookingId,
+    { provider: "upi_direct", orderId: null, paymentId: `upi_${utr}`, amountPaise: b.fare.totalPaise, method: "upi" },
+    ctx.now,
+  );
 }
 
 /** TEST PAYMENT: no money moves. Available only while PAYMENT_MODE is not "razorpay"; the booking is marked as a test payment. */

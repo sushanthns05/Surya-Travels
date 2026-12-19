@@ -460,7 +460,7 @@ async function planRelease(tx: Transaction, bookingId: string, b: BookingDoc, no
 // ───────────── payment finalisation ─────────────
 
 export interface VerifiedPayment {
-  provider: "demo" | "razorpay";
+  provider: "demo" | "razorpay" | "upi_direct";
   orderId: string | null;
   paymentId: string;
   amountPaise: number;

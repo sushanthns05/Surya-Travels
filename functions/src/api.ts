@@ -25,7 +25,7 @@ import { releaseHold } from "./buses/service";
 import { findTrains, getRunningStatus, reportTrainDelay } from "./trains/tracking";
 import { findBuses, getBusRunningStatus, reportBusDelay } from "./buses/tracking";
 import { cancelBooking, createBooking, lookupBooking, quoteBooking, quoteCancellation } from "./bookings/service";
-import { adminRefundAction, checkRefundStatus, completeDemoPayment, createPaymentOrder, verifyPayment } from "./payments/service";
+import { adminRefundAction, checkRefundStatus, completeDemoPayment, createPaymentOrder, reviewUpiPayment, submitUpiPayment, verifyPayment } from "./payments/service";
 import { bootstrapSuperAdmin, ensureUserProfile, setUserDisabled, setUserRole } from "./auth/service";
 import * as admin from "./admin/service";
 import * as S from "./admin/schemas";
@@ -227,6 +227,12 @@ export const paymentOps: OpMap = {
     rate: { limit: 20, windowSec: 60 },
     handler: (ctx, q) => completeDemoPayment(ctx, q),
   }),
+  submitUpiPayment: op({
+    schema: z.object({ bookingId: docId, utr: z.string().trim().regex(/^\d{12}$/, "Enter a valid 12-digit UTR number") }),
+    access: "user",
+    rate: { limit: 15, windowSec: 60 },
+    handler: (ctx, q) => submitUpiPayment(ctx, q),
+  }),
 };
 
 // ───────────── Admin ─────────────
@@ -291,6 +297,11 @@ export const adminOps: OpMap = {
     schema: z.object({ refundId: docId, action: z.enum(["initiate", "sync", "mark_processing", "mark_successful", "mark_failed"]), note: z.string().max(300).optional() }),
     access: OPS,
     handler: (ctx, q) => adminRefundAction(ctx, q),
+  }),
+  reviewUpiPayment: op({
+    schema: z.object({ bookingId: docId, decision: z.enum(["approve", "reject"]), note: z.string().max(300).optional() }),
+    access: OPS,
+    handler: (ctx, q) => reviewUpiPayment(ctx, q),
   }),
 
   setUserRole: op({
