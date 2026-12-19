@@ -1,6 +1,8 @@
 import { initializeApp, getApps, cert, type ServiceAccount } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
+import { supabaseEnabled } from "./supabase";
+import { createSupabaseFirestore } from "./supabaseFirestore";
 
 /**
  * Firestore database used by Surya Travels. The project is on the Spark plan, so this is the "(default)" database.
@@ -26,8 +28,13 @@ if (!getApps().length) {
 let _db: Firestore | null = null;
 export function db(): Firestore {
   if (!_db) {
-    _db = getFirestore(DATABASE_ID);
-    _db.settings({ ignoreUndefinedProperties: true });
+    if (supabaseEnabled() && process.env.USE_FIRESTORE !== "true") {
+      console.log("[db] Using Supabase Postgres backend (app_documents)");
+      _db = createSupabaseFirestore();
+    } else {
+      _db = getFirestore(DATABASE_ID);
+      _db.settings({ ignoreUndefinedProperties: true });
+    }
   }
   return _db;
 }

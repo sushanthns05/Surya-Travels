@@ -1,0 +1,396 @@
+import crypto from "node:crypto";
+import type { Firestore } from "firebase-admin/firestore";
+import { supabase } from "./supabase";
+
+const TABLE = "app_documents";
+
+type Dict = Record<string, unknown>;
+
+function getByPath(obj: Dict | undefined, fieldPath: string): unknown {
+  if (!obj) return undefined;
+  const parts = fieldPath.split(".");
+  let cur: unknown = obj;
+  for (const p of parts) {
+    if (cur === null || typeof cur !== "object") return undefined;
+    cur = (cur as Dict)[p];
+  }
+  return cur;
+}
+
+function setByPath(obj: Dict, fieldPath: string, value: unknown): void {
+  const parts = fieldPath.split(".");
+  let cur: Dict = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const k = parts[i]!;
+    if (cur[k] === null || typeof cur[k] !== "object" || Array.isArray(cur[k])) {
+      cur[k] = {};
+    }
+    cur = cur[k] as Dict;
+  }
+  cur[parts[parts.length - 1]!] = value;
+}
+
+function deleteByPath(obj: Dict, fieldPath: string): void {
+  const parts = fieldPath.split(".");
+  let cur: Dict = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const k = parts[i]!;
+    if (cur[k] === null || typeof cur[k] !== "object") return;
+    cur = cur[k] as Dict;
+  }
+  delete cur[parts[parts.length - 1]!];
+}
+
+function isPlainObject(v: unknown): v is Dict {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function makeTimestamp(ms: number) {
+  return {
+    seconds: Math.floor(ms / 1000),
+    nanoseconds: (ms % 1000) * 1_000_000,
+    toMillis: () => ms,
+    toDate: () => new Date(ms),
+    toJSON: () => new Date(ms).toISOString(),
+  };
+}
+
+function hydrateTimestamps(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(hydrateTimestamps);
+  if (isPlainObject(val)) {
+    if (typeof val.__ts === "number" && Object.keys(val).length === 1) {
+      return makeTimestamp(val.__ts);
+    }
+    const out: Dict = {};
+    for (const [k, v] of Object.entries(val)) out[k] = hydrateTimestamps(v);
+    return out;
+  }
+  return val;
+}
+
+function applyFieldTransform(existingVal: unknown, incoming: unknown, nowMs: number): { skip?: boolean; del?: boolean; value?: unknown } {
+  if (incoming === undefined) return { skip: true };
+  if (incoming !== null && typeof incoming === "object") {
+    const ctor = (incoming as { constructor?: { name?: string } }).constructor?.name ?? "";
+    const anyVal = incoming as { operand?: unknown; elements?: unknown[] };
+    if (ctor === "ServerTimestampTransform") {
+      return { value: { __ts: nowMs } };
+    }
+    if (ctor === "DeleteTransform") {
+      return { del: true };
+    }
+    if (ctor === "NumericIncrementTransform") {
+      const base = typeof existingVal === "number" ? existingVal : 0;
+      const delta = typeof anyVal.operand === "number" ? anyVal.operand : 0;
+      return { value: base + delta };
+    }
+    if (ctor === "ArrayUnionTransform") {
+      const arr = Array.isArray(existingVal) ? [...existingVal] : [];
+      for (const el of anyVal.elements ?? []) {
+        const clean = serializeValue(el, nowMs);
+        if (!arr.some((x) => JSON.stringify(x) === JSON.stringify(clean))) arr.push(clean);
+      }
+      return { value: arr };
+    }
+    if (ctor === "ArrayRemoveTransform") {
+      const arr = Array.isArray(existingVal) ? [...existingVal] : [];
+      const toRemove = (anyVal.elements ?? []).map((el) => JSON.stringify(serializeValue(el, nowMs)));
+      return { value: arr.filter((x) => !toRemove.includes(JSON.stringify(x))) };
+    }
+  }
+  return { value: serializeValue(incoming, nowMs) };
+}
+
+function serializeValue(val: unknown, nowMs: number): unknown {
+  if (val === undefined) return undefined;
+  if (val === null || typeof val !== "object") return val;
+  if (val instanceof Date) return { __ts: val.getTime() };
+  if (Array.isArray(val)) return val.map((x) => serializeValue(x, nowMs)).filter((x) => x !== undefined);
+  const ctor = (val as { constructor?: { name?: string } }).constructor?.name ?? "";
+  if (ctor === "ServerTimestampTransform") return { __ts: nowMs };
+  if (ctor === "NumericIncrementTransform") return (val as { operand?: number }).operand ?? 0;
+  if (ctor === "Timestamp" && typeof (val as { toMillis?: () => number }).toMillis === "function") {
+    return { __ts: (val as { toMillis: () => number }).toMillis() };
+  }
+  if (!isPlainObject(val)) return val;
+  const out: Dict = {};
+  for (const [k, v] of Object.entries(val)) {
+    const t = applyFieldTransform(undefined, v, nowMs);
+    if (t.skip || t.del) continue;
+    out[k] = t.value;
+  }
+  return out;
+}
+
+function mergeDocData(existing: Dict, incoming: Dict, merge: boolean, useDotPaths: boolean, nowMs: number): Dict {
+  const base: Dict = merge ? structuredClone(existing) : {};
+  for (const [k, v] of Object.entries(incoming)) {
+    const current = useDotPaths ? getByPath(base, k) : base[k];
+    const t = applyFieldTransform(current, v, nowMs);
+    if (t.skip) continue;
+    if (t.del) {
+      if (useDotPaths) deleteByPath(base, k);
+      else delete base[k];
+      continue;
+    }
+    if (merge && !useDotPaths && isPlainObject(current) && isPlainObject(v)) {
+      base[k] = mergeDocData(current, v, true, false, nowMs);
+    } else if (useDotPaths) {
+      setByPath(base, k, t.value);
+    } else {
+      base[k] = t.value;
+    }
+  }
+  return base;
+}
+
+function comparable(v: unknown): string | number | boolean {
+  if (isPlainObject(v) && typeof v.__ts === "number") return v.__ts;
+  if (typeof v === "object" && v !== null && typeof (v as { toMillis?: () => number }).toMillis === "function") {
+    return (v as { toMillis: () => number }).toMillis();
+  }
+  if (typeof v === "number" || typeof v === "boolean" || typeof v === "string") return v;
+  return String(v ?? "");
+}
+
+function matchesFilter(data: Dict, field: string, op: string, target: unknown): boolean {
+  const raw = getByPath(data, field);
+  switch (op) {
+    case "==":
+      return raw === target || comparable(raw) === comparable(target);
+    case "!=":
+      return raw !== target && comparable(raw) !== comparable(target);
+    case "<":
+      return raw !== undefined && comparable(raw) < comparable(target);
+    case "<=":
+      return raw !== undefined && comparable(raw) <= comparable(target);
+    case ">":
+      return raw !== undefined && comparable(raw) > comparable(target);
+    case ">=":
+      return raw !== undefined && comparable(raw) >= comparable(target);
+    case "in":
+      return Array.isArray(target) && target.includes(raw);
+    case "not-in":
+      return Array.isArray(target) && !target.includes(raw);
+    case "array-contains":
+      return Array.isArray(raw) && raw.includes(target);
+    case "array-contains-any":
+      return Array.isArray(raw) && Array.isArray(target) && raw.some((x) => target.includes(x));
+    default:
+      return false;
+  }
+}
+
+function client() {
+  const sb = supabase();
+  if (!sb) throw new Error("Supabase client is not configured (missing SUPABASE_SERVICE_ROLE_KEY).");
+  return sb;
+}
+
+class SbDocSnapshot {
+  constructor(
+    public readonly id: string,
+    public readonly ref: SbDocRef,
+    private readonly raw: Dict | null,
+  ) {}
+  get exists(): boolean {
+    return this.raw !== null;
+  }
+  data(): Dict | undefined {
+    return this.raw === null ? undefined : (hydrateTimestamps(this.raw) as Dict);
+  }
+  get(field: string): unknown {
+    return this.raw === null ? undefined : hydrateTimestamps(getByPath(this.raw, field));
+  }
+}
+
+class SbDocRef {
+  public readonly path: string;
+  constructor(
+    public readonly collectionPath: string,
+    public readonly id: string,
+  ) {
+    this.path = `${collectionPath}/${id}`;
+  }
+  collection(subName: string): SbQuery {
+    return new SbQuery(`${this.path}/${subName}`);
+  }
+  async get(): Promise<SbDocSnapshot> {
+    const { data, error } = await client()
+      .from(TABLE)
+      .select("data")
+      .eq("collection", this.collectionPath)
+      .eq("id", this.id)
+      .maybeSingle();
+    if (error) throw new Error(`[supabase] get ${this.path}: ${error.message}`);
+    return new SbDocSnapshot(this.id, this, data ? (data.data as Dict) : null);
+  }
+  async set(incoming: Dict, opts?: { merge?: boolean }): Promise<void> {
+    const nowMs = Date.now();
+    let existing: Dict = {};
+    if (opts?.merge) {
+      const snap = await this.get();
+      existing = snap.exists ? ((snap as unknown as { raw: Dict }).raw ?? {}) : {};
+    }
+    const next = mergeDocData(existing, incoming, Boolean(opts?.merge), false, nowMs);
+    const { error } = await client().from(TABLE).upsert(
+      { collection: this.collectionPath, id: this.id, data: next, updated_at: new Date(nowMs).toISOString() },
+      { onConflict: "collection,id" },
+    );
+    if (error) throw new Error(`[supabase] set ${this.path}: ${error.message}`);
+  }
+  async update(patch: Dict): Promise<void> {
+    const snap = await this.get();
+    if (!snap.exists) throw new Error(`Document not found: ${this.path}`);
+    const nowMs = Date.now();
+    const existing = ((snap as unknown as { raw: Dict }).raw ?? {}) as Dict;
+    const next = mergeDocData(existing, patch, true, true, nowMs);
+    const { error } = await client()
+      .from(TABLE)
+      .update({ data: next, updated_at: new Date(nowMs).toISOString() })
+      .eq("collection", this.collectionPath)
+      .eq("id", this.id);
+    if (error) throw new Error(`[supabase] update ${this.path}: ${error.message}`);
+  }
+  async delete(): Promise<void> {
+    const { error } = await client()
+      .from(TABLE)
+      .delete()
+      .eq("collection", this.collectionPath)
+      .eq("id", this.id);
+    if (error) throw new Error(`[supabase] delete ${this.path}: ${error.message}`);
+  }
+}
+
+interface FilterSpec {
+  field: string;
+  op: string;
+  value: unknown;
+}
+interface OrderSpec {
+  field: string;
+  dir: "asc" | "desc";
+}
+
+class SbQuery {
+  constructor(
+    protected readonly collectionPath: string,
+    protected readonly filters: FilterSpec[] = [],
+    protected readonly orders: OrderSpec[] = [],
+    protected readonly maxDocs: number | null = null,
+  ) {}
+  doc(id?: string): SbDocRef {
+    return new SbDocRef(this.collectionPath, id || crypto.randomBytes(10).toString("hex"));
+  }
+  async add(incoming: Dict): Promise<SbDocRef> {
+    const ref = this.doc();
+    await ref.set(incoming);
+    return ref;
+  }
+  where(field: string, op: string, value: unknown): SbQuery {
+    return new SbQuery(this.collectionPath, [...this.filters, { field, op, value }], this.orders, this.maxDocs);
+  }
+  orderBy(field: string, dir: "asc" | "desc" = "asc"): SbQuery {
+    return new SbQuery(this.collectionPath, this.filters, [...this.orders, { field, dir }], this.maxDocs);
+  }
+  limit(n: number): SbQuery {
+    return new SbQuery(this.collectionPath, this.filters, this.orders, n);
+  }
+  count() {
+    return {
+      get: async () => {
+        const snap = await this.get();
+        return { data: () => ({ count: snap.size }) };
+      },
+    };
+  }
+  async get(): Promise<{ empty: boolean; size: number; docs: SbDocSnapshot[] }> {
+    const { data, error } = await client()
+      .from(TABLE)
+      .select("id,data")
+      .eq("collection", this.collectionPath);
+    if (error) throw new Error(`[supabase] query ${this.collectionPath}: ${error.message}`);
+
+    let rows = (data ?? []) as Array<{ id: string; data: Dict }>;
+    for (const f of this.filters) {
+      rows = rows.filter((r) => matchesFilter(r.data, f.field, f.op, f.value));
+    }
+    if (this.orders.length > 0) {
+      rows.sort((a, b) => {
+        for (const o of this.orders) {
+          const va = o.field === "__name__" ? a.id : comparable(getByPath(a.data, o.field));
+          const vb = o.field === "__name__" ? b.id : comparable(getByPath(b.data, o.field));
+          if (va < vb) return o.dir === "asc" ? -1 : 1;
+          if (va > vb) return o.dir === "asc" ? 1 : -1;
+        }
+        return 0;
+      });
+    }
+    if (this.maxDocs !== null) rows = rows.slice(0, this.maxDocs);
+    const docs = rows.map((r) => new SbDocSnapshot(r.id, new SbDocRef(this.collectionPath, r.id), r.data));
+    return { empty: docs.length === 0, size: docs.length, docs };
+  }
+}
+
+class SbWriteBatch {
+  private ops: Array<() => Promise<void>> = [];
+  set(ref: SbDocRef, data: Dict, opts?: { merge?: boolean }) {
+    this.ops.push(() => ref.set(data, opts));
+    return this;
+  }
+  update(ref: SbDocRef, patch: Dict) {
+    this.ops.push(() => ref.update(patch));
+    return this;
+  }
+  delete(ref: SbDocRef) {
+    this.ops.push(() => ref.delete());
+    return this;
+  }
+  async commit(): Promise<void> {
+    for (const op of this.ops) await op();
+    this.ops = [];
+  }
+}
+
+/** Minimal Firestore-compatible wrapper backed by Supabase Postgres (`public.app_documents`). */
+export function createSupabaseFirestore(): Firestore {
+  const adapter = {
+    collection: (name: string) => new SbQuery(name),
+    doc: (fullPath: string) => {
+      const idx = fullPath.lastIndexOf("/");
+      if (idx === -1) throw new Error(`Invalid document path: ${fullPath}`);
+      return new SbDocRef(fullPath.slice(0, idx), fullPath.slice(idx + 1));
+    },
+    batch: () => new SbWriteBatch(),
+    getAll: async (...refs: SbDocRef[]) => {
+      if (refs.length === 0) return [];
+      return Promise.all(refs.map((r) => r.get()));
+    },
+    runTransaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+      const pending: Array<() => Promise<void>> = [];
+      const tx = {
+        get: (target: SbDocRef | SbQuery) => target.get(),
+        set: (ref: SbDocRef, data: Dict, opts?: { merge?: boolean }) => {
+          pending.push(() => ref.set(data, opts));
+          return tx;
+        },
+        update: (ref: SbDocRef, patch: Dict) => {
+          pending.push(() => ref.update(patch));
+          return tx;
+        },
+        delete: (ref: SbDocRef) => {
+          pending.push(() => ref.delete());
+          return tx;
+        },
+      };
+      const result = await fn(tx);
+      for (const op of pending) await op();
+      return result;
+    },
+    settings: () => undefined,
+  };
+  return adapter as unknown as Firestore;
+}
+
