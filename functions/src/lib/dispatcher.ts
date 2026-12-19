@@ -3,6 +3,7 @@ import type { AdminRole } from "../shared";
 import type { CallContext } from "./context";
 import { fail } from "./errors";
 import { enforceRateLimit } from "./rateLimit";
+import { ensureCustomStations } from "../stations/service";
 
 export type Access = "public" | "user" | "verified-user" | AdminRole[];
 
@@ -41,6 +42,8 @@ export async function dispatch(ops: OpMap, ctx: CallContext, payload: unknown): 
     await enforceRateLimit(`${name}:${who}`, d.rate.limit, d.rate.windowSec, ctx.now);
   }
 
+  // Admin-added stations must be registered before schemas check station codes.
+  await ensureCustomStations();
   const input = d.schema.parse(data ?? {});
   return d.handler(ctx, input);
 }

@@ -11,6 +11,11 @@ export interface Station {
   name: string;
   city: string;
   state: string;
+  /** Map position, set on stations added by admins (built-in stations keep theirs in tracking/geo.ts). */
+  lat?: number;
+  lng?: number;
+  /** True for stations an admin added at runtime (stored in Firestore `stations`). */
+  custom?: boolean;
 }
 
 type Row = [code: string, name: string, city: string];
@@ -205,7 +210,29 @@ export const STATIONS: Station[] = [
   ...S("Puducherry", [["PDY", "Puducherry", "Puducherry"]]),
 ];
 
+const BUILT_IN = new Set(STATIONS.map((s) => s.code));
 const BY_CODE = new Map(STATIONS.map((s) => [s.code, s]));
+
+/** True for stations that ship with the app (they can't be edited or replaced by admin-added stations). */
+export function isBuiltInStation(code: string): boolean {
+  return BUILT_IN.has(code.toUpperCase());
+}
+
+/**
+ * Replaces the admin-added stations known to this process. Built-in stations always win on a code clash.
+ * STATIONS is updated in place so every importer sees the same list.
+ */
+export function setCustomStations(list: Station[]): void {
+  for (let i = STATIONS.length - 1; i >= 0; i--) if (STATIONS[i]!.custom) STATIONS.splice(i, 1);
+  for (const code of [...BY_CODE.keys()]) if (!BUILT_IN.has(code)) BY_CODE.delete(code);
+  for (const raw of list) {
+    const code = raw.code.toUpperCase();
+    if (BUILT_IN.has(code) || BY_CODE.has(code)) continue;
+    const st: Station = { ...raw, code, custom: true };
+    STATIONS.push(st);
+    BY_CODE.set(code, st);
+  }
+}
 
 export function getStation(code: string): Station | undefined {
   return BY_CODE.get(code.toUpperCase());

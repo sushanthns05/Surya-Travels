@@ -1,4 +1,5 @@
 import type { GeoPoint, TrackingFreshness } from "./types";
+import { getStation } from "../shared";
 
 /**
  * Public reference coordinates for major Indian railway stations and bus cities.
@@ -313,7 +314,10 @@ export const CITY_COORDS: Record<string, GeoPoint> = {
 };
 
 export function getStationCoords(code: string): GeoPoint | null {
-  return STATION_COORDS[code.toUpperCase()] ?? null;
+  const known = STATION_COORDS[code.toUpperCase()];
+  if (known) return known;
+  const st = getStation(code);
+  return st && typeof st.lat === "number" && typeof st.lng === "number" ? { lat: st.lat, lng: st.lng } : null;
 }
 
 export function getCityCoords(cityId: string): GeoPoint | null {

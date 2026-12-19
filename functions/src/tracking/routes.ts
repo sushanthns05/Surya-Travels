@@ -6,6 +6,7 @@ import { todayIST } from "../shared";
 import { db, DATABASE_ID } from "../lib/firebase";
 import { gpsLocationSchema } from "./gps.validation";
 import { getTrainTrackingProvider } from "./train.provider";
+import { ensureCustomStations } from "../stations/service";
 import {
   createShareToken,
   getAdminFleetOverview,
@@ -57,6 +58,8 @@ export async function handleTrackingRequest(
 ): Promise<boolean> {
   const path = url.pathname;
   const method = req.method ?? "GET";
+  // Admin-added stations need their map positions for tracking.
+  if (path.startsWith("/api/tracking")) await ensureCustomStations();
 
   if (method === "GET" && path === "/api/health") {
     // Non-secret diagnostics: which database is used, whether credentials are present, and whether Firestore answers.

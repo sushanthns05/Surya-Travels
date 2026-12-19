@@ -300,3 +300,24 @@ describe("bus live status", () => {
     expect(late[0].expDep).toBe(run[0].schDep);
   });
 });
+
+describe("admin-added stations", () => {
+  it("registers custom stations for lookup and search, without overriding built-in ones", async () => {
+    const { setCustomStations, getStation, searchStations, isBuiltInStation, STATIONS } = await import("../shared");
+    const before = STATIONS.length;
+    setCustomStations([
+      { code: "ZZTS", name: "Zedtest Halt", city: "Zedtest", state: "Karnataka", lat: 14.1, lng: 75.1 },
+      { code: "SBC", name: "Fake Bengaluru", city: "Nowhere", state: "Nowhere", lat: 10, lng: 77 },
+    ]);
+    expect(getStation("zzts")?.name).toBe("Zedtest Halt");
+    expect(getStation("ZZTS")?.custom).toBe(true);
+    expect(searchStations("zedtest", 5).map((s) => s.code)).toContain("ZZTS");
+    expect(getStation("SBC")?.name).toBe("KSR Bengaluru City Jn");
+    expect(isBuiltInStation("SBC")).toBe(true);
+    expect(isBuiltInStation("ZZTS")).toBe(false);
+    expect(STATIONS.length).toBe(before + 1);
+    setCustomStations([]);
+    expect(getStation("ZZTS")).toBeUndefined();
+    expect(STATIONS.length).toBe(before);
+  });
+});

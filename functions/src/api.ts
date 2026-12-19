@@ -31,6 +31,7 @@ import * as admin from "./admin/service";
 import * as S from "./admin/schemas";
 import { seedDemoCatalog } from "./admin/seed";
 import { writeAuditAsync } from "./lib/audit";
+import { deleteStation, listAllStations, listCustomStations, stationInputSchema, upsertStation } from "./stations/service";
 
 const stationCode = z.string().trim().toUpperCase().refine((c) => !!getStation(c), "Unknown station");
 const cityId = z.string().trim().refine((c) => !!getCity(c), "Unknown city");
@@ -112,6 +113,12 @@ export const publicOps: OpMap = {
     access: "public",
     rate: { limit: 10, windowSec: 300 },
     handler: async (_ctx, q) => lookupRailwayPnr(q.pnr),
+  }),
+  // Served from memory on every page load, so no Firestore-backed rate limit here.
+  listCustomStations: op({
+    schema: z.object({}),
+    access: "public",
+    handler: async () => ({ stations: listCustomStations() }),
   }),
   getConfig: op({
     schema: z.object({}),
@@ -243,6 +250,17 @@ export const adminOps: OpMap = {
   upsertBus: op({ schema: S.busSchema, access: OPS, handler: (ctx, i) => admin.upsertBus(ctx, i) }),
   upsertOperator: op({ schema: S.operatorSchema, access: OPS, handler: (ctx, i) => admin.upsertOperator(ctx, i) }),
   upsertRoute: op({ schema: S.routeSchema, access: OPS, handler: (ctx, i) => admin.upsertRoute(ctx, i) }),
+  listStations: op({ schema: z.object({}), access: ALL_ADMINS, handler: async () => ({ stations: listAllStations() }) }),
+  upsertStation: op({
+    schema: stationInputSchema.extend({ mode: z.enum(["create", "update"]) }),
+    access: OPS,
+    handler: (ctx, i) => upsertStation(ctx, i),
+  }),
+  deleteStation: op({
+    schema: z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,6}$/) }),
+    access: OPS,
+    handler: (ctx, i) => deleteStation(ctx, i.code),
+  }),
   setEntityActive: op({
     schema: z.object({ collection: z.enum(["trains", "buses", "operators", "routes", "coupons", "announcements", "faqs"]), id: docId, active: z.boolean() }),
     access: OPS,
