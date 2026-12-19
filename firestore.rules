@@ -103,6 +103,18 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ───────── live tracking (authoritative writes strictly via Render Admin SDK) ─────────
+    match /trainTracking/{id} { allow read: if true; allow write: if false; }
+    match /trainTrackingHistory/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /busTracking/{id} { allow read: if true; allow write: if false; }
+    match /busTrackingHistory/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /trackingSessions/{id} { allow read: if isAdmin() || (signedIn() && resource.data.driverId == request.auth.uid); allow write: if false; }
+    match /trackingSubscriptions/{id} { allow read: if isAdmin() || (signedIn() && resource.data.createdBy == request.auth.uid); allow write: if false; }
+    match /trackingAlerts/{id} { allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid); allow write: if false; }
+    match /trackingRoutes/{id} { allow read: if true; allow write: if false; }
+    match /trackingStops/{id} { allow read: if true; allow write: if false; }
+    match /trackingProviderConfig/{id} { allow read: if isOpsAdmin(); allow write: if false; }
+
     // ───────── audit (append-only, server-written) ─────────
     match /adminAuditLogs/{id} { allow read: if isOpsAdmin(); allow write: if false; }
 

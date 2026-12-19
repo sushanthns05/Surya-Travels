@@ -7,6 +7,8 @@ import { adminOps, customerOps, paymentOps, publicOps } from "./api";
 import { expireStaleBookings } from "./bookings/service";
 import { handleRazorpayWebhook } from "./payments/service";
 import { ADMIN_ROLES, type AdminRole } from "./shared";
+import { handleTrackingRequest } from "./tracking/routes";
+import { initSocketServer } from "./tracking/socket.server";
 
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
@@ -49,7 +51,7 @@ function setCorsHeaders(req: http.IncomingMessage, res: http.ServerResponse): vo
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
   res.setHeader("Access-Control-Max-Age", "3600");
 }
@@ -132,12 +134,16 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const pathname = (req.url ?? "/").split("?")[0]!;
+  const url = new URL(req.url ?? "/", `http://${req.headers.host || "localhost"}`);
+  const pathname = url.pathname;
 
   if (req.method === "GET" && (pathname === "/" || pathname === "/health")) {
-    sendJson(res, 200, { ok: true, service: "surya-travels-api" });
+    sendJson(res, 200, { ok: true, service: "surya-travels-api", version: "2.0.0" });
     return;
   }
+
+  const handledTracking = await handleTrackingRequest(req, res, url, buildContext, readRawBody);
+  if (handledTracking) return;
 
   if (pathname === "/webhooks/razorpay") {
     if (req.method !== "POST") {
@@ -215,7 +221,9 @@ const server = http.createServer(async (req, res) => {
   sendJson(res, 404, { error: { code: "not-found", message: "Endpoint not found." } });
 });
 
+initSocketServer(server, configuredOrigins);
+
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Surya Travels API listening on port ${PORT}`);
+  console.log(`Surya Travels API + Socket.IO listening on port ${PORT}`);
 });
 

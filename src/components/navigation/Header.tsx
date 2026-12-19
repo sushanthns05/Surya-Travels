@@ -12,7 +12,7 @@ const NAV = [
   { to: "/buses", label: "Buses", icon: Bus },
   { to: "/account/bookings", label: "My Bookings", icon: Ticket },
   { to: "/pnr-status", label: "PNR Status", icon: ScanSearch },
-  { to: "/train-status", label: "Live Status", icon: Radio },
+  { to: "/tracking", label: "Live Tracking", icon: Radio },
   { to: "/help", label: "Help & Support", icon: CircleHelp },
 ];
 

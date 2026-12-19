@@ -1,0 +1,236 @@
+import { io, type Socket } from "socket.io-client";
+import { auth } from "@/firebase/config";
+
+export const TRACKING_API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ||
+  "https://surya-travels.onrender.com";
+
+export type DataMode = "LIVE" | "DEMO" | "UNAVAILABLE";
+export type TrackingFreshness = "FRESH" | "DELAYED" | "STALE" | "OFFLINE";
+export type BusTrackingStatus = "ACTIVE" | "PAUSED" | "COMPLETED" | "OFFLINE";
+
+export interface TrainSearchSuggestion {
+  trainNumber: string;
+  trainId: string;
+  trainName: string;
+  sourceCode: string;
+  sourceName: string;
+  destinationCode: string;
+  destinationName: string;
+  scheduledDeparture: string;
+  dataMode: DataMode;
+}
+
+export interface TrainStationStatus {
+  code: string;
+  name: string;
+  city: string;
+  lat: number | null;
+  lng: number | null;
+  distanceKm: number;
+  day: number;
+  scheduledArrival: number | null;
+  actualArrival: number | null;
+  scheduledDeparture: number | null;
+  actualDeparture: number | null;
+  haltMinutes: number | null;
+  delayMinutes: number;
+  status: "COMPLETED" | "CURRENT" | "UPCOMING";
+}
+
+export interface TrainLiveStatus {
+  trainNumber: string;
+  trainId: string;
+  trainName: string;
+  journeyDate: string;
+  source: { code: string; name: string; lat: number | null; lng: number | null };
+  destination: { code: string; name: string; lat: number | null; lng: number | null };
+  scheduledDeparture: number | null;
+  expectedDeparture: number | null;
+  scheduledArrival: number | null;
+  expectedArrival: number | null;
+  currentStationCode: string | null;
+  currentStationName: string | null;
+  currentSection: string | null;
+  status: string;
+  delayMinutes: number | null;
+  progressPercent: number;
+  distanceCoveredKm: number | null;
+  distanceRemainingKm: number | null;
+  totalDistanceKm: number | null;
+  stationsCompleted: number;
+  stationsRemaining: number;
+  totalStations: number;
+  estimatedLatitude: number | null;
+  estimatedLongitude: number | null;
+  positionType: "GPS" | "SECTION_ESTIMATE" | "STATION_ESTIMATE" | "UNKNOWN";
+  dataMode: DataMode;
+  provider: string;
+  providerMessage: string | null;
+  lastUpdatedAt: number;
+  stale: boolean;
+  stops: TrainStationStatus[];
+  routePolyline: [number, number][];
+}
+
+export interface BusSearchResult {
+  busId: string;
+  fleetNo: string;
+  name: string;
+  operatorName: string;
+  routeLabel: string;
+  departureTime: string;
+  dataMode: DataMode;
+  trackingStatus: BusTrackingStatus;
+}
+
+export interface BusStopPoint {
+  id: string;
+  name: string;
+  kind: "BOARDING" | "DROPPING" | "STOP";
+  lat: number;
+  lng: number;
+  scheduledTime: number | null;
+  eta: number | null;
+  distanceKmFromStart: number;
+  status: "COMPLETED" | "UPCOMING";
+}
+
+export interface BusLiveLocation {
+  busId: string;
+  tripId: string;
+  fleetNo: string;
+  busName: string;
+  operatorName: string;
+  routeLabel: string;
+  source: { cityId: string; name: string; lat: number; lng: number };
+  destination: { cityId: string; name: string; lat: number; lng: number };
+  latitude: number | null;
+  longitude: number | null;
+  speedKmh: number | null;
+  heading: number | null;
+  accuracyMeters: number | null;
+  lastUpdatedAt: number | null;
+  trackingStatus: BusTrackingStatus;
+  freshness: TrackingFreshness;
+  dataSource: string;
+  dataMode: DataMode;
+  distanceTravelledKm: number | null;
+  distanceRemainingKm: number | null;
+  totalDistanceKm: number | null;
+  progressPercent: number;
+  delayMinutes: number | null;
+  nextStop: { id: string; name: string; distanceKm: number; eta: number | null } | null;
+  expectedArrival: number | null;
+  scheduledDeparture: number | null;
+  scheduledArrival: number | null;
+  stops: BusStopPoint[];
+  routePolyline: [number, number][];
+  driverContactAvailable: boolean;
+}
+
+async function requestJson<T>(path: string, init: RequestInit = {}, authRequired = false): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...((init.headers as Record<string, string>) ?? {}) };
+  const user = auth.currentUser;
+  if (user) {
+    headers.Authorization = `Bearer ${await user.getIdToken()}`;
+  } else if (authRequired) {
+    throw new Error("Please sign in to continue.");
+  }
+  const res = await fetch(`${TRACKING_API_BASE}${path}`, { ...init, headers, signal: AbortSignal.timeout(20_000) });
+  const data = (await res.json().catch(() => null)) as T & { error?: { message?: string } };
+  if (!res.ok) {
+    throw new Error(data?.error?.message || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export const trackingApi = {
+  searchTrains: (q: string) =>
+    requestJson<{ results: TrainSearchSuggestion[]; dataMode: DataMode }>(`/api/tracking/trains/search?q=${encodeURIComponent(q)}`),
+  getTrainStatus: (trainNumber: string, date: string) =>
+    requestJson<TrainLiveStatus>(`/api/tracking/trains/${encodeURIComponent(trainNumber)}/status?date=${encodeURIComponent(date)}`),
+  searchBuses: (q: string) =>
+    requestJson<{ results: BusSearchResult[] }>(`/api/tracking/buses/search?q=${encodeURIComponent(q)}`),
+  getBusLocation: (busId: string, tripId: string) =>
+    requestJson<BusLiveLocation>(`/api/tracking/buses/${encodeURIComponent(busId)}/location?tripId=${encodeURIComponent(tripId)}`),
+  startBusSession: (busId: string, tripId: string, demo = false) =>
+    requestJson<{ sessionId: string; status: string; dataMode: DataMode }>(
+      "/api/tracking/buses/start",
+      { method: "POST", body: JSON.stringify({ busId, tripId, demo }) },
+      true,
+    ),
+  postBusLocation: (payload: {
+    busId: string;
+    tripId: string;
+    latitude: number;
+    longitude: number;
+    speed?: number | null;
+    heading?: number | null;
+    accuracy?: number | null;
+    timestamp?: number;
+  }) =>
+    requestJson<{ ok: boolean; location: BusLiveLocation }>(
+      "/api/tracking/buses/location",
+      { method: "POST", body: JSON.stringify(payload) },
+      true,
+    ),
+  updateBusSession: (action: "pause" | "resume" | "end", busId: string, tripId: string) =>
+    requestJson<{ sessionId: string; status: string; location: BusLiveLocation }>(
+      `/api/tracking/buses/${action}`,
+      { method: "POST", body: JSON.stringify({ busId, tripId }) },
+      true,
+    ),
+  createShareLink: (busId: string, tripId: string, expiresInHours = 24) =>
+    requestJson<{ shareToken: string; expiresAt: number; path: string }>(
+      "/api/tracking/share",
+      { method: "POST", body: JSON.stringify({ busId, tripId, expiresInHours }) },
+      true,
+    ),
+  resolveShareLink: (token: string) => requestJson<BusLiveLocation>(`/api/tracking/share/${encodeURIComponent(token)}`),
+  revokeShareLink: (token: string) =>
+    requestJson<{ ok: boolean }>(`/api/tracking/share/${encodeURIComponent(token)}`, { method: "DELETE" }, true),
+  getAdminFleet: () =>
+    requestJson<{
+      summary: { total: number; active: number; stale: number; delayed: number; offline: number; completed: number };
+      vehicles: BusLiveLocation[];
+      serverNow: number;
+    }>("/api/tracking/admin/fleet", {}, true),
+};
+
+export async function createTrackingSocket(): Promise<Socket> {
+  const token = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+  return io(TRACKING_API_BASE, {
+    transports: ["websocket", "polling"],
+    auth: token ? { token } : undefined,
+    reconnection: true,
+    reconnectionAttempts: 10,
+    reconnectionDelay: 1500,
+  });
+}
+
+export function formatTimeIST(epoch: number | null | undefined): string {
+  if (!epoch) return "—";
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(new Date(epoch));
+}
+
+export function todayDateInput(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+}
+
+export function relativeAge(epoch: number | null | undefined): string {
+  if (!epoch) return "Never";
+  const sec = Math.max(0, Math.round((Date.now() - epoch) / 1000));
+  if (sec < 10) return "Just now";
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  return `${hr}h ${min % 60}m ago`;
+}
+

@@ -15,6 +15,10 @@ import { ConfirmationPage } from "@/pages/checkout/ConfirmationPage";
 import { AccountPage } from "@/pages/account/AccountPage";
 import { ForgotPasswordPage, LoginPage, RegisterPage } from "@/pages/auth/AuthPages";
 import { HelpPage, ModeLandingPage, NotFoundPage, PnrStatusPage, PolicyPage } from "@/pages/info/InfoPages";
+import { TrackingHubPage } from "@/pages/tracking/TrackingHubPage";
+import { TrainTrackingDetailPage, TrainTrackingSearchPage } from "@/pages/tracking/TrainTrackingPages";
+import { BusTrackingDetailPage, BusTrackingSearchPage } from "@/pages/tracking/BusTrackingPages";
+import { DriverTrackingPage } from "@/pages/driver/DriverTrackingPage";
 
 // The admin console is code-split so customers never download it.
 const AdminApp = lazy(() => import("@/pages/admin/AdminApp"));
@@ -33,6 +37,12 @@ export const router = createBrowserRouter([
       { path: "/train-status", element: <TrainStatusLookupPage /> },
       { path: "/bus-status", element: <BusStatusLookupPage /> },
       { path: "/buses/:busId/running", element: <TrainRunningPage mode="bus" key="bus" /> },
+      { path: "/tracking", element: <TrackingHubPage /> },
+      { path: "/tracking/trains", element: <TrainTrackingSearchPage /> },
+      { path: "/tracking/trains/:trainNumber/:journeyDate", element: <TrainTrackingDetailPage /> },
+      { path: "/tracking/buses", element: <BusTrackingSearchPage /> },
+      { path: "/tracking/buses/:busId/:tripId", element: <BusTrackingDetailPage /> },
+      { path: "/track/share/:shareToken", element: <BusTrackingDetailPage shareMode /> },
       { path: "/buses", element: <ModeLandingPage mode="bus" /> },
       { path: "/buses/search", element: <BusSearchPage /> },
       { path: "/buses/:busId/seats", element: <BusSeatsPage /> },
@@ -50,6 +60,7 @@ export const router = createBrowserRouter([
           { path: "/booking/confirmation/:bookingId", element: <ConfirmationPage /> },
           { path: "/account", element: <AccountPage /> },
           { path: "/account/:tab", element: <AccountPage /> },
+          { path: "/driver/tracking", element: <DriverTrackingPage /> },
           { path: "/admin/access", element: lazyEl(<AdminAccessPage />) },
         ],
       },

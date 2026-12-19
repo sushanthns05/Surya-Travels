@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router";
 import { clsx } from "clsx";
-import { BarChart3, Building2, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink } from "lucide-react";
+import { BarChart3, Building2, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Radio, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { Badge } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
@@ -20,6 +20,7 @@ import { AdminContent } from "./AdminContent";
 import { AdminSupport } from "./AdminSupport";
 import { AdminAudit } from "./AdminAudit";
 import { AdminSettings } from "./AdminSettings";
+import { AdminLiveTracking } from "./AdminLiveTracking";
 
 const ROLE_LABEL: Record<AdminRole, string> = { super_admin: "Super Admin", ops_admin: "Operations Admin", support: "Support Agent" };
 const ALL: AdminRole[] = ["super_admin", "ops_admin", "support"];
@@ -27,6 +28,7 @@ const OPS: AdminRole[] = ["super_admin", "ops_admin"];
 
 const NAV: { to: string; label: string; icon: typeof BarChart3; roles: AdminRole[] }[] = [
   { to: "", label: "Overview", icon: BarChart3, roles: ALL },
+  { to: "live-tracking", label: "Live tracking", icon: Radio, roles: ALL },
   { to: "bookings", label: "Bookings", icon: Ticket, roles: ALL },
   { to: "refunds", label: "Refunds", icon: Wallet, roles: ALL },
   { to: "trains", label: "Trains", icon: Train, roles: ALL },
@@ -90,6 +92,7 @@ export default function AdminApp() {
         <main className="p-4 lg:p-6" key={location.pathname}>
           <Routes>
             <Route index element={<AdminOverview />} />
+            <Route path="live-tracking" element={<AdminLiveTracking />} />
             <Route path="bookings" element={<AdminBookings />} />
             <Route path="refunds" element={<AdminRefunds />} />
             <Route path="trains" element={<AdminTrains />} />
