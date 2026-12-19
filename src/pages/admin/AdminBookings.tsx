@@ -52,7 +52,7 @@ export function AdminBookings() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Bookings" subtitle="All customer bookings. Test-payment and demo bookings are marked and never involve real money." actions={<Button variant="outline" icon={<Download className="size-4" />} onClick={exportCsv} disabled={!list.items.length}>Export CSV ({list.items.length})</Button>} />
+      <PageHeader title="Bookings" subtitle="All customer bookings. Test bookings made before launch are marked and never involved real money." actions={<Button variant="outline" icon={<Download className="size-4" />} onClick={exportCsv} disabled={!list.items.length}>Export CSV ({list.items.length})</Button>} />
       <div className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_10rem_12rem_10rem]">
         <form onSubmit={(e) => { e.preventDefault(); setRef(search.trim().toUpperCase()); }} className="flex items-end gap-2">
           <TextInput label="Booking reference" placeholder="STB-XXXXXXXX" value={search} onChange={(e) => { setSearch(e.target.value); if (!e.target.value) setRef(""); }} />

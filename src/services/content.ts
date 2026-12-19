@@ -1,5 +1,6 @@
 import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db } from "@/firebase/config";
+import { SURYA_CONTACT, SURYA_FAQS, SURYA_POLICIES, SURYA_SUPPORT, isPlaceholderText } from "@shared";
 
 export interface Announcement { id: string; title: string; body: string; kind: "info" | "warning" | "promo"; active: boolean; order: number }
 export interface Faq { id: string; question: string; answer: string; category: string; order: number; active: boolean }
@@ -10,44 +11,52 @@ export interface PublicSettings {
   policies: { terms: string; cancellation: string; privacy: string };
 }
 
+/** Pre-launch placeholder text is never shown: placeholder fields fall back to Surya's standard content. */
+const clean = (v: string | undefined | null, fallback: string) => (v && v.trim() && !isPlaceholderText(v) ? v : fallback);
+
 export async function getAnnouncements(): Promise<Announcement[]> {
   const snap = await getDocs(query(collection(db, "announcements"), where("active", "==", true)));
-  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Announcement, "id">) })).sort((a, b) => a.order - b.order);
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<Announcement, "id">) }))
+    .filter((a) => !isPlaceholderText(a.title))
+    .map((a) => ({ ...a, body: isPlaceholderText(a.body) ? "" : a.body }))
+    .sort((a, b) => a.order - b.order);
 }
 
 export async function getFaqs(): Promise<Faq[]> {
   const snap = await getDocs(query(collection(db, "faqs"), where("active", "==", true)));
-  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Faq, "id">) })).sort((a, b) => a.order - b.order);
+  const faqs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Faq, "id">) }));
+  const out = faqs.flatMap((f) => {
+    if (!isPlaceholderText(f.answer) && !isPlaceholderText(f.question)) return [f];
+    const std = SURYA_FAQS.find((x) => x.order === f.order || x.question === f.question);
+    return std ? [{ ...f, ...std }] : [];
+  });
+  // Standard answers that are missing (for example newer FAQs) are added after the admin's own.
+  for (const std of SURYA_FAQS) if (!out.some((f) => f.question === std.question)) out.push({ id: `std-${std.order}`, active: true, ...std });
+  return out.sort((a, b) => a.order - b.order);
 }
 
-export const DEFAULT_CONTACT = {
-  email: "suryatravels26@gmail.com",
-  phone: "+91 8123465790",
-  address: "Bengaluru, Karnataka (Main Office)",
-};
+export const DEFAULT_CONTACT = SURYA_CONTACT;
 
 export async function getPublicSettings(): Promise<PublicSettings | null> {
   const s = await getDoc(doc(db, "appSettings", "public"));
-  if (!s.exists()) {
-    return {
-      companyName: "Surya Travels",
-      contact: DEFAULT_CONTACT,
-      support: { hours: "24×7", email: DEFAULT_CONTACT.email, phone: DEFAULT_CONTACT.phone },
-      policies: { terms: "", cancellation: "", privacy: "" },
-    };
-  }
-  const data = s.data() as PublicSettings;
+  const data = (s.exists() ? s.data() : {}) as Partial<PublicSettings>;
   return {
-    ...data,
+    companyName: clean(data.companyName, "Surya Travels"),
     contact: {
-      email: data.contact?.email || DEFAULT_CONTACT.email,
-      phone: data.contact?.phone || DEFAULT_CONTACT.phone,
-      address: data.contact?.address || DEFAULT_CONTACT.address,
+      email: clean(data.contact?.email, SURYA_CONTACT.email),
+      phone: clean(data.contact?.phone, SURYA_CONTACT.phone),
+      address: clean(data.contact?.address, SURYA_CONTACT.address),
     },
     support: {
-      hours: data.support?.hours || "24×7",
-      email: data.support?.email || DEFAULT_CONTACT.email,
-      phone: data.support?.phone || DEFAULT_CONTACT.phone,
+      hours: clean(data.support?.hours, SURYA_SUPPORT.hours),
+      email: clean(data.support?.email, SURYA_SUPPORT.email),
+      phone: clean(data.support?.phone, SURYA_SUPPORT.phone),
+    },
+    policies: {
+      terms: clean(data.policies?.terms, SURYA_POLICIES.terms),
+      cancellation: clean(data.policies?.cancellation, SURYA_POLICIES.cancellation),
+      privacy: clean(data.policies?.privacy, SURYA_POLICIES.privacy),
     },
   };
 }

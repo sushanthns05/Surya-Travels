@@ -225,7 +225,7 @@ export async function reviewUpiPayment(
 
 /** TEST PAYMENT: no money moves. Available only while PAYMENT_MODE is not "razorpay"; the booking is marked as a test payment. */
 export async function completeDemoPayment(ctx: CallContext, input: { bookingId: string; outcome: "success" | "failure" }) {
-  if (!demoPaymentsEnabled()) fail("permission-denied", "Demo payments are disabled in this environment.");
+  if (!demoPaymentsEnabled()) fail("permission-denied", "This payment method is not available.");
   const { b } = await ownedPendingBooking(ctx, input.bookingId);
   if (b.status === "CONFIRMED") return { status: "CONFIRMED", alreadyProcessed: true };
   if (b.status !== "PENDING_PAYMENT") fail("failed-precondition", "This booking is no longer awaiting payment.");
@@ -305,7 +305,10 @@ export async function setRefundStatus(refundId: string, status: RefundStatus, ex
   await createNotification(r.uid, {
     type: "REFUND_UPDATE",
     title: `Refund ${label}`,
-    body: `Your refund of ${formatINR(r.amountPaise)} for ${r.reference} is ${label}.${r.isDemo ? " This booking was paid with a test payment, so no money was charged or returned." : ""}`,
+    body:
+      status === "SUCCESSFUL" && typeof extra.refundUtr === "string"
+        ? `Your refund of ${formatINR(r.amountPaise)} for ${r.reference} has been sent by UPI to the account you paid from (UPI reference ${extra.refundUtr}).`
+        : `Your refund of ${formatINR(r.amountPaise)} for ${r.reference} is ${label}.${r.isDemo ? " This booking was paid with a test payment, so no money was charged or returned." : ""}`,
     bookingId: r.bookingId,
   });
   return { refundId, status };
@@ -329,6 +332,17 @@ export async function adminRefundAction(ctx: CallContext, input: { refundId: str
     const next = target[input.action];
     if (r.status === "SUCCESSFUL") fail("failed-precondition", "This refund is already complete.");
     result = await setRefundStatus(input.refundId, next, { simulated: true, lastNote: input.note ?? null });
+  } else if (r.provider === "upi_direct") {
+    // Direct-UPI payments are refunded by a Surya admin sending the money back by UPI, then recording its UTR.
+    if (r.status === "SUCCESSFUL") fail("failed-precondition", "This refund is already complete.");
+    if (input.action === "sync") fail("failed-precondition", "UPI refunds are updated by an admin after the money is sent.");
+    if (input.action === "mark_successful") {
+      const utr = (input.note ?? "").trim();
+      if (!/^\d{12}$/.test(utr)) fail("invalid-argument", "Enter the 12-digit UPI reference (UTR) of the refund you sent.");
+      result = await setRefundStatus(input.refundId, "SUCCESSFUL", { refundUtr: utr, refundedBy: ctx.uid });
+    } else {
+      result = await setRefundStatus(input.refundId, input.action === "mark_failed" ? "FAILED" : "PROCESSING", { lastNote: input.note ?? null });
+    }
   } else if (input.action === "initiate") {
     if (r.status !== "PENDING" && r.status !== "FAILED") fail("failed-precondition", "Refund has already been initiated.");
     const rf = await rzp<{ id: string; status: string }>(`/payments/${encodeURIComponent(r.paymentId)}/refund`, {

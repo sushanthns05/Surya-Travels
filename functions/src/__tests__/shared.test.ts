@@ -82,7 +82,10 @@ describe("demo train catalogue", () => {
     const direct = new Set(["SBC-MRDW", "MRDW-SBC"]); // dedicated single-train services
     for (const [k, n] of pairs) if (!direct.has(k)) expect(n).toBeGreaterThanOrEqual(5);
     expect(pairs.get("SBC-MRDW")).toBe(1);
-    expect(pairs.get("SBC-KAWR")).toBe(11); // 10 via the coast corridor + 1 direct
+    expect(pairs.get("SBC-KAWR")).toBe(16); // 10 via the coast corridor + 1 direct + 5 via Subrahmanya Road
+    const karwar = trains.filter((t) => t.stops[0].code === "SBC" && t.stops[t.stops.length - 1].code === "KAWR");
+    for (const t of karwar) for (const c of ["KNGL", "CNPT", "GOK"]) expect(t.stationCodes).toContain(c);
+    expect(karwar.filter((t) => t.stationCodes.includes("SBHR"))).toHaveLength(5);
     expect(pairs.get("SBC-MYS")).toBeGreaterThanOrEqual(10);
     expect(pairs.get("CSMT-PUNE")).toBeGreaterThanOrEqual(10);
   });

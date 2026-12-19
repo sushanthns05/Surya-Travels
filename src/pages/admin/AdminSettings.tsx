@@ -160,10 +160,10 @@ function DemoCatalog() {
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async () => {
-    if (prompt('This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and sample coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; only the stop times and fares of timetable trains that no admin has edited are brought up to date.\n\nType LOAD_DEMO_INVENTORY to continue.') !== "LOAD_DEMO_INVENTORY") return;
+    if (prompt('This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and launch coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; only the stop times and fares of timetable trains that no admin has edited are brought up to date.\n\nType LOAD_TIMETABLE to continue.') !== "LOAD_TIMETABLE") return;
     setBusy(true); setMsg(null);
     try {
-      const r = await adminApi<{ inserted: Record<string, number> }>("seedDemoCatalog", { confirm: "LOAD_DEMO_INVENTORY" });
+      const r = await adminApi<{ inserted: Record<string, number> }>("seedDemoCatalog", { confirm: "LOAD_TIMETABLE" });
       setMsg({ kind: "success", text: `Done: ${Object.entries(r.inserted).map(([k, v]) => `${v} ${k}`).join(", ")}.` });
     } catch (e) { setMsg({ kind: "error", text: errorMessage(e) }); } finally { setBusy(false); }
   };

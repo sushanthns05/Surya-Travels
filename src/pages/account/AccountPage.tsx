@@ -315,7 +315,7 @@ function PaymentsTab() {
             <tr key={p.id}>
               <td className="whitespace-nowrap">{p.createdAt ? formatDateTimeIST(p.createdAt.toMillis()) : "—"}</td>
               <td><Link className="font-mono text-royal-700" to={`/booking/confirmation/${p.bookingId}`}>{p.reference}</Link></td>
-              <td>{p.provider === "demo" ? <DemoBadge label="Test payment" /> : "Razorpay"}</td>
+              <td>{p.provider === "upi_direct" ? "UPI" : p.provider === "razorpay" ? "Razorpay" : p.provider === "demo" ? <DemoBadge label="Test payment" /> : p.provider}</td>
               <td><StatusBadge status={p.status.startsWith("CAPTURED") ? "PAID" : p.status} label={p.status.replace(/_/g, " ")} /></td>
               <td className="text-right"><Money paise={p.amountPaise} /></td>
             </tr>

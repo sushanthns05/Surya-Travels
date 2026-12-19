@@ -168,7 +168,7 @@ function SiteSettings() {
   );
   return (
     <div className="space-y-4">
-      <Alert kind="warning">Only publish real, verified company details. Leave fields as "To be configured" until they are confirmed.</Alert>
+      <Alert kind="warning">Only publish real, verified company details. Empty fields show Surya Travels' standard contact details and policies.</Alert>
       <div className="card grid gap-3 p-4 sm:grid-cols-3">
         <TextInput label="Company / brand name" disabled={!canEdit} value={s.companyName} onChange={(e) => setS({ ...s, companyName: e.target.value })} />
         <TextInput label="Contact email" disabled={!canEdit} value={s.contact.email} onChange={(e) => set("contact", { email: e.target.value })} />

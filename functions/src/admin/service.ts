@@ -284,6 +284,6 @@ export async function getAnalytics(now: number) {
     },
     utilization: { activeBusTrips: trips, bookedSeats },
     daily: Object.values(days),
-    note: "Revenue counts only payments verified server-side. Demo payments are reported separately and involve no money.",
+    note: "Revenue counts only payments verified server-side. Test payments made before launch are reported separately and involve no money.",
   };
 }

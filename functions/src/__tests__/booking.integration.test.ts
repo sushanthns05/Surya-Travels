@@ -294,7 +294,7 @@ describe("Security — authentication, authorization and IDOR", () => {
     await expectCode(call(adminOps, ctx("cust"), "getAdminAnalytics", {}), "permission-denied");
     await expectCode(call(adminOps, ctx("agent", "support"), "upsertCoupon", { code: "HACK", description: "x".repeat(5), type: "FLAT", value: 999, modes: ["bus"], validFrom: DATE, validTo: DATE }), "permission-denied");
     await expectCode(call(adminOps, ctx("ops", "ops_admin"), "setUserRole", { uid: "cust", role: "super_admin" }), "permission-denied");
-    await expectCode(call(adminOps, ctx("ops", "ops_admin"), "seedDemoCatalog", { confirm: "LOAD_DEMO_INVENTORY" }), "permission-denied");
+    await expectCode(call(adminOps, ctx("ops", "ops_admin"), "seedDemoCatalog", { confirm: "LOAD_TIMETABLE" }), "permission-denied");
   });
 
   it("blocked customers cannot transact", async () => {

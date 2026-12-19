@@ -54,14 +54,14 @@ export function ConfirmationPage() {
         {confirmed ? (
           <Alert kind="success" title={`Booking confirmed${b.isDemo ? " (demo)" : testPay ? " · test payment" : ""}`} className="mb-4">
             Your Surya Travels booking reference is <b>{b.reference}</b>. {b.isDemo ? "This is a demo booking from simulated inventory — it is not valid for travel and no railway PNR or operator ticket was issued." : "Keep this reference handy for support."}
-          {testPay && <> Paid with a test payment while online payments are in test mode — nothing was charged.</>}
+          {testPay && <> This pre-launch test booking was not charged and is not valid for travel.</>}
           </Alert>
         ) : b.status === "PENDING_PAYMENT" ? (
           <Alert kind="warning" title="Payment pending" className="mb-4">This booking is awaiting payment. <Link className="font-semibold underline" to={`/payment/${b.id}`}>Complete payment</Link></Alert>
         ) : b.status === "CANCELLED" ? (
           <Alert kind="info" title="Booking cancelled" className="mb-4">
             Cancelled on {b.cancellation ? formatDateTimeIST(b.cancellation.at) : "—"}.{" "}
-            {b.refund ? <>Refund of <b>{formatINR(b.refund.amountPaise)}</b>: <b>{b.refund.status.toLowerCase()}</b>{b.isDemo ? " (simulated)" : ""}. Refunds are shown as complete only once the payment provider confirms them.</> : "No refund was applicable."}
+            {b.refund ? <>Refund of <b>{formatINR(b.refund.amountPaise)}</b>: <b>{b.refund.status.toLowerCase()}</b>{b.isDemo ? " (simulated)" : ""}. A refund is shown as complete once it has been sent to the account you paid from.</> : "No refund was applicable."}
           </Alert>
         ) : (
           <Alert kind="error" title={`Booking ${b.status.toLowerCase()}`} className="mb-4">{b.failureReason ?? "This booking was not completed."}</Alert>
@@ -205,7 +205,7 @@ export function CancelDialog({ open, onClose, booking }: { open: boolean; onClos
       {done ? (
         <div className="text-center">
           <CheckCircle2 className="mx-auto size-10 text-green-600" />
-          <p className="mt-2 text-sm">Your booking has been cancelled{done.refundPaise > 0 ? <> and a refund of <b>{formatINR(done.refundPaise)}</b> is <b>pending</b>. You'll be notified when the payment provider confirms it.</> : ". No refund is applicable."}</p>
+          <p className="mt-2 text-sm">Your booking has been cancelled{done.refundPaise > 0 ? <> and a refund of <b>{formatINR(done.refundPaise)}</b> is <b>pending</b>. You'll be notified when it has been sent.</> : ". No refund is applicable."}</p>
           {booking.isDemo && <p className="mt-2 text-xs text-muted">Demo booking: the refund workflow is simulated and no real money is involved.</p>}
         </div>
       ) : !quote ? (

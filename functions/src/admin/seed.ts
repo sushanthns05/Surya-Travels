@@ -1,29 +1,55 @@
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import { buildDemoBuses, buildDemoRoutes, buildDemoTrains, DEMO_OPERATORS } from "../catalog/demoCatalog";
-import { DEFAULT_CANCELLATION_RULES, DEFAULT_FEE_SETTINGS, formatDateIST, todayIST, addDays } from "../shared";
+import {
+  DEFAULT_CANCELLATION_RULES,
+  DEFAULT_FEE_SETTINGS,
+  DEFAULT_SMART_FARE_RULES,
+  SURYA_CONTACT,
+  SURYA_FAQS,
+  SURYA_POLICIES,
+  SURYA_SUPPORT,
+  addDays,
+  formatDateIST,
+  isPlaceholderText,
+  todayIST,
+} from "../shared";
 
-const DEFAULT_FAQS = [
-  { question: "Whose trains and buses are listed on Surya Travels?", answer: "Every train and bus listed here is a Surya Travels service with its own Surya train number or fleet number, timetable and seat inventory. Surya Travels tickets are not Indian Railways (IRCTC) e-tickets and no railway PNR is issued; use your Surya booking reference.", category: "General", order: 1 },
-  { question: "How long are my selected bus seats held?", answer: "Selected seats are held for you for a limited time (10 minutes by default) while you enter passenger details and pay. If the hold expires, the seats are released for other customers.", category: "Bus", order: 2 },
-  { question: "What do AVAILABLE, RAC and WAITLIST mean?", answer: "AVAILABLE means confirmed berths can be allotted. RAC (Reservation Against Cancellation) gives a shared berth. WAITLIST bookings are confirmed only if others cancel. Availability is calculated from the live Surya seat inventory for each run.", category: "Train", order: 3 },
-  { question: "How do I cancel a booking?", answer: "Go to My Account → Upcoming journeys, open the booking and choose Cancel booking. The refund amount is calculated from the cancellation policy and shown before you confirm.", category: "Cancellations", order: 4 },
-  { question: "When will I receive my refund?", answer: "Refunds are processed by the payment provider after a cancellation is reviewed. You can track refund status (pending, processing, successful or failed) on the booking page. Bookings made with a test payment have nothing to refund, and their refund status is marked as a test.", category: "Cancellations", order: 5 },
-  { question: "Which payment methods are supported?", answer: "When online payments are enabled, UPI, cards, net banking and wallets are supported through Razorpay, subject to what the merchant account has enabled. Until online payments are switched on, checkout uses a clearly labelled test payment that charges nothing.", category: "Payments", order: 6 },
-];
+const DEFAULT_FAQS = SURYA_FAQS;
 
 const DEFAULT_PUBLIC_SETTINGS = {
   companyName: "Surya Travels",
-  contact: { email: "To be configured by admin", phone: "To be configured by admin", address: "To be configured by admin" },
-  support: { hours: "To be configured by admin", email: "To be configured by admin", phone: "To be configured by admin" },
-  policies: {
-    terms:
-      "These terms are a placeholder and must be reviewed and replaced by the Surya Travels administrator before live operation.\n\n1. Trains and buses listed on Surya Travels are Surya Travels services. Tickets are Surya Travels tickets, not Indian Railways (IRCTC) or third-party operator tickets.\n2. Bookings completed with a test payment (shown as TEST PAYMENT) are not charged.\n3. Customers must provide accurate passenger details.\n4. Refunds are subject to the cancellation policy and to confirmation by the payment provider.",
-    cancellation:
-      "Cancellation charges depend on how long before departure you cancel. Convenience fees and GST on fees are non-refundable.\n\nBus: 90% of fare refunded if cancelled 24h+ before departure, 75% for 12–24h, 50% for 6–12h, no refund within 6h.\nTrain: 90% for 48h+, 75% for 12–48h, 50% for 4–12h, no refund within 4h, minus a per-passenger class charge.\n\nRefunds are shown as pending until the payment provider confirms them.",
-    privacy:
-      "Surya Travels collects only the information needed to create and manage bookings (name, age, gender, contact details). Passenger details are visible only to the account holder and authorised support staff. This placeholder policy must be reviewed before live operation.",
-  },
+  contact: SURYA_CONTACT,
+  support: SURYA_SUPPORT,
+  policies: SURYA_POLICIES,
 };
+
+const LAUNCH_ANNOUNCEMENT_BODY = "Book Surya trains and buses online and pay securely by UPI.";
+
+/**
+ * Replaces pre-launch placeholder text (contact "To be configured", placeholder policies, test-payment notes) in
+ * the default content documents with Surya's standard content. Text an admin has written is kept.
+ */
+async function replacePlaceholderContent(db: Firestore): Promise<number> {
+  let n = 0;
+  const pub = db.collection("appSettings").doc("public");
+  const ps = await pub.get();
+  if (ps.exists) {
+    const d = ps.data() ?? {};
+    const patch: Record<string, unknown> = {};
+    for (const [group, std] of [["contact", SURYA_CONTACT], ["support", SURYA_SUPPORT], ["policies", SURYA_POLICIES]] as const)
+      for (const [k, v] of Object.entries(std)) if (!d[group]?.[k] || isPlaceholderText(d[group][k])) patch[`${group}.${k}`] = v;
+    if (Object.keys(patch).length) { await pub.update({ ...patch, updatedAt: FieldValue.serverTimestamp() }); n++; }
+  }
+  for (const [i, f] of SURYA_FAQS.entries()) {
+    const ref = db.collection("faqs").doc(`default-${i + 1}`);
+    const snap = await ref.get();
+    if (snap.exists && (isPlaceholderText(snap.data()?.answer) || isPlaceholderText(snap.data()?.question))) { await ref.update({ ...f, updatedAt: FieldValue.serverTimestamp() }); n++; }
+  }
+  const ann = db.collection("announcements").doc("service-launch");
+  const as = await ann.get();
+  if (as.exists && isPlaceholderText(as.data()?.body)) { await ann.update({ body: LAUNCH_ANNOUNCEMENT_BODY, updatedAt: FieldValue.serverTimestamp() }); n++; }
+  return n;
+}
 
 /** Updates stop times and fares of untouched catalogue trains to match the current timetable. Returns how many changed. */
 async function retimeCatalogTrains(db: Firestore, trains: ReturnType<typeof buildDemoTrains>): Promise<number> {
@@ -88,7 +114,7 @@ export async function seedDemoCatalog(db: Firestore): Promise<Record<string, num
   await insertMissing("routes", buildDemoRoutes() as unknown as { id: string }[]);
   await insertMissing("faqs", DEFAULT_FAQS.map((f, i) => ({ id: `default-${i + 1}`, ...f, active: true })));
   await insertMissing("announcements", [
-    { id: "service-launch", title: `Surya trains and buses run from ${formatDateIST(start)}`, body: "Online payments are in test mode: bookings are confirmed with a test payment and nothing is charged until payments go live.", kind: "info", active: true, order: 0 },
+    { id: "service-launch", title: `Surya trains and buses run from ${formatDateIST(start)}`, body: LAUNCH_ANNOUNCEMENT_BODY, kind: "info", active: true, order: 0 },
   ]);
   const today = todayIST();
   await insertMissing("coupons", [
@@ -97,7 +123,8 @@ export async function seedDemoCatalog(db: Firestore): Promise<Record<string, num
   ]);
   await insertMissing("appSettings", [
     { id: "public", ...DEFAULT_PUBLIC_SETTINGS },
-    { id: "operations", fees: DEFAULT_FEE_SETTINGS, cancellation: DEFAULT_CANCELLATION_RULES },
+    { id: "operations", fees: DEFAULT_FEE_SETTINGS, cancellation: DEFAULT_CANCELLATION_RULES, smartFare: DEFAULT_SMART_FARE_RULES },
   ]);
+  counts.placeholdersReplaced = await replacePlaceholderContent(db);
   return counts;
 }

@@ -122,7 +122,7 @@ export const STATION_COORDS: Record<string, GeoPoint> = {
   KGG: { lat: 12.44, lng: 76.38 }, KBG: { lat: 16.63, lng: 74.85 }, LWR: { lat: 15.465, lng: 74.513 },
   NTW: { lat: 12.12, lng: 76.68 }, PUT: { lat: 12.76, lng: 75.2 }, RBG: { lat: 16.49, lng: 74.78 },
   SRF: { lat: 14.17, lng: 75.02 }, SPT: { lat: 13.43, lng: 76.69 }, SDT: { lat: 17.18, lng: 77.29 },
-  DMM2: { lat: 13.34, lng: 78.21 }, SBHR: { lat: 12.66, lng: 75.61 }, TLGP: { lat: 14.214, lng: 74.88 },
+  DMM2: { lat: 13.34, lng: 78.21 }, SBHR: { lat: 12.66, lng: 75.61 }, KNGL: { lat: 13.0236, lng: 77.0297 }, CNPT: { lat: 12.9046, lng: 76.3886 }, TLGP: { lat: 14.214, lng: 74.88 },
   TK2: { lat: 13.257, lng: 76.478 }, TNGL: { lat: 15.19, lng: 76.66 }, WFD: { lat: 12.996, lng: 77.761 },
   YLM: { lat: 13.1, lng: 77.596 }, AFK: { lat: 10.19, lng: 76.386 }, CKI: { lat: 10.3, lng: 76.336 },
   CGY: { lat: 9.444, lng: 76.54 }, CNGR: { lat: 9.318, lng: 76.611 }, GUV: { lat: 10.594, lng: 76.041 },

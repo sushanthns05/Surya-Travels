@@ -224,18 +224,24 @@ const CORRIDORS: Corridor[] = [
     ["Surya Yakshagana Night Mail", "Surya Arabian Night Mail", "Mail", "19:45", "17:20", ["1A", "2A", "3A", "SL"], 1.08],
   ] },
   // Bengaluru – Hassan – Mangaluru – Udupi – Kundapura – Byndoor – Bhatkal – Murdeshwar – Karwar
-  { cc: 26, stops: [["SBC", 0, 0], ["YPR", 6, 15], ["HAS", 183, 240], ["SKLR", 225, 300], ["MAJN", 359, 570], ["SL", 381, 600], ["UD", 419, 640], ["KUDA", 447, 672], ["BYNR", 474, 700], ["BTJL", 494, 722], ["MRDW", 509, 738], ["HNA", 529, 760], ["KT", 546, 778], ["ANKL", 574, 808], ["KAWR", 599, 835]], services: [
+  { cc: 26, stops: [["SBC", 0, 0], ["YPR", 6, 15], ["KNGL", 70, 95], ["CNPT", 130, 170], ["HAS", 183, 240], ["SKLR", 225, 300], ["MAJN", 359, 570], ["SL", 381, 600], ["UD", 419, 640], ["KUDA", 447, 672], ["BYNR", 474, 700], ["BTJL", 494, 722], ["MRDW", 509, 738], ["HNA", 529, 760], ["KT", 546, 778], ["GOK", 559, 792], ["ANKL", 574, 808], ["KAWR", 599, 835]], services: [
     ["Surya Panchaganga Express", "Surya Karwar Bengaluru Express", "Express", "19:00", "18:15", ["2A", "3A", "SL", "2S"], 1.0],
     ["Surya Kollur Superfast", "Surya Sahyadri Ghat Superfast", "Superfast", "07:10", "06:40", ["CC", "3A", "SL", "2S"], 0.9],
     ["Surya Kodachadri Night Mail", "Surya Netravati Night Mail", "Mail", "21:30", "20:45", ["1A", "2A", "3A", "SL"], 1.08],
   ] },
   // Direct Bengaluru – Karwar (limited stops)
-  { cc: 27, stops: [["SBC", 0, 0], ["HAS", 183, 225], ["MAJN", 359, 525], ["UD", 419, 590], ["KUDA", 447, 618], ["MRDW", 509, 680], ["KT", 546, 716], ["KAWR", 599, 770]], services: [
+  { cc: 27, stops: [["SBC", 0, 0], ["KNGL", 70, 85], ["CNPT", 130, 160], ["HAS", 183, 225], ["MAJN", 359, 525], ["UD", 419, 590], ["KUDA", 447, 618], ["MRDW", 509, 680], ["KT", 546, 716], ["GOK", 559, 730], ["KAWR", 599, 770]], services: [
     ["Surya Karwar Direct Superfast", "Surya Bengaluru Direct Superfast", "Superfast", "20:15", "19:30", ["1A", "2A", "3A", "SL"], 1.0],
   ] },
   // Direct Bengaluru – Murdeshwar (limited stops)
   { cc: 28, stops: [["SBC", 0, 0], ["HAS", 183, 225], ["MAJN", 359, 525], ["UD", 419, 590], ["KUDA", 447, 618], ["BYNR", 474, 645], ["BTJL", 494, 666], ["MRDW", 509, 682]], services: [
     ["Surya Murdeshwar Direct Express", "Surya Murdeshwar Bengaluru Express", "Express", "21:00", "20:00", ["2A", "3A", "SL", "2S"], 1.0],
+  ] },
+  // Bengaluru – Kunigal – Hassan – Sakleshpur ghat – Subrahmanya Road – Puttur – Mangaluru – coast – Gokarna – Karwar
+  { cc: 37, stops: [["SBC", 0, 0], ["YPR", 6, 15], ["KNGL", 70, 95], ["CNPT", 130, 170], ["HAS", 183, 240], ["SKLR", 225, 300], ["SBHR", 280, 420], ["PUT", 314, 465], ["BANT", 336, 500], ["MAJN", 359, 530], ["UD", 419, 600], ["KUDA", 447, 632], ["BYNR", 474, 660], ["BTJL", 494, 682], ["MRDW", 509, 698], ["HNA", 529, 720], ["KT", 546, 738], ["GOK", 559, 752], ["ANKL", 574, 768], ["KAWR", 599, 795]], services: [
+    ["Surya Kukke Karwar Express", "Surya Kukke Bengaluru Express", "Express", "22:15", "21:15", ["2A", "3A", "SL", "2S"], 1.0],
+    ["Surya Kumaradhara Superfast", "Surya Kali Nadi Superfast", "Superfast", "09:00", "08:00", ["CC", "3A", "SL", "2S"], 0.9],
+    ["Surya Bisle Ghat Night Mail", "Surya Gokarna Night Mail", "Mail", "16:30", "15:30", ["1A", "2A", "3A", "SL"], 1.08],
   ] },
   // Surya Malnad line: Bengaluru – Shivamogga – Sagar – Siddapur – Sirsi – Yellapur – Hubballi
   { cc: 29, stops: [["SBC", 0, 0], ["TK", 70, 75], ["ASK", 165, 160], ["SMET", 275, 275], ["SAGR", 345, 350], ["SDPR", 385, 395], ["SRSI", 415, 430], ["YLP", 465, 485], ["UBL", 535, 560]], services: [

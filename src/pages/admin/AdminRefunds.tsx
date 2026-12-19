@@ -8,7 +8,7 @@ import { useCanEdit } from "./AdminApp";
 import { AdminSection, LoadMore, TableWrap, tsToMillis, usePagedQuery } from "./adminCommon";
 import { BookingDetails } from "./AdminBookings";
 
-interface Refund { bookingId: string; reference: string; amountPaise: number; status: string; reason: string; provider: string; isDemo: boolean; providerRefundId?: string; createdAt?: unknown; updatedAt?: unknown }
+interface Refund { bookingId: string; reference: string; amountPaise: number; status: string; reason: string; provider: string; paymentId?: string; refundUtr?: string; isDemo: boolean; providerRefundId?: string; createdAt?: unknown; updatedAt?: unknown }
 
 export function AdminRefunds() {
   const canEdit = useCanEdit();
@@ -18,12 +18,12 @@ export function AdminRefunds() {
   const [viewing, setViewing] = useState<string | null>(null);
   const list = usePagedQuery<Refund>(() => query(collection(db, "refunds"), ...(status ? [where("status", "==", status)] : []), orderBy("createdAt", "desc")), [status], 25);
 
-  const act = async (r: Refund & { id: string }, action: string) => {
+  const act = async (r: Refund & { id: string }, action: string, note?: string) => {
     setBusyId(r.id + action);
     setMsg(null);
     try {
-      const res = await adminApi<{ status: string }>("updateRefund", { refundId: r.id, action });
-      setMsg({ kind: "success", text: `Refund for ${r.reference} is now ${res.status}${r.isDemo ? " (simulated)" : ""}.` });
+      const res = await adminApi<{ status: string }>("updateRefund", { refundId: r.id, action, ...(note ? { note } : {}) });
+      setMsg({ kind: "success", text: `Refund for ${r.reference} is now ${res.status}${r.isDemo ? " (pre-launch test, no money)" : ""}.` });
       await list.reload();
     } catch (e) {
       setMsg({ kind: "error", text: errorMessage(e) });
@@ -34,7 +34,7 @@ export function AdminRefunds() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Refunds" subtitle="Refunds move PENDING → PROCESSING → SUCCESSFUL or FAILED. Live refunds are only marked successful when Razorpay confirms; demo refunds are simulated." />
+      <PageHeader title="Refunds" subtitle="Refunds move PENDING → PROCESSING → SUCCESSFUL or FAILED. For UPI payments, send the refund by UPI to the customer's paying account (find it in your bank statement by the payment UTR), then record the refund's 12-digit UTR." />
       <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by status">
         {["PENDING", "PROCESSING", "SUCCESSFUL", "FAILED", ""].map((s) => <Button key={s} size="sm" variant={status === s ? "secondary" : "outline"} onClick={() => setStatus(s)}>{s || "All"}</Button>)}
       </div>
@@ -51,15 +51,23 @@ export function AdminRefunds() {
                       <td><button className="font-mono text-xs font-semibold text-royal-700" onClick={() => setViewing(r.bookingId)}>{r.reference}</button></td>
                       <td className="whitespace-nowrap text-xs">{tsToMillis(r.createdAt) ? formatDateTimeIST(tsToMillis(r.createdAt)!) : "—"}</td>
                       <td className="text-xs">{r.reason.replace(/_/g, " ").toLowerCase()}</td>
-                      <td>{r.isDemo ? <DemoBadge label="Demo" /> : "Razorpay"}</td>
+                      <td className="text-xs">
+                        {r.isDemo ? <DemoBadge label="Pre-launch test" /> : r.provider === "upi_direct" ? <>UPI · paid with UTR <span className="font-mono">{r.paymentId?.replace(/^upi_/, "") ?? "—"}</span>{r.refundUtr && <> · refund UTR <span className="font-mono">{r.refundUtr}</span></>}</> : "Razorpay"}
+                      </td>
                       <td><StatusBadge status={r.status} /></td>
                       <td className="text-right"><Money paise={r.amountPaise} /></td>
                       <td className="whitespace-nowrap text-right">
                         {canEdit && r.status !== "SUCCESSFUL" && (
-                          r.isDemo ? (
+                          r.provider === "upi_direct" && !r.isDemo ? (
+                            <div className="flex justify-end gap-1">
+                              {r.status === "PENDING" && <Button size="sm" variant="outline" loading={busyId === r.id + "mark_processing"} onClick={() => act(r, "mark_processing")}>Start</Button>}
+                              <Button size="sm" variant="outline" loading={busyId === r.id + "mark_successful"} onClick={() => { const utr = prompt(`Send ₹${(r.amountPaise / 100).toFixed(2)} by UPI to the customer, then enter the 12-digit UTR of that refund:`); if (utr) void act(r, "mark_successful", utr.trim()); }}>Mark sent</Button>
+                              <Button size="sm" variant="ghost" loading={busyId === r.id + "mark_failed"} onClick={() => act(r, "mark_failed")}>Fail</Button>
+                            </div>
+                          ) : r.isDemo ? (
                             <div className="flex justify-end gap-1">
                               {r.status === "PENDING" && <Button size="sm" variant="outline" loading={busyId === r.id + "initiate"} onClick={() => act(r, "initiate")}>Start</Button>}
-                              <Button size="sm" variant="outline" loading={busyId === r.id + "mark_successful"} onClick={() => act(r, "mark_successful")}>Mark refunded (test payment)</Button>
+                              <Button size="sm" variant="outline" loading={busyId === r.id + "mark_successful"} onClick={() => act(r, "mark_successful")}>Close (no money)</Button>
                               <Button size="sm" variant="ghost" loading={busyId === r.id + "mark_failed"} onClick={() => act(r, "mark_failed")}>Fail</Button>
                             </div>
                           ) : (

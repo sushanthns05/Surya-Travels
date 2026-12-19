@@ -71,7 +71,7 @@ Roles: **SUPER** = super_admin · **OPS** = super_admin, ops_admin · **ALL_ADMI
 | `setUserRole` | SUPER | Grant or revoke `stRole` (merged into existing claims) |
 | `setUserDisabled` | OPS | Block or unblock a customer |
 | `updateSupportTicket` | ALL_ADMINS | Reply or change status |
-| `seedDemoCatalog` | SUPER | `{confirm: "LOAD_DEMO_INVENTORY"}` — inserts the Surya timetable, never overwrites |
+| `seedDemoCatalog` | SUPER | `{confirm: "LOAD_TIMETABLE"}` — inserts the Surya timetable, never overwrites |
 
 ## HTTP and scheduled
 

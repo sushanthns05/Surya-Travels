@@ -25,7 +25,7 @@ export interface Booking {
   contact: { phone: string; email: string };
   fare: FareBreakdown;
   couponCode: string | null;
-  paymentMode: "demo" | "razorpay";
+  paymentMode: "upi" | "razorpay" | "demo";
   expiresAt: number;
   payment?: { provider: string; orderId: string | null; paymentId: string; paidAt: number } | null;
   cancellation?: { at: number; reason: string; refundPaise: number; refundPercent: number; byRole: string } | null;

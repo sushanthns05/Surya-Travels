@@ -71,7 +71,8 @@ export interface BookingDoc {
   couponReserved: boolean;
   holdId: string | null;
   inventoryReserved: boolean;
-  paymentMode: "demo" | "razorpay";
+  /** "demo" only on bookings made before launch. */
+  paymentMode: "upi" | "razorpay" | "demo";
   expiresAt: number;
   idempotencyKey: string;
   payment?: { provider: string; orderId: string | null; paymentId: string; paidAt: number } | null;
@@ -212,7 +213,7 @@ export async function createBooking(
   const uid = ctx.uid!;
   const bookingRef = db().collection("bookings").doc(idempotentId(uid, input.idempotencyKey));
   const { fees } = await getSettings();
-  const paymentMode = process.env.PAYMENT_MODE === "razorpay" ? "razorpay" : "demo";
+  const paymentMode = process.env.PAYMENT_MODE === "razorpay" ? "razorpay" : "upi";
 
   if (!input.passengers.some((p) => p.age >= MIN_LEAD_ADULT_AGE))
     fail("invalid-argument", `At least one passenger must be ${MIN_LEAD_ADULT_AGE} years or older.`);
@@ -623,7 +624,7 @@ export async function finalizeBooking(bookingId: string, pay: VerifiedPayment, n
       } catch (e) {
         logger.error("Provider booking failed", { bookingId, err: (e as Error).message });
       }
-      await sendBookingConfirmation({ id: bookingId, uid: b.uid, reference: b.reference, mode: b.mode, isDemo: b.paymentMode === "demo", contact: b.contact, summary: summarize(b) });
+      await sendBookingConfirmation({ id: bookingId, uid: b.uid, reference: b.reference, mode: b.mode, isDemo: pay.provider === "demo", contact: b.contact, summary: summarize(b) });
       await createNotification(b.uid, {
         type: "PAYMENT_SUCCESS",
         title: "Payment received",
@@ -827,7 +828,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
       title: `Booking ${res.b.reference} cancelled`,
       body:
         res.refundPaise > 0
-          ? `A refund of ${formatINR(res.refundPaise)} is pending. We will notify you when the payment provider confirms it.`
+          ? `A refund of ${formatINR(res.refundPaise)} is pending. We will notify you when it has been sent.`
           : "No refund is applicable for this cancellation.",
       bookingId,
     });

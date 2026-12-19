@@ -6,7 +6,7 @@ import { z } from "zod";
 import { op, type OpMap } from "./lib/dispatcher";
 import { db } from "./lib/firebase";
 import { fail } from "./lib/errors";
-import { getSettings } from "./lib/settings";
+import { demoPaymentsEnabled, getSettings, paymentMode } from "./lib/settings";
 import {
   dateSchema,
   trainClassSchema,
@@ -126,8 +126,8 @@ export const publicOps: OpMap = {
     handler: async () => {
       const { fees, cancellation } = await getSettings();
       return {
-        paymentMode: process.env.PAYMENT_MODE === "razorpay" ? "razorpay" : "demo",
-        demoPayments: process.env.PAYMENT_MODE !== "razorpay" && process.env.DEMO_PAYMENTS_ENABLED !== "false",
+        paymentMode: paymentMode(),
+        demoPayments: demoPaymentsEnabled(),
         trainProvider: getTrainProvider().id,
         busProvider: getBusProvider().id,
         fees,
@@ -335,7 +335,7 @@ export const adminOps: OpMap = {
   updateSupportTicket: op({ schema: S.supportTicketUpdateSchema, access: ALL_ADMINS, handler: (ctx, i) => admin.updateSupportTicket(ctx, i) }),
 
   seedDemoCatalog: op({
-    schema: z.object({ confirm: z.literal("LOAD_DEMO_INVENTORY") }),
+    schema: z.object({ confirm: z.literal("LOAD_TIMETABLE") }),
     access: SUPER,
     handler: async (ctx) => {
       if (process.env.ALLOW_DEMO_SEED === "false") fail("failed-precondition", "Loading the timetable is turned off on this server (ALLOW_DEMO_SEED=false). Remove that setting or set it to true, then try again.");

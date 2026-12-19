@@ -34,7 +34,7 @@ export function AdminOverview() {
     ["Completed journeys", t.completedJourneys, "last 30 days of bookings"],
     ["Cancelled bookings", t.cancelled],
     ["Revenue (verified)", formatINR(t.verifiedRevenuePaise), "real payments only"],
-    ["Test payments", formatINR(t.demoRevenuePaise), "test mode — no money"],
+    ["Pre-launch test payments", formatINR(t.demoRevenuePaise), "no money involved"],
     ["Pending payments", t.pendingPayments],
     ["Refunds pending", t.refundsPending],
   ];

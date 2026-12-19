@@ -34,12 +34,14 @@ export function clearSettingsCache(): void {
   cache = null;
 }
 
-export type PaymentMode = "demo" | "razorpay";
+/** "upi": direct UPI to Surya's UPI ID with UTR verification (default). "razorpay": Razorpay checkout. */
+export type PaymentMode = "upi" | "razorpay";
 
 export function paymentMode(): PaymentMode {
-  return process.env.PAYMENT_MODE === "razorpay" ? "razorpay" : "demo";
+  return process.env.PAYMENT_MODE === "razorpay" ? "razorpay" : "upi";
 }
 
 export function demoPaymentsEnabled(): boolean {
-  return paymentMode() === "demo" && process.env.DEMO_PAYMENTS_ENABLED !== "false";
+  // Test payments confirm a booking without money, so they exist only on the local Firebase emulators.
+  return paymentMode() === "upi" && (!!process.env.FIRESTORE_EMULATOR_HOST || process.env.FUNCTIONS_EMULATOR === "true");
 }
