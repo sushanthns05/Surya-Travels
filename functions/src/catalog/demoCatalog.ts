@@ -1,8 +1,8 @@
 /**
- * Surya Travels timetable catalogue (formerly the demo inventory). Every train, bus, schedule and availability figure generated here is
- * SIMULATED and flagged with isDemo=true. Train numbers use a reserved 9xxxx demo range and names are fictional,
- * so nothing here can be mistaken for a live Indian Railways or bus-operator schedule.
+ * Surya Travels timetable catalogue: every Surya train, bus and route, generated from the corridor tables below.
+ * Main corridors use train numbers 9xxxx and branch lines 8xxxx, outside the Indian Railways ranges.
  */
+import { NETWORK_CORRIDORS, TRUNK_CORRIDORS } from "./networkCorridors";
 import {
   getLayout,
   minutesToTime,
@@ -327,7 +327,12 @@ function expandCorridors(corridors: Corridor[]): Corridor[] {
   });
 }
 
-const ALL_CORRIDORS = expandCorridors(CORRIDORS);
+// Branch lines serving the stations added from the Surya stations report (5 services each way, numbered 8xxxx).
+const ALL_CORRIDORS = [...expandCorridors(CORRIDORS), ...(NETWORK_CORRIDORS as Corridor[]), ...(TRUNK_CORRIDORS as Corridor[])];
+
+/** Main corridors use 9CCxx; branch lines (cc ≥ 100) use 8xxx1–8xxx0, ten numbers per line. */
+const trainNumber = (cc: number, s: number, dir: 0 | 1) =>
+  String(cc >= 100 ? 80000 + (cc - 100) * 10 + s * 2 + 1 + dir : 90000 + cc * 100 + s * 2 + 1 + dir);
 
 const paced = (specs: StopSpec[], pace: number): StopSpec[] => specs.map(([c, d, m]) => [c, d, Math.round((m * pace) / 5) * 5]);
 
@@ -338,7 +343,7 @@ export function buildDemoTrains(serviceStartDate: string | null = null): Train[]
     corridor.services.forEach(([name, returnName, type, start, returnStart, classes, pace], s) => {
       const out = paced(corridor.stops, pace);
       for (const dir of [0, 1] as const) {
-        const number = String(90000 + corridor.cc * 100 + s * 2 + 1 + dir);
+        const number = trainNumber(corridor.cc, s, dir);
         const stops = buildStops(dir === 0 ? start : returnStart, dir === 0 ? out : reverseSpecs(out));
         trains.push({
           id: `st-${number}`,

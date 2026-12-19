@@ -150,7 +150,7 @@ describe("Surya catalogue and layouts", () => {
       expect(t.isDemo).toBe(false);
       expect(t.provider).toBe("surya");
       expect(t.serviceStartDate).toBe("2026-12-20");
-      expect(t.number.startsWith("9")).toBe(true);
+      expect(t.number).toMatch(/^[89]\d{4}$/);
       expect(t.stops[0].departure).not.toBeNull();
       expect(t.stops[t.stops.length - 1].arrival).not.toBeNull();
       for (let i = 1; i < t.stops.length; i++) expect(t.stops[i].distanceKm).toBeGreaterThan(t.stops[i - 1].distanceKm);

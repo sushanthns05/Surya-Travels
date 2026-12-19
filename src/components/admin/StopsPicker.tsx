@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, Plus, X } from "lucide-react";
 import clsx from "clsx";
 import { getCity, getStation, searchCities, searchStations } from "@shared";
 
@@ -24,6 +24,39 @@ export function allKnown(kind: Kind, stops: string[]): boolean {
   return stops.every((v) => (kind === "station" ? !!getStation(v) : !!getCity(v)));
 }
 
+/** Moves the item at index `from` to index `to` (both in the original array). */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return list;
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item!);
+  return next;
+}
+
+/**
+ * Drag-and-drop row reordering: spread rowProps(i) onto each row and handleProps(i) onto its grip. Rows only
+ * become draggable while the grip is held, so text in the row's inputs can still be selected normally.
+ */
+export function useRowDrag(onMove: (from: number, to: number) => void) {
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [armed, setArmed] = useState<number | null>(null);
+  const handleProps = (i: number) => ({
+    onMouseDown: () => setArmed(i),
+    onMouseUp: () => setArmed(null),
+    className: "size-4 shrink-0 cursor-grab text-muted",
+    "aria-hidden": true as const,
+  });
+  const rowProps = (i: number) => ({
+    draggable: armed === i,
+    onDragStart: (e: React.DragEvent) => { setDragging(i); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); },
+    onDragOver: (e: React.DragEvent) => { if (dragging === null) return; e.preventDefault(); setOver(i); },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); if (dragging !== null) onMove(dragging, i); setDragging(null); setOver(null); },
+    onDragEnd: () => { setDragging(null); setOver(null); setArmed(null); },
+  });
+  return { rowProps, handleProps, dragging, over };
+}
+
 /**
  * Ordered stop list where every stop is picked from Surya's station (or city) list: type a few letters, then
  * Tab or Enter adds the highlighted match. Free text can't be added.
@@ -36,18 +69,22 @@ export function StopsPicker({ kind, value, onChange, label }: { kind: Kind; valu
   const listId = useId();
   const matches = useMemo(() => (q.trim() ? options(kind, q).filter((o) => !value.includes(o.value)) : []), [kind, q, value]);
 
+  /** Where the next picked stop goes: null = at the end. */
+  const [insertAt, setInsertAt] = useState<number | null>(null);
+  const { rowProps, handleProps, dragging, over } = useRowDrag((from, to) => onChange(moveItem(value, from, to)));
+
   const add = (o: Option) => {
-    onChange([...value, o.value]);
+    const at = insertAt ?? value.length;
+    onChange([...value.slice(0, at), o.value, ...value.slice(at)]);
+    setInsertAt(null);
     setQ("");
     setHi(0);
     inputRef.current?.focus();
   };
-  const move = (i: number, d: -1 | 1) => {
-    const j = i + d;
-    if (j < 0 || j >= value.length) return;
-    const next = [...value];
-    [next[i], next[j]] = [next[j]!, next[i]!];
-    onChange(next);
+  const move = (i: number, d: -1 | 1) => onChange(moveItem(value, i, i + d));
+  const insertAfter = (i: number) => {
+    setInsertAt(i + 1);
+    inputRef.current?.focus();
   };
 
   return (
@@ -56,7 +93,12 @@ export function StopsPicker({ kind, value, onChange, label }: { kind: Kind; valu
       {value.length > 0 && (
         <ol className="mb-2 divide-y divide-line rounded-lg border border-line">
           {value.map((v, i) => (
-            <li key={v} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+            <li
+              key={v}
+              {...rowProps(i)}
+              className={clsx("flex items-center gap-2 px-3 py-1.5 text-sm", dragging === i && "opacity-40", over === i && dragging !== i && "bg-royal-50", insertAt === i + 1 && "border-b-2 border-b-royal-500")}
+            >
+              <GripVertical {...handleProps(i)} />
               <span className="w-6 text-xs text-muted">{i + 1}.</span>
               <span className={clsx("flex-1", !(kind === "station" ? getStation(v) : getCity(v)) && "text-red-600")}>
                 {stopLabel(kind, v)}
@@ -65,6 +107,7 @@ export function StopsPicker({ kind, value, onChange, label }: { kind: Kind; valu
               </span>
               <button type="button" aria-label={`Move ${stopLabel(kind, v)} up`} disabled={i === 0} onClick={() => move(i, -1)} className="text-muted hover:text-ink disabled:opacity-30"><ArrowUp className="size-4" /></button>
               <button type="button" aria-label={`Move ${stopLabel(kind, v)} down`} disabled={i === value.length - 1} onClick={() => move(i, 1)} className="text-muted hover:text-ink disabled:opacity-30"><ArrowDown className="size-4" /></button>
+              <button type="button" aria-label={`Insert a stop after ${stopLabel(kind, v)}`} title="Insert a stop after this one" disabled={i === value.length - 1} onClick={() => insertAfter(i)} className="text-muted hover:text-royal-600 disabled:opacity-30"><Plus className="size-4" /></button>
               <button type="button" aria-label={`Remove ${stopLabel(kind, v)}`} onClick={() => onChange(value.filter((x) => x !== v))} className="text-muted hover:text-red-600"><X className="size-4" /></button>
             </li>
           ))}
@@ -78,7 +121,11 @@ export function StopsPicker({ kind, value, onChange, label }: { kind: Kind; valu
           aria-expanded={open && matches.length > 0}
           aria-controls={listId}
           aria-autocomplete="list"
-          placeholder={kind === "station" ? "Add a station: type a name or code, then Tab" : "Add a city: type a name, then Tab"}
+          placeholder={
+            insertAt !== null
+              ? `Stop to insert at position ${insertAt + 1}: type a name, then Tab`
+              : kind === "station" ? "Add a station: type a name or code, then Tab" : "Add a city: type a name, then Tab"
+          }
           value={q}
           onChange={(e) => { setQ(e.target.value); setHi(0); setOpen(true); }}
           onFocus={() => setOpen(true)}
@@ -88,7 +135,8 @@ export function StopsPicker({ kind, value, onChange, label }: { kind: Kind; valu
             else if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
             else if ((e.key === "Tab" || e.key === "Enter") && matches.length > 0 && q.trim()) { e.preventDefault(); add(matches[hi] ?? matches[0]!); }
             else if (e.key === "Enter") e.preventDefault();
-            else if (e.key === "Backspace" && !q && value.length) onChange(value.slice(0, -1));
+            else if (e.key === "Escape" && insertAt !== null) setInsertAt(null);
+            else if (e.key === "Backspace" && !q && value.length && insertAt === null) onChange(value.slice(0, -1));
           }}
         />
         {open && matches.length > 0 && (
@@ -112,7 +160,13 @@ export function StopsPicker({ kind, value, onChange, label }: { kind: Kind; valu
           <p className="mt-1 text-xs text-muted">No {kind === "station" ? "station" : "city"} matches "{q}".</p>
         )}
       </div>
-      <p className="mt-1 text-xs text-muted">Source first, destination last. Use the arrows to reorder.</p>
+      {insertAt !== null && (
+        <p className="mt-1 text-xs text-royal-700">
+          The next station you pick goes in at position {insertAt + 1}.{" "}
+          <button type="button" className="underline" onClick={() => setInsertAt(null)}>Add at the end instead</button>
+        </p>
+      )}
+      <p className="mt-1 text-xs text-muted">Source first, destination last. Drag a row, or use the arrows, to reorder; + inserts a stop after that row.</p>
     </div>
   );
 }

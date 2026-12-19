@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { collection, orderBy, query } from "firebase/firestore";
-import { Plus, Pencil, Power, Trash2, Search } from "lucide-react";
+import clsx from "clsx";
+import { ArrowDown, ArrowUp, GripVertical, Plus, Pencil, Power, Trash2, Search } from "lucide-react";
 import { Alert, Badge, Button, DemoBadge, Modal, PageHeader, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { db } from "@/firebase/config";
 import { adminApi, ApiError, errorMessage } from "@/services/api";
 import { TRAIN_CLASSES, TRAIN_CLASS_NAMES, runningDaysLabel, type Train, type TrainClass, type TrainStop } from "@shared";
 import { useCanEdit } from "./AdminApp";
-import { StationInput } from "@/components/admin/StopsPicker";
+import { StationInput, moveItem, useRowDrag } from "@/components/admin/StopsPicker";
 import { AdminSection, DayPicker, FieldErrors, TableWrap, usePagedQuery } from "./adminCommon";
 
 export function AdminTrains() {
@@ -77,7 +78,9 @@ export function AdminTrains() {
   );
 }
 
-type StopRow = { code: string; arrival: string; departure: string; dayOffset: string; distanceKm: string };
+type StopRow = { key: number; code: string; arrival: string; departure: string; dayOffset: string; distanceKm: string };
+let stopKey = 0;
+const blankStop = (dayOffset = "0"): StopRow => ({ key: ++stopKey, code: "", arrival: "", departure: "", dayOffset, distanceKm: "" });
 type ClassRow = { enabled: boolean; fareRupees: string; capacity: string };
 
 function TrainEditor({ initial, onClose, onSaved }: { initial: Train | null; onClose: () => void; onSaved: (number: string) => void }) {
@@ -90,7 +93,7 @@ function TrainEditor({ initial, onClose, onSaved }: { initial: Train | null; onC
     (initial?.stops ?? [
       { code: "", arrival: null, departure: "06:00", dayOffset: 0, distanceKm: 0 },
       { code: "", arrival: "12:00", departure: null, dayOffset: 0, distanceKm: 300 },
-    ]).map((s: TrainStop) => ({ code: s.code, arrival: s.arrival ?? "", departure: s.departure ?? "", dayOffset: String(s.dayOffset), distanceKm: String(s.distanceKm) })),
+    ]).map((s: TrainStop) => ({ key: ++stopKey, code: s.code, arrival: s.arrival ?? "", departure: s.departure ?? "", dayOffset: String(s.dayOffset), distanceKm: String(s.distanceKm) })),
   );
   const [classes, setClasses] = useState<Record<TrainClass, ClassRow>>(
     Object.fromEntries(TRAIN_CLASSES.map((c) => [c, { enabled: !!initial?.classes[c], fareRupees: String(initial?.classes[c]?.fareRupees ?? ""), capacity: String(initial?.classes[c]?.capacity ?? "") }])) as Record<TrainClass, ClassRow>,
@@ -100,6 +103,9 @@ function TrainEditor({ initial, onClose, onSaved }: { initial: Train | null; onC
   const [busy, setBusy] = useState(false);
 
   const setStop = (i: number, patch: Partial<StopRow>) => setStops((s) => s.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const moveStop = (from: number, to: number) => setStops((s) => moveItem(s, from, to));
+  const insertStopAfter = (i: number) => setStops((s) => [...s.slice(0, i + 1), blankStop(s[i]?.dayOffset), ...s.slice(i + 1)]);
+  const { rowProps, handleProps, dragging, over } = useRowDrag(moveStop);
 
   const save = async () => {
     setBusy(true);
@@ -153,23 +159,32 @@ function TrainEditor({ initial, onClose, onSaved }: { initial: Train | null; onC
           <legend className="label">Route and stops (origin first, destination last)</legend>
           <div className="overflow-x-auto">
             <table className="table-base min-w-[40rem]">
-              <thead><tr><th>#</th><th>Station code</th><th>Arrival</th><th>Departure</th><th>Day +</th><th>Km</th><th /></tr></thead>
+              <thead><tr><th><span className="sr-only">Drag</span></th><th>#</th><th>Station</th><th>Arrival</th><th>Departure</th><th>Day +</th><th>Km</th><th /></tr></thead>
               <tbody>
                 {stops.map((s, i) => (
-                  <tr key={i}>
+                  <tr key={s.key} {...rowProps(i)} className={clsx(dragging === i && "opacity-40", over === i && dragging !== i && "bg-royal-50")}>
+                    <td><GripVertical {...handleProps(i)} /></td>
                     <td>{i + 1}</td>
                     <td><StationInput ariaLabel={`Stop ${i + 1} station`} value={s.code} onChange={(code) => setStop(i, { code })} /></td>
                     <td><input aria-label={`Stop ${i + 1} arrival`} type="time" className="input h-9" disabled={i === 0} value={s.arrival} onChange={(e) => setStop(i, { arrival: e.target.value })} /></td>
                     <td><input aria-label={`Stop ${i + 1} departure`} type="time" className="input h-9" disabled={i === stops.length - 1} value={s.departure} onChange={(e) => setStop(i, { departure: e.target.value })} /></td>
                     <td><input aria-label={`Stop ${i + 1} day offset`} type="number" min={0} max={4} className="input h-9 w-16" value={s.dayOffset} onChange={(e) => setStop(i, { dayOffset: e.target.value })} /></td>
                     <td><input aria-label={`Stop ${i + 1} distance`} type="number" min={0} className="input h-9 w-20" value={s.distanceKm} onChange={(e) => setStop(i, { distanceKm: e.target.value })} /></td>
-                    <td>{stops.length > 2 && <button className="rounded p-1 text-red-700" aria-label={`Remove stop ${i + 1}`} onClick={() => setStops((x) => x.filter((_, j) => j !== i))}><Trash2 className="size-4" /></button>}</td>
+                    <td>
+                      <div className="flex items-center gap-0.5">
+                        <button type="button" className="rounded p-1 text-muted hover:text-ink disabled:opacity-30" aria-label={`Move stop ${i + 1} up`} disabled={i === 0} onClick={() => moveStop(i, i - 1)}><ArrowUp className="size-4" /></button>
+                        <button type="button" className="rounded p-1 text-muted hover:text-ink disabled:opacity-30" aria-label={`Move stop ${i + 1} down`} disabled={i === stops.length - 1} onClick={() => moveStop(i, i + 1)}><ArrowDown className="size-4" /></button>
+                        <button type="button" className="rounded p-1 text-royal-700 hover:bg-royal-50 disabled:opacity-30" aria-label={`Insert a stop after stop ${i + 1}`} title="Insert a stop after this one" disabled={i === stops.length - 1} onClick={() => insertStopAfter(i)}><Plus className="size-4" /></button>
+                        {stops.length > 2 && <button type="button" className="rounded p-1 text-red-700" aria-label={`Remove stop ${i + 1}`} onClick={() => setStops((x) => x.filter((_, j) => j !== i))}><Trash2 className="size-4" /></button>}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <Button size="sm" variant="ghost" className="mt-2" icon={<Plus className="size-4" />} onClick={() => setStops((s) => [...s.slice(0, -1), { code: "", arrival: "", departure: "", dayOffset: s.at(-2)?.dayOffset ?? "0", distanceKm: "" }, s[s.length - 1]])}>Add intermediate stop</Button>
+          <Button size="sm" variant="ghost" className="mt-2" icon={<Plus className="size-4" />} onClick={() => setStops((s) => [...s.slice(0, -1), blankStop(s.at(-2)?.dayOffset), s[s.length - 1]!])}>Add stop before destination</Button>
+          <p className="mt-1 text-xs text-muted">Drag a row, or use the arrows, to reorder. + inserts a new stop straight after that row.</p>
         </fieldset>
 
         <fieldset>
