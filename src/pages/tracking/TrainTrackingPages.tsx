@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, ChevronDown, ChevronUp, Clock, RefreshCw, Share2, Train } from "lucide-react";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
+import { DayStrip } from "@/components/tracking/DayStrip";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import {
   createTrackingSocket,
@@ -114,6 +115,7 @@ export function TrainTrackingSearchPage() {
 
 export function TrainTrackingDetailPage() {
   const { trainNumber = "", journeyDate = todayDateInput() } = useParams();
+  const navigate = useNavigate();
   useDocumentTitle(`Train ${trainNumber} Live Status`);
   const [status, setStatus] = useState<TrainLiveStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -270,6 +272,10 @@ export function TrainTrackingDetailPage() {
               <Share2 className="mr-1.5 size-3.5" /> {copied ? "Copied!" : "Share"}
             </Button>
           </div>
+        </div>
+
+        <div className="mt-4">
+          <DayStrip value={journeyDate} onPick={(d) => navigate(`/tracking/trains/${encodeURIComponent(trainNumber)}/${d}`)} />
         </div>
 
         {status.providerMessage && (

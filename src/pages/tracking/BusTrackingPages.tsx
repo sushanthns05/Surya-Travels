@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Bus, Copy, RefreshCw, Share2 } from "lucide-react";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
+import { DayStrip } from "@/components/tracking/DayStrip";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import {
@@ -97,6 +98,7 @@ export function BusTrackingSearchPage() {
 
 export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boolean }) {
   const { busId = "", tripId = todayDateInput(), shareToken = "" } = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   useDocumentTitle(shareMode ? "Shared Live Bus Journey" : `Bus ${busId} Live Tracking`);
   const [loc, setLoc] = useState<BusLiveLocation | null>(null);
@@ -229,6 +231,12 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
             )}
           </div>
         </div>
+
+        {!shareMode && (
+          <div className="mt-4">
+            <DayStrip value={tripId} onPick={(d) => navigate(`/tracking/buses/${encodeURIComponent(busId)}/${d}`)} />
+          </div>
+        )}
 
         {shareUrl && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">

@@ -1,5 +1,5 @@
 import { db } from "../lib/firebase";
-import { buildRunStops, computeRunState, getStation, runsOn, todayIST, type Train } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, runsOn, todayIST, type Train } from "../shared";
 import { findTrains, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
 import { getStationCoords, interpolatePoint } from "./geo";
@@ -108,7 +108,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
   }
 
   async getLiveStatus(trainNumber: string, journeyDate: string, now: number): Promise<TrainLiveStatus> {
-    const date = journeyDate || todayIST(now);
+    let date = journeyDate || todayIST(now);
     const cacheKey = `${this.id}:${trainNumber}:${date}`;
     const cached = statusCache.get(cacheKey);
     if (cached && now - cached.at < CACHE_TTL_MS) return cached.value;
@@ -149,6 +149,20 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         stops: [],
         routePolyline: [],
       };
+    }
+
+    // If the train does not run on the requested date (e.g. before its first day of service, or not a running
+    // weekday), show its next run instead of an empty page.
+    let runNote: string | null = null;
+    if (!runsOn(train, date)) {
+      for (let i = 1; i <= 14; i++) {
+        const next = addDays(date, i);
+        if (runsOn(train, next)) {
+          runNote = `${train.number} does not run on ${formatDateIST(date)}. Showing its next run, starting ${formatDateIST(next)}.`;
+          date = next;
+          break;
+        }
+      }
     }
 
     let delayMinutes = 0;
@@ -305,6 +319,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       dataMode: "SCHEDULE",
       provider: this.id,
       providerMessage:
+        (runNote ? runNote + " " : "") +
         "Estimated position computed live from the Surya Travels timetable and delays reported by Surya operations.",
       lastUpdatedAt: now,
       stale: false,
