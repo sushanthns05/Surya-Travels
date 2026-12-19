@@ -50,3 +50,28 @@
   body { background: white; }
   .print-area { box-shadow: none !important; border: none !important; }
 }
+
+/*
+ * Capacitor app (Android/iOS): the WebView is edge-to-edge (viewport-fit=cover), so keep content clear of the
+ * status bar, notch and gesture bar. `native-app` is set on <html> by src/native/platform.ts only inside the app;
+ * on the website env(safe-area-inset-*) is 0 anyway, but these rules stay scoped to the app.
+ */
+html.native-app body {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+/* Navy strip behind the status bar icons, so scrolled content never shows through them. */
+html.native-app body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: env(safe-area-inset-top);
+  background: var(--color-navy-900);
+  z-index: 100;
+}
+html.native-app .sticky.top-0 { top: env(safe-area-inset-top); }
+html.native-app .fixed.inset-0,
+html.native-app .fixed.inset-y-0 {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+html.native-app .fixed.bottom-0 { padding-bottom: calc(0.75rem + env(safe-area-inset-bottom)); }

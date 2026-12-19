@@ -36,7 +36,10 @@ bookings, refunds, users, coupons and site content from a role-based admin dashb
 
 Detailed documents: [Architecture](docs/ARCHITECTURE.md) · [Database schema](docs/DATABASE_SCHEMA.md) ·
 [API](docs/API_DOCUMENTATION.md) · [Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) ·
-[Provider integration](docs/PROVIDER_INTEGRATION.md) · [Development log](DEVELOPMENT_LOG.md)
+[Provider integration](docs/PROVIDER_INTEGRATION.md) · [Mobile app & PWA](docs/MOBILE_APP.md) · [Development log](DEVELOPMENT_LOG.md)
+
+**Mobile app:** the website is an installable PWA, and `android/` is a Capacitor Android app built from the same
+code (`npm run android:build` for a debug APK). See [docs/MOBILE_APP.md](docs/MOBILE_APP.md).
 
 ## Features
 

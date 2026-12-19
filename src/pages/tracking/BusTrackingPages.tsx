@@ -6,6 +6,7 @@ import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { publicUrl } from "@/native/platform";
 import {
   createTrackingSocket,
   formatTimeIST,
@@ -180,7 +181,7 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
     setShareBusy(true);
     try {
       const res = await trackingApi.createShareLink(loc.busId, loc.tripId, 24);
-      const url = `${window.location.origin}${res.path}`;
+      const url = publicUrl(res.path);
       setShareUrl(url);
       await navigator.clipboard.writeText(url).catch(() => {});
     } catch (e) {

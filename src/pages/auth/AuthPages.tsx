@@ -7,6 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { authErrorMessage } from "@/services/authErrors";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { emailSchema, registerSchema, zodFieldErrors } from "@shared";
+import { isNativeApp } from "@/native/platform";
 
 type FromState = { from?: { pathname: string; search?: string }; reason?: string } | null;
 
@@ -29,6 +30,15 @@ function AuthShell({ title, subtitle, children, footer }: { title: string; subti
 function GoogleButton({ onError }: { onError: (m: string) => void }) {
   const { loginWithGoogle } = useAuth();
   const [busy, setBusy] = useState(false);
+  if (isNativeApp()) {
+    // Google's sign-in popup cannot run inside the app's WebView.
+    return (
+      <p className="rounded-xl bg-canvas p-3 text-xs leading-relaxed text-muted">
+        Google sign-in is available on the website (suryatravels.web.app). In the app, use your email and password. If you
+        created your account with Google, use “Forgot password” once to set a password for the same email.
+      </p>
+    );
+  }
   return (
     <Button
       variant="outline"

@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "Surya Travels — Train & Bus Booking",
+  "short_name": "Surya Travels",
+  "description": "Discover, compare and book Surya Travels train and bus journeys, download e-tickets and track your bus or train live.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#142B4A",
+  "theme_color": "#142B4A",
+  "lang": "en-IN",
+  "dir": "ltr",
+  "categories": ["travel", "navigation"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/logo/surya-mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Search trains", "url": "/trains", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Search buses", "url": "/buses", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "PNR status", "url": "/pnr-status", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

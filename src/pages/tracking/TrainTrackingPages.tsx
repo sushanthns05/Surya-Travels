@@ -5,6 +5,7 @@ import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { publicUrl } from "@/native/platform";
 import {
   createTrackingSocket,
   formatTimeIST,
@@ -214,7 +215,7 @@ export function TrainTrackingDetailPage() {
   }, [status]);
 
   const sharePage = async () => {
-    const url = window.location.href;
+    const url = publicUrl(window.location.pathname + window.location.search);
     if (navigator.share) {
       await navigator.share({ title: `Train ${trainNumber} Live Status`, url }).catch(() => {});
     } else {

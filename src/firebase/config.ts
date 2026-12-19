@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, connectAuthEmulator } from "firebase/auth";
+import { connectAuthEmulator, getAuth, indexedDBLocalPersistence, initializeAuth } from "firebase/auth";
+import { Capacitor } from "@capacitor/core";
 import { getFirestore, connectFirestoreEmulator, initializeFirestore } from "firebase/firestore";
 import { getFunctions, connectFunctionsEmulator } from "firebase/functions";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
@@ -26,7 +27,9 @@ if (env.VITE_APPCHECK_SITE_KEY && !USE_EMULATORS) {
   initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(env.VITE_APPCHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
 }
 
-export const auth = getAuth(app);
+// Inside the Capacitor app (Android/iOS WebView) the default getAuth() popup/redirect resolver is not usable and can
+// stall initialisation on iOS, so use plain IndexedDB persistence there. Email/password sign-in works the same.
+export const auth = Capacitor.isNativePlatform() ? initializeAuth(app, { persistence: indexedDBLocalPersistence }) : getAuth(app);
 initializeFirestore(app, { ignoreUndefinedProperties: true }, DATABASE_ID);
 export const db = getFirestore(app, DATABASE_ID);
 export const functions = getFunctions(app, FUNCTIONS_REGION);

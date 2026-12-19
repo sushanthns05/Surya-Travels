@@ -4,6 +4,7 @@ import { Badge, Button } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { formatTimeIST, todayDateInput, trackingApi } from "@/services/tracking";
+import { isNativeApp, watchLocation } from "@/native/platform";
 
 export function DriverTrackingPage() {
   useDocumentTitle("Driver Live GPS Tracking");
@@ -16,7 +17,8 @@ export function DriverTrackingPage() {
   const [coords, setCoords] = useState<{ lat: number; lng: number; speed: number | null } | null>(null);
   const [lastSentAt, setLastSentAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const watchIdRef = useRef<number | null>(null);
+  /** Stops the active GPS watch (browser or native); null when none is running. */
+  const stopWatchRef = useRef<(() => void) | null>(null);
   const lastSendRef = useRef<number>(0);
 
   useEffect(() => {
@@ -30,31 +32,24 @@ export function DriverTrackingPage() {
         .catch(() => {});
     }
     return () => {
-      if (watchIdRef.current !== null && "geolocation" in navigator) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-      }
+      stopWatchRef.current?.();
+      stopWatchRef.current = null;
     };
   }, []);
 
   const stopWatcher = () => {
-    if (watchIdRef.current !== null && "geolocation" in navigator) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
+    stopWatchRef.current?.();
+    stopWatchRef.current = null;
   };
 
-  const startGpsWatcher = () => {
-    if (!("geolocation" in navigator)) {
-      setError("Geolocation is not supported on this device/browser.");
-      return;
-    }
+  const startGpsWatcher = async () => {
     stopWatcher();
-    watchIdRef.current = navigator.geolocation.watchPosition(
+    stopWatchRef.current = await watchLocation(
       (pos) => {
         const now = Date.now();
-        const speedKmh = pos.coords.speed !== null && pos.coords.speed >= 0 ? Math.round(pos.coords.speed * 3.6) : null;
-        setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude, speed: speedKmh });
-        setAccuracy(pos.coords.accuracy);
+        const speedKmh = pos.speed !== null && pos.speed >= 0 ? Math.round(pos.speed * 3.6) : null;
+        setCoords({ lat: pos.latitude, lng: pos.longitude, speed: speedKmh });
+        setAccuracy(pos.accuracy);
         setPermission("granted");
 
         // Throttle to every 7 seconds to conserve battery & data
@@ -65,11 +60,11 @@ export function DriverTrackingPage() {
           .postBusLocation({
             busId,
             tripId,
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
+            latitude: pos.latitude,
+            longitude: pos.longitude,
             speed: speedKmh,
-            heading: pos.coords.heading ?? null,
-            accuracy: pos.coords.accuracy,
+            heading: pos.heading ?? null,
+            accuracy: pos.accuracy,
             timestamp: now,
           })
           .then(() => {
@@ -78,11 +73,10 @@ export function DriverTrackingPage() {
           })
           .catch((e) => setError(e instanceof Error ? e.message : "Failed to send GPS update."));
       },
-      (geoErr) => {
-        setError(geoErr.message || "Location permission denied.");
-        if (geoErr.code === geoErr.PERMISSION_DENIED) setPermission("denied");
+      (message, denied) => {
+        setError(message);
+        if (denied) setPermission("denied");
       },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
     );
   };
 
@@ -91,7 +85,7 @@ export function DriverTrackingPage() {
     try {
       await trackingApi.startBusSession(busId, tripId);
       setStatus("ACTIVE");
-      startGpsWatcher();
+      await startGpsWatcher();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start tracking session.");
     }
@@ -113,7 +107,7 @@ export function DriverTrackingPage() {
     try {
       await trackingApi.updateBusSession("resume", busId, tripId);
       setStatus("ACTIVE");
-      startGpsWatcher();
+      await startGpsWatcher();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not resume tracking.");
     }
@@ -227,7 +221,15 @@ export function DriverTrackingPage() {
           </div>
 
           <p className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900">
-            <strong>Mobile browser limitation:</strong> Browsers may pause GPS updates when the screen locks or this tab moves to the background. Keep this screen open during an active trip. Reliable continuous background GPS requires a native Android driver app (supported by this same backend API).
+            {isNativeApp() ? (
+              <>
+                <strong>Keep the app open:</strong> GPS updates are sent while the Surya Travels app is on screen. Android/iOS may pause them when the screen locks or you switch apps, so keep this screen open during an active trip.
+              </>
+            ) : (
+              <>
+                <strong>Mobile browser limitation:</strong> Browsers may pause GPS updates when the screen locks or this tab moves to the background. Keep this screen open during an active trip. Reliable continuous background GPS requires a native Android driver app (supported by this same backend API).
+              </>
+            )}
           </p>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import type { Booking } from "@/services/bookings";
 import { formatDateIST, formatDuration, formatINR } from "@shared";
 import { GENDER_LABEL } from "./bookingText";
+import { saveGeneratedFile } from "@/native/platform";
 
 export const verificationUrl = (reference: string) => `https://suryatravels.web.app/pnr-status?ref=${encodeURIComponent(reference)}`;
 
@@ -161,5 +162,11 @@ export async function downloadTicketPdf(b: Booking, support: { email: string; ph
     W - 80,
   );
   doc.text(lines, 40, y);
-  doc.save(`SuryaTravels-${b.reference}.pdf`);
+  const filename = `SuryaTravels-${b.reference}.pdf`;
+  await saveGeneratedFile({
+    filename,
+    mimeType: "application/pdf",
+    base64: () => doc.output("datauristring").split(",")[1] ?? "",
+    browserSave: () => doc.save(filename),
+  });
 }

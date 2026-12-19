@@ -41,8 +41,12 @@ const configuredOrigins = (process.env.CORS_ORIGINS || "https://suryatravels.web
   .map(normalizeOrigin)
   .filter(Boolean);
 
-if (!configuredOrigins.includes("https://suryatravels.web.app")) {
-  configuredOrigins.push("https://suryatravels.web.app");
+// Always allowed, whatever CORS_ORIGINS says: the website, and the Capacitor mobile app's WebView origins
+// (Android serves the app from https://localhost, iOS from capacitor://localhost; http://localhost covers Android
+// builds configured with androidScheme "http"). These origins only exist inside the installed app or on a
+// developer's own machine; every API op still requires a valid Firebase ID token where it did before.
+for (const origin of ["https://suryatravels.web.app", "https://localhost", "capacitor://localhost", "http://localhost"]) {
+  if (!configuredOrigins.includes(origin)) configuredOrigins.push(origin);
 }
 
 function setCorsHeaders(req: http.IncomingMessage, res: http.ServerResponse): void {
