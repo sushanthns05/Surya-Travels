@@ -1,0 +1,184 @@
+/**
+ * Admin passenger chart for one train run: who holds a confirmed berth, who is RAC and who is waitlisted, with
+ * edits to passenger details and berth moves or swaps. Every edit is transactional and audited.
+ */
+import { FieldValue } from "firebase-admin/firestore";
+import { db } from "../lib/firebase";
+import { fail } from "../lib/errors";
+import type { CallContext } from "../lib/context";
+import { writeAudit } from "../lib/audit";
+import { CHILD_FREE_AGE, TRAIN_CLASSES, type Quota, type TrainClass } from "../shared";
+import { COACH_PREFIX, PER_COACH, cnfLabel, simulatedBerth, trainInventoryId, type Berth, type PassengerAllocation } from "./service";
+
+const ACTIVE = new Set(["CONFIRMED", "PENDING_PAYMENT"]);
+
+interface ChartBooking {
+  reference: string;
+  status: string;
+  paymentStatus: string;
+  uid: string;
+  contact: { email: string; phone: string };
+  chartPrepared?: boolean;
+  journey: { trainId: string; trainNumber: string; trainName: string; startDate: string; journeyDate: string; from: string; to: string; classCode: TrainClass; quota?: Quota };
+  passengers: { name: string; age: number; gender: string; allocation?: PassengerAllocation }[];
+  createdAt?: { toMillis(): number };
+}
+
+async function findTrainId(q: { trainId?: string; trainNumber?: string }): Promise<{ id: string; number: string; name: string }> {
+  if (q.trainId) {
+    const s = await db().collection("trains").doc(q.trainId).get();
+    if (!s.exists) fail("not-found", "Train not found.");
+    return { id: s.id, number: s.data()!.number, name: s.data()!.name };
+  }
+  const s = await db().collection("trains").where("number", "==", String(q.trainNumber ?? "").trim()).limit(1).get();
+  if (s.empty) fail("not-found", `No train with number ${q.trainNumber}.`);
+  return { id: s.docs[0].id, number: s.docs[0].data().number, name: s.docs[0].data().name };
+}
+
+/** Passenger chart of one train for one start date (all classes and quotas). */
+export async function getTrainChart(q: { trainId?: string; trainNumber?: string; startDate: string; includeCancelled?: boolean }) {
+  const train = await findTrainId(q);
+  const [bookings, invs] = await Promise.all([
+    db().collection("bookings").where("journey.trainId", "==", train.id).where("journey.startDate", "==", q.startDate).get(),
+    db().collection("trainInventory").where("trainId", "==", train.id).where("startDate", "==", q.startDate).get(),
+  ]);
+  const passengers = bookings.docs.flatMap((d) => {
+    const b = d.data() as ChartBooking;
+    if (!q.includeCancelled && !ACTIVE.has(b.status)) return [];
+    return b.passengers.map((p, index) => ({
+      bookingId: d.id,
+      index,
+      reference: b.reference,
+      bookingStatus: b.status,
+      paymentStatus: b.paymentStatus,
+      chartPrepared: !!b.chartPrepared,
+      classCode: b.journey.classCode,
+      quota: b.journey.quota ?? "GN",
+      from: b.journey.from,
+      to: b.journey.to,
+      journeyDate: b.journey.journeyDate,
+      contact: b.contact,
+      bookedAt: b.createdAt?.toMillis() ?? null,
+      name: p.name,
+      age: p.age,
+      gender: p.gender,
+      allocation: p.allocation ?? null,
+    }));
+  });
+  const inventory = invs.docs
+    .map((d) => {
+      const v = d.data();
+      return { classCode: v.classCode as TrainClass, quota: (v.quota ?? "GN") as Quota, capacity: v.capacity ?? 0, booked: v.booked ?? 0, rac: v.rac ?? 0, wl: v.wl ?? 0, freeBerths: (v.freeBerths ?? []) as Berth[] };
+    })
+    .sort((a, b) => TRAIN_CLASSES.indexOf(a.classCode) - TRAIN_CLASSES.indexOf(b.classCode) || a.quota.localeCompare(b.quota));
+  return { train, startDate: q.startDate, inventory, passengers };
+}
+
+export interface PassengerEdit {
+  bookingId: string;
+  index: number;
+  name?: string;
+  age?: number;
+  gender?: "M" | "F" | "O";
+  /** Move a confirmed passenger to this berth: a berth freed by a cancellation, or swap with whoever holds it. */
+  berth?: { coach: string; berth: number };
+  reason: string;
+}
+
+function berthOf(cls: TrainClass, coach: string, berth: number): Berth {
+  const prefix = COACH_PREFIX[cls];
+  const m = new RegExp(`^${prefix}(\\d{1,2})$`).exec(coach.trim().toUpperCase());
+  if (!m || +m[1] < 1) fail("invalid-argument", `Coach must look like ${prefix}1, ${prefix}2… for ${cls}.`);
+  const per = PER_COACH[cls];
+  if (!Number.isInteger(berth) || berth < 1 || berth > per) fail("invalid-argument", `Berth must be between 1 and ${per} in ${cls}.`);
+  return simulatedBerth(cls, (+m![1] - 1) * per + berth);
+}
+
+const sameBerth = (a: { coach?: string; berth?: number }, b: { coach?: string; berth?: number }) => a.coach === b.coach && a.berth === b.berth;
+
+/** Edits one passenger on a train booking (details and/or berth). */
+export async function updateTrainPassenger(ctx: CallContext, input: PassengerEdit) {
+  const ref = db().collection("bookings").doc(input.bookingId);
+  return db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return fail("not-found", "Booking not found.");
+    const b = snap.data() as ChartBooking & { mode: string };
+    if (b.mode !== "train") fail("invalid-argument", "Only train bookings have a passenger chart.");
+    if (!ACTIVE.has(b.status)) fail("failed-precondition", "Only active bookings can be edited.");
+    const p = b.passengers[input.index];
+    if (!p) return fail("not-found", "Passenger not found on this booking.");
+    const before = { name: p.name, age: p.age, gender: p.gender, allocation: p.allocation?.label ?? null };
+    const next = { ...p };
+    if (input.name !== undefined) next.name = input.name;
+    if (input.gender !== undefined) next.gender = input.gender;
+    if (input.age !== undefined) {
+      if ((input.age < CHILD_FREE_AGE) !== (p.age < CHILD_FREE_AGE))
+        fail("failed-precondition", `Age can't move across ${CHILD_FREE_AGE} years: that changes whether a berth is needed. Cancel and rebook instead.`);
+      next.age = input.age;
+    }
+
+    const updates: { ref: FirebaseFirestore.DocumentReference; passengers: ChartBooking["passengers"] }[] = [];
+    let invPatch: { ref: FirebaseFirestore.DocumentReference; freeBerths: Berth[] } | null = null;
+    if (input.berth) {
+      const a = p.allocation;
+      if (a?.status !== "CNF" || !a.coach || !a.berth) fail("failed-precondition", "Only passengers with a confirmed berth can be moved.");
+      const cls = b.journey.classCode;
+      const target = berthOf(cls, input.berth.coach, input.berth.berth);
+      if (sameBerth(target, a!)) fail("invalid-argument", "The passenger already has this berth.");
+      // Who else on this run holds that berth (both quotas share the coaches)?
+      const run = await tx.get(db().collection("bookings").where("journey.trainId", "==", b.journey.trainId).where("journey.startDate", "==", b.journey.startDate));
+      let holder: { id: string; data: ChartBooking; index: number } | null = null;
+      for (const d of run.docs) {
+        const o = d.data() as ChartBooking;
+        if (!ACTIVE.has(o.status) || o.journey.classCode !== cls) continue;
+        o.passengers.forEach((op, i) => {
+          if (op.allocation?.status === "CNF" && sameBerth(op.allocation, target) && !(d.id === input.bookingId && i === input.index)) holder = { id: d.id, data: o, index: i };
+        });
+      }
+      const invRef = db().collection("trainInventory").doc(trainInventoryId(b.journey.trainId, b.journey.startDate, cls, b.journey.quota ?? "GN"));
+      const inv = await tx.get(invRef);
+      const free = ((inv.data()?.freeBerths ?? []) as Berth[]).slice();
+      const mine: Berth = { coach: a!.coach!, berth: a!.berth!, berthType: a!.berthType ?? "" };
+      if (holder) {
+        const h = holder as { id: string; data: ChartBooking; index: number };
+        if (h.id === input.bookingId) {
+          // Swap within the same booking.
+          next.allocation = { ...a!, ...target, label: cnfLabel(target) };
+          const other = b.passengers[h.index];
+          b.passengers[h.index] = { ...other, allocation: { ...other.allocation!, ...mine, label: cnfLabel(mine) } };
+        } else {
+          const others = h.data.passengers.slice();
+          others[h.index] = { ...others[h.index], allocation: { ...others[h.index].allocation!, ...mine, label: cnfLabel(mine) } };
+          updates.push({ ref: db().collection("bookings").doc(h.id), passengers: others });
+          next.allocation = { ...a!, ...target, label: cnfLabel(target) };
+        }
+      } else {
+        const k = free.findIndex((f) => sameBerth(f, target));
+        if (k < 0) fail("failed-precondition", "That berth is not free. Choose a berth released by a cancellation, or one held by another passenger to swap.");
+        free.splice(k, 1);
+        free.push(mine);
+        invPatch = { ref: invRef, freeBerths: free };
+        next.allocation = { ...a!, ...target, label: cnfLabel(target) };
+      }
+    }
+
+    const passengers = b.passengers.slice();
+    passengers[input.index] = next;
+    tx.update(ref, { passengers, updatedAt: FieldValue.serverTimestamp() });
+    for (const u of updates) tx.update(u.ref, { passengers: u.passengers, updatedAt: FieldValue.serverTimestamp() });
+    if (invPatch) tx.set(invPatch.ref, { freeBerths: invPatch.freeBerths, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    writeAudit(
+      ctx,
+      {
+        action: "booking.passenger.update",
+        entityType: "booking",
+        entityId: input.bookingId,
+        before,
+        after: { name: next.name, age: next.age, gender: next.gender, allocation: next.allocation?.label ?? null, swappedWith: updates[0]?.ref.id ?? null },
+        note: input.reason,
+      },
+      tx,
+    );
+    return { ok: true, allocation: next.allocation ?? null };
+  });
+}

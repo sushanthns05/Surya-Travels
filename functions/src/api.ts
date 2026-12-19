@@ -32,6 +32,7 @@ import * as S from "./admin/schemas";
 import { seedDemoCatalog } from "./admin/seed";
 import { writeAuditAsync } from "./lib/audit";
 import { getLiveActivity } from "./stats/activity";
+import { getTrainChart, updateTrainPassenger } from "./trains/chart";
 import { deleteStation, listAllStations, listCustomStations, stationInputSchema, upsertStation } from "./stations/service";
 
 const stationCode = z.string().trim().toUpperCase().refine((c) => !!getStation(c), "Unknown station");
@@ -311,6 +312,26 @@ export const adminOps: OpMap = {
   updateOperationsSettings: op({ schema: S.operationsSettingsSchema, access: SUPER, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "operations", i) }),
   getOperationsSettings: op({ schema: z.object({}), access: ALL_ADMINS, handler: () => getSettings() }),
 
+  getTrainChart: op({
+    schema: z
+      .object({ trainId: docId.optional(), trainNumber: z.string().trim().regex(/^\d{4,6}$/, "Enter a train number").optional(), startDate: dateSchema, includeCancelled: z.boolean().optional() })
+      .refine((q) => q.trainId || q.trainNumber, "Choose a train"),
+    access: ALL_ADMINS,
+    handler: (_ctx, q) => getTrainChart(q),
+  }),
+  updateTrainPassenger: op({
+    schema: z.object({
+      bookingId: docId,
+      index: z.number().int().min(0).max(5),
+      name: nameSchema.optional(),
+      age: z.number().int().min(1).max(120).optional(),
+      gender: z.enum(["M", "F", "O"]).optional(),
+      berth: z.object({ coach: z.string().trim().min(2).max(4), berth: z.number().int().min(1).max(120) }).optional(),
+      reason: z.string().trim().min(3).max(300),
+    }),
+    access: OPS,
+    handler: (ctx, q) => updateTrainPassenger(ctx, q),
+  }),
   adminCancelBooking: op({
     schema: z.object({ bookingId: docId, reason: z.string().trim().min(3).max(300) }),
     access: OPS,

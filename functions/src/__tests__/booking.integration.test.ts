@@ -460,3 +460,50 @@ describe("RAC and waiting list move up on cancellation", () => {
     expect(notes.size).toBe(1);
   });
 });
+
+describe("Admin passenger chart", () => {
+  it("lists CNF/RAC/WL passengers and lets ops admins rename, move and swap berths", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "KAWR", date: addDays(DATE, 5) });
+    const t = s.results.find((r) => r.classes.some((c) => c.classCode === "SL"))!;
+    await db().collection("trainInventory").doc(`${t.trainId}_${t.startDate}_SL`).set({ trainId: t.trainId, startDate: t.startDate, classCode: "SL", quota: "GN", capacity: 3, booked: 0, rac: 0, wl: 0, nextBerthSeq: 0 });
+    const book = async (uid: string, n: number) => {
+      const created = await call<{ bookingId: string }>(customerOps, ctx(uid), "createBooking", {
+        mode: "train", trainId: t.trainId, date: t.journeyDate, from: t.from, to: t.to, classCode: "SL",
+        passengers: Array.from({ length: n }, (_, i) => ({ name: `Rider ${"ABCD"[i]} ${uid.slice(2).toUpperCase()}`, age: 30 + i, gender: "F" })),
+        contact, idempotencyKey: key(),
+      });
+      await call(paymentOps, ctx(uid), "completeDemoPayment", { bookingId: created.bookingId, outcome: "success" });
+      return created.bookingId;
+    };
+    const e = await book("u-e", 1);
+    const f = await book("u-f", 2);
+    const g = await book("u-g", 1); // RAC 1
+    const ops = ctx("ops", "ops_admin");
+    const chart = await call<{ passengers: { bookingId: string; allocation: { status: string; label: string } }[]; inventory: { booked: number; rac: number }[] }>(adminOps, ops, "getTrainChart", { trainNumber: t.number, startDate: t.startDate });
+    expect(chart.passengers.map((p) => p.allocation.status).sort()).toEqual(["CNF", "CNF", "CNF", "RAC"]);
+    expect(chart.inventory[0]).toMatchObject({ booked: 3, rac: 1 });
+
+    // Support staff can view but not edit.
+    await expectCode(call(adminOps, ctx("sup", "support"), "updateTrainPassenger", { bookingId: f, index: 0, name: "Someone Else", reason: "test" }), "permission-denied");
+
+    const pax = async (id: string) => (await db().collection("bookings").doc(id).get()).data()!.passengers as { name: string; allocation: { coach: string; berth: number; label: string } }[];
+    await call(adminOps, ops, "updateTrainPassenger", { bookingId: f, index: 0, name: "Rider Corrected", reason: "Spelling" });
+    expect((await pax(f))[0].name).toBe("Rider Corrected");
+
+    // Swap the two passengers of booking f.
+    const [f0, f1] = (await pax(f)).map((p) => p.allocation);
+    await call(adminOps, ops, "updateTrainPassenger", { bookingId: f, index: 0, berth: { coach: f1.coach, berth: f1.berth }, reason: "Family together" });
+    const swapped = await pax(f);
+    expect(swapped[0].allocation.berth).toBe(f1.berth);
+    expect(swapped[1].allocation.berth).toBe(f0.berth);
+
+    // Swap across bookings.
+    const e0 = (await pax(e))[0].allocation;
+    await call(adminOps, ops, "updateTrainPassenger", { bookingId: f, index: 0, berth: { coach: e0.coach, berth: e0.berth }, reason: "Lower berth for senior" });
+    expect((await pax(e))[0].allocation.berth).toBe(f1.berth);
+
+    // A berth nobody holds and nobody released cannot be taken.
+    await expectCode(call(adminOps, ops, "updateTrainPassenger", { bookingId: f, index: 0, berth: { coach: "S1", berth: 70 }, reason: "test" }), "failed-precondition");
+    expect((await pax(g))[0].allocation.label).toBe("RAC 1");
+  });
+});
