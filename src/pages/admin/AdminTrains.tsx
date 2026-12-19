@@ -11,7 +11,7 @@ import { AdminSection, DayPicker, FieldErrors, TableWrap, usePagedQuery } from "
 
 export function AdminTrains() {
   const canEdit = useCanEdit();
-  const list = usePagedQuery<Train>(() => query(collection(db, "trains"), orderBy("number")), [], 100);
+  const list = usePagedQuery<Train>(() => query(collection(db, "trains"), orderBy("number")), [], 1000);
   const [editing, setEditing] = useState<Train | "new" | null>(null);
   const [q, setQ] = useState("");
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
@@ -63,6 +63,13 @@ export function AdminTrains() {
               </tbody>
             </table>
           </TableWrap>
+        )}
+        {list.hasMore && (
+          <div className="border-t border-line p-3 text-center">
+            <Button variant="outline" size="sm" loading={list.loading} onClick={() => void list.loadMore()}>
+              Load more trains
+            </Button>
+          </div>
         )}
       </AdminSection>
       {editing && <TrainEditor initial={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={(n) => { setEditing(null); setMsg({ kind: "success", text: `Train ${n} saved.` }); void list.reload(); }} />}

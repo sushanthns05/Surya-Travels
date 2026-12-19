@@ -27,7 +27,7 @@ function useOperators() {
 
 function BusesTab() {
   const canEdit = useCanEdit();
-  const list = usePagedQuery<Bus>(() => query(collection(db, "buses"), orderBy("fleetNo")), [], 200);
+  const list = usePagedQuery<Bus>(() => query(collection(db, "buses"), orderBy("fleetNo")), [], 1000);
   const operators = useOperators();
   const [editing, setEditing] = useState<Bus | "new" | null>(null);
   const [q, setQ] = useState("");
