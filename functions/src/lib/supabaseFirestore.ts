@@ -349,7 +349,10 @@ class SbWriteBatch {
     return this;
   }
   async commit(): Promise<void> {
-    for (const op of this.ops) await op();
+    const CHUNK = 25;
+    for (let i = 0; i < this.ops.length; i += CHUNK) {
+      await Promise.all(this.ops.slice(i, i + CHUNK).map((op) => op()));
+    }
     this.ops = [];
   }
 }

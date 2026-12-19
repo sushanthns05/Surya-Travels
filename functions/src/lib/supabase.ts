@@ -8,6 +8,17 @@ export function supabaseEnabled(): boolean {
   return Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
 
+function normalizeSupabaseUrl(raw: string | undefined): string {
+  const input = (raw ?? "").trim().replace(/\/+$/, "");
+  if (!input) return DEFAULT_SUPABASE_URL;
+  // Auto-convert dashboard URLs (https://supabase.com/dashboard/project/<ref>) to API URLs.
+  const dashMatch = input.match(/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i);
+  if (dashMatch) {
+    return `https://${dashMatch[1]}.supabase.co`;
+  }
+  return input;
+}
+
 /**
  * Server-side Supabase client (uses service role key — lives strictly on Render).
  * Returns null when SUPABASE_SERVICE_ROLE_KEY is not configured so callers can
@@ -16,7 +27,7 @@ export function supabaseEnabled(): boolean {
 export function supabase(): SupabaseClient | null {
   if (!supabaseEnabled()) return null;
   if (!_client) {
-    const url = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/+$/, "");
+    const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
     _client = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
