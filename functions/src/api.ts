@@ -309,7 +309,7 @@ export const adminOps: OpMap = {
     schema: z.object({ confirm: z.literal("LOAD_DEMO_INVENTORY") }),
     access: SUPER,
     handler: async (ctx) => {
-      if (process.env.ALLOW_DEMO_SEED === "false") fail("failed-precondition", "Demo seeding is disabled in this environment.");
+      if (process.env.ALLOW_DEMO_SEED === "false") fail("failed-precondition", "Loading the timetable is turned off on this server (ALLOW_DEMO_SEED=false). Remove that setting or set it to true, then try again.");
       const counts = await seedDemoCatalog(db());
       await writeAuditAsync(ctx, { action: "demo.seed", entityType: "catalog", entityId: "demo", after: counts });
       return { inserted: counts };
