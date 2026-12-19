@@ -224,9 +224,12 @@ export async function buildResults(
 }
 
 export async function searchTrains(q: { from: string; to: string; date: string; classCode?: TrainClass }, now: number, bookingWindowDays: number) {
-  const fromCodes = sameCityCodes(q.from);
-  const toCodes = new Set(sameCityCodes(q.to));
-  const snap = await db().collection("trains").where("stationCodes", "array-contains-any", fromCodes.slice(0, 10)).get();
+  // Searching nearby stations is only useful between cities: inside one city (Bengaluru -> Whitefield) widening
+  // both ends would match unrelated trips such as Yesvantpur -> KSR Bengaluru, so match the exact stations.
+  const sameCity = getStation(q.from) && getStation(q.from)?.city === getStation(q.to)?.city;
+  const fromCodes = sameCity ? [q.from] : sameCityCodes(q.from);
+  const toCodes = new Set(sameCity ? [q.to] : sameCityCodes(q.to));
+  const snap = await db().collection("trains").where("stationCodes", "array-contains-any", fromCodes.slice(0, 30)).get();
   const trains = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Train, "id">) })).filter((t) => t.active);
   const matches: { train: Train; from: string; to: string }[] = [];
   for (const train of trains) {
