@@ -726,6 +726,8 @@ export async function expireBooking(bookingId: string, now = Date.now()): Promis
     if (!snap.exists) return false;
     const b = snap.data() as BookingDoc;
     if (b.status !== "PENDING_PAYMENT" || b.expiresAt > now) return false;
+    // The customer has paid by UPI and sent the UTR: keep the berths until an admin approves or rejects it.
+    if ((b.paymentStatus as string) === "AWAITING_VERIFICATION") return false;
     const apply = await planRelease(tx, bookingId, b, now);
     const moved = apply();
     if (b.couponReserved && b.couponCode) releaseCoupon(tx, b.couponCode, b.uid);

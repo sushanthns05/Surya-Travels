@@ -208,7 +208,8 @@ export async function reviewUpiPayment(
     const reason = input.note?.trim() || "UPI reference could not be verified by Surya Travels.";
     await Promise.all([
       db().collection("payments").doc(`upi_${utr}`).set({ status: "FAILED", reviewNote: reason, reviewedBy: ctx.uid, reviewedAt: ctx.now }, { merge: true }),
-      ref.update({ paymentStatus: "FAILED", lastPaymentError: reason, updatedAt: FieldValue.serverTimestamp() }),
+      // Give the customer 15 more minutes to send a correct UTR before the berths are released.
+      ref.update({ paymentStatus: "FAILED", lastPaymentError: reason, expiresAt: Math.max(b.expiresAt, ctx.now + 15 * 60_000), updatedAt: FieldValue.serverTimestamp() }),
     ]);
     await writeAuditAsync(ctx, { action: "payment.upi.reject", entityType: "booking", entityId: input.bookingId, after: { utr, reason } });
     return { status: "PENDING_PAYMENT", paymentStatus: "FAILED", utr };
