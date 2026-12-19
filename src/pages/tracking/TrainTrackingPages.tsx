@@ -250,7 +250,7 @@ export function TrainTrackingDetailPage() {
               <span className="inline-flex items-center gap-1 rounded bg-navy-900 px-2.5 py-1 text-xs font-bold text-white">
                 <Train className="size-3.5" /> {status.trainNumber}
               </span>
-              <Badge tone={status.dataMode === "LIVE" ? "green" : status.dataMode === "DEMO" ? "amber" : "neutral"}>
+              <Badge tone={status.dataMode === "LIVE" ? "green" : status.dataMode === "SCHEDULE" ? "amber" : "neutral"}>
                 {status.dataMode}
               </Badge>
               <Badge tone={status.status === "ON_TIME" || status.status === "COMPLETED" ? "green" : status.status === "RUNNING_LATE" ? "red" : "blue"}>
@@ -329,9 +329,11 @@ export function TrainTrackingDetailPage() {
               <Clock className="size-3.5" /> IST
             </span>
           </div>
-          <div className="max-h-[410px] space-y-1 overflow-y-auto pr-1">
-            {status.stops.map((s) => {
+          <div className="max-h-[410px] overflow-y-auto pr-1">
+            {status.stops.map((s, idx) => {
               const isExpanded = expandedStop === s.code;
+              const isFirst = idx === 0;
+              const isLast = idx === status.stops.length - 1;
               const dotClass =
                 s.status === "CURRENT"
                   ? "bg-amber-500 ring-4 ring-amber-100"
@@ -339,38 +341,47 @@ export function TrainTrackingDetailPage() {
                   ? "bg-emerald-600"
                   : "bg-slate-300";
               return (
-                <div key={s.code} className="relative border-l-2 border-line pl-5 pb-3 last:border-l-0">
-                  <span className={`absolute -left-[7px] top-1.5 size-3 rounded-full ${dotClass}`} />
-                  <button
-                    type="button"
-                    onClick={() => setExpandedStop(isExpanded ? null : s.code)}
-                    className="flex w-full items-start justify-between gap-2 text-left"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-navy-900">
-                        {s.name} <span className="text-xs font-normal text-muted">({s.code})</span>
-                      </p>
-                      <p className="text-xs text-muted">
-                        Day {s.day} · {s.distanceKm} km
-                        {s.haltMinutes ? ` · ${s.haltMinutes}m halt` : ""}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 text-right">
-                      <div className="text-xs">
-                        <p className="font-medium text-navy-900">{formatTimeIST(s.actualArrival ?? s.scheduledArrival ?? s.scheduledDeparture)}</p>
-                        {s.delayMinutes > 0 && <p className="text-red-600">+{s.delayMinutes}m</p>}
+                <div key={s.code} className="flex gap-3">
+                  {/* Timeline rail: never clipped by overflow container */}
+                  <div className="flex w-5 shrink-0 flex-col items-center">
+                    <span className={`w-0.5 h-1.5 ${isFirst ? "bg-transparent" : "bg-line"}`} />
+                    <span className={`size-3 shrink-0 rounded-full ${dotClass}`} />
+                    <span className={`w-0.5 flex-1 ${isLast ? "bg-transparent" : "bg-line"}`} />
+                  </div>
+                  <div className={`min-w-0 flex-1 ${isLast ? "pb-1" : "pb-4"}`}>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedStop(isExpanded ? null : s.code)}
+                      className="flex w-full items-start justify-between gap-2 text-left"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold leading-5 text-navy-900">
+                          {s.name} <span className="text-xs font-normal text-muted">({s.code})</span>
+                        </p>
+                        <p className="text-xs text-muted">
+                          Day {s.day} · {s.distanceKm} km
+                          {s.haltMinutes ? ` · ${s.haltMinutes}m halt` : ""}
+                        </p>
                       </div>
-                      {isExpanded ? <ChevronUp className="size-4 text-muted" /> : <ChevronDown className="size-4 text-muted" />}
-                    </div>
-                  </button>
-                  {isExpanded && (
-                    <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg bg-canvas p-2.5 text-xs text-muted">
-                      <div>Sch Arr: <strong className="text-navy-900">{formatTimeIST(s.scheduledArrival)}</strong></div>
-                      <div>Act/Exp Arr: <strong className="text-navy-900">{formatTimeIST(s.actualArrival)}</strong></div>
-                      <div>Sch Dep: <strong className="text-navy-900">{formatTimeIST(s.scheduledDeparture)}</strong></div>
-                      <div>Act/Exp Dep: <strong className="text-navy-900">{formatTimeIST(s.actualDeparture)}</strong></div>
-                    </div>
-                  )}
+                      <div className="flex shrink-0 items-center gap-1.5 text-right">
+                        <div className="text-xs leading-5">
+                          <p className="font-medium tabular-nums text-navy-900">
+                            {formatTimeIST(s.actualArrival ?? s.scheduledArrival ?? s.scheduledDeparture)}
+                          </p>
+                          {s.delayMinutes > 0 && <p className="text-red-600">+{s.delayMinutes}m</p>}
+                        </div>
+                        {isExpanded ? <ChevronUp className="size-4 text-muted" /> : <ChevronDown className="size-4 text-muted" />}
+                      </div>
+                    </button>
+                    {isExpanded && (
+                      <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg bg-canvas p-2.5 text-xs text-muted">
+                        <div>Sch Arr: <strong className="text-navy-900">{formatTimeIST(s.scheduledArrival)}</strong></div>
+                        <div>Act/Exp Arr: <strong className="text-navy-900">{formatTimeIST(s.actualArrival)}</strong></div>
+                        <div>Sch Dep: <strong className="text-navy-900">{formatTimeIST(s.scheduledDeparture)}</strong></div>
+                        <div>Act/Exp Dep: <strong className="text-navy-900">{formatTimeIST(s.actualDeparture)}</strong></div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}
