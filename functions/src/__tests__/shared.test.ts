@@ -79,7 +79,10 @@ describe("demo train catalogue", () => {
       const k = `${t.stops[0].code}-${t.stops[t.stops.length - 1].code}`;
       pairs.set(k, (pairs.get(k) ?? 0) + 1);
     }
-    for (const n of pairs.values()) expect(n).toBeGreaterThanOrEqual(5);
+    const direct = new Set(["SBC-MRDW", "MRDW-SBC"]); // dedicated single-train services
+    for (const [k, n] of pairs) if (!direct.has(k)) expect(n).toBeGreaterThanOrEqual(5);
+    expect(pairs.get("SBC-MRDW")).toBe(1);
+    expect(pairs.get("SBC-KAWR")).toBe(11); // 10 via the coast corridor + 1 direct
     expect(pairs.get("SBC-MYS")).toBeGreaterThanOrEqual(10);
     expect(pairs.get("CSMT-PUNE")).toBeGreaterThanOrEqual(10);
   });

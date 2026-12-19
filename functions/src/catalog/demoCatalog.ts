@@ -208,12 +208,22 @@ const CORRIDORS: Corridor[] = [
     ["Surya Kollur Superfast", "Surya Sahyadri Ghat Superfast", "Superfast", "07:10", "06:40", ["CC", "3A", "SL", "2S"], 0.9],
     ["Surya Kodachadri Night Mail", "Surya Netravati Night Mail", "Mail", "21:30", "20:45", ["1A", "2A", "3A", "SL"], 1.08],
   ] },
+  // Direct Bengaluru – Karwar (limited stops)
+  { cc: 27, stops: [["SBC", 0, 0], ["HAS", 183, 225], ["MAJN", 359, 525], ["UD", 419, 590], ["KUDA", 447, 618], ["MRDW", 509, 680], ["KT", 546, 716], ["KAWR", 599, 770]], services: [
+    ["Surya Karwar Direct Superfast", "Surya Bengaluru Direct Superfast", "Superfast", "20:15", "19:30", ["1A", "2A", "3A", "SL"], 1.0],
+  ] },
+  // Direct Bengaluru – Murdeshwar (limited stops)
+  { cc: 28, stops: [["SBC", 0, 0], ["HAS", 183, 225], ["MAJN", 359, 525], ["UD", 419, 590], ["KUDA", 447, 618], ["BYNR", 474, 645], ["BTJL", 494, 666], ["MRDW", 509, 682]], services: [
+    ["Surya Murdeshwar Direct Express", "Surya Murdeshwar Bengaluru Express", "Express", "21:00", "20:00", ["2A", "3A", "SL", "2S"], 1.0],
+  ] },
 ];
 
 
 // ───────────── timetable expansion: 5+ services per corridor, 10+ on busy corridors ─────────────
 
 const BUSY_CORRIDORS = new Set([1, 2, 3, 4, 5, 8, 12, 13, 15, 18, 26]);
+/** Dedicated single-train services: not expanded to the usual 5 per corridor. */
+const SINGLE_SERVICE_CORRIDORS = new Set([27, 28]);
 
 const NAME_POOL = (
   "Peacock Hornbill Myna Bulbul Sarus Flamingo Koel Oriole Hoopoe Drongo Barbet Egret Heron Ibis Kite Falcon Eagle Swift Swallow Sparrow " +
@@ -260,7 +270,7 @@ function expandCorridors(corridors: Corridor[]): Corridor[] {
     }
   };
   return corridors.map((c) => {
-    const target = BUSY_CORRIDORS.has(c.cc) ? 10 : 5;
+    const target = SINGLE_SERVICE_CORRIDORS.has(c.cc) ? c.services.length : BUSY_CORRIDORS.has(c.cc) ? 10 : 5;
     const km = c.stops[c.stops.length - 1][1];
     const slots = km < 400 ? SHORT_SLOTS : LONG_SLOTS;
     const takenOut = new Set(c.services.map((s) => s[3]));
