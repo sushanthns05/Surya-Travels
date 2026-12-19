@@ -3,10 +3,11 @@ import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 
 /**
- * Surya Travels stores its data in a dedicated named Firestore database so it never touches
- * other applications that share the same Firebase project.
+ * Firestore database used by Surya Travels. The project is on the Spark plan, so this is the "(default)" database.
  */
-export const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || "(default)";
+const rawDatabaseId = (process.env.FIRESTORE_DATABASE_ID ?? "").trim();
+/** Accepts "(default)", "default" or empty for the project's default database. */
+export const DATABASE_ID = !rawDatabaseId || rawDatabaseId.toLowerCase() === "default" ? "(default)" : rawDatabaseId;
 export const REGION = "asia-south1";
 
 if (!getApps().length) {
