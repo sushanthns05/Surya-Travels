@@ -55,8 +55,10 @@ export interface ClassAvailability {
   classCode: TrainClass;
   status: AvailabilityStatus;
   count: number; // seats available / RAC position / WL position
-  farePaise: number; // per adult passenger
+  farePaise: number; // per adult passenger, Smart Fare included
   simulated: boolean;
+  /** Smart Fare increase included in farePaise, when any. */
+  smartFare?: { pct: number; reasons: string[] };
   /** Tatkal quota for this class, when offered. farePaise includes the Tatkal charge. */
   tatkal?: TatkalAvailability;
 }

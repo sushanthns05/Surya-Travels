@@ -6,4 +6,5 @@ export * from "./cities";
 export * from "./seatLayouts";
 export * from "./schemas";
 export * from "./tatkal";
+export * from "./smartFare";
 export * from "./tracking";

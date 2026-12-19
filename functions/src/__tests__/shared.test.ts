@@ -212,10 +212,9 @@ describe("tatkal rules", () => {
     expect(tatkalOpensAt("2027-01-10", "3A")).toBe(istToEpoch("2027-01-09", "10:00"));
     expect(tatkalOpensAt("2027-01-10", "SL")).toBe(istToEpoch("2027-01-09", "11:00"));
   });
-  it("clamps the Tatkal charge to class limits", () => {
-    expect(tatkalChargePaise("SL", 20000)).toBe(10000); // 30% of ₹200 = ₹60 → min ₹100
-    expect(tatkalChargePaise("SL", 100000)).toBe(20000); // 30% of ₹1000 = ₹300 → max ₹200
-    expect(tatkalChargePaise("3A", 120000)).toBe(36000);
+  it("charges a flat ₹75 Tatkal fee whatever the fare", () => {
+    expect(tatkalChargePaise("SL", 20000)).toBe(7500);
+    expect(tatkalChargePaise("3A", 120000)).toBe(7500);
     expect(tatkalChargePaise("1A", 500000)).toBe(0);
     expect(isTatkalClass("1A")).toBe(false);
   });
@@ -319,5 +318,58 @@ describe("admin-added stations", () => {
     setCustomStations([]);
     expect(getStation("ZZTS")).toBeUndefined();
     expect(STATIONS.length).toBe(before);
+  });
+});
+
+describe("Tatkal charge, Smart Fare and Surya running times", () => {
+  it("charges a flat ₹75 Tatkal fee in every Tatkal class and none in 1A", async () => {
+    const { tatkalChargePaise } = await import("../shared");
+    for (const cls of ["2A", "3A", "3E", "SL", "CC", "EC", "2S"] as const) expect(tatkalChargePaise(cls, 123456)).toBe(7500);
+    expect(tatkalChargePaise("1A", 500000)).toBe(0);
+  });
+
+  it("raises fares as departure gets closer, on weekends and over long distances, within the cap", async () => {
+    const { smartFare, istToEpoch } = await import("../shared");
+    const now = istToEpoch("2026-12-21", "09:00"); // Monday
+    const far = smartFare(100000, { km: 100, departureDate: "2027-02-10", now }); // Wednesday, 51 days ahead
+    expect(far).toEqual({ farePaise: 100000, pct: 0, reasons: [] });
+    const week = smartFare(100000, { km: 100, departureDate: "2026-12-30", now }); // Wednesday, 9 days
+    expect(week.pct).toBe(10);
+    expect(week.farePaise).toBe(110000);
+    const tomorrow = smartFare(100000, { km: 100, departureDate: "2026-12-22", now });
+    expect(tomorrow.pct).toBe(20);
+    const weekendLong = smartFare(100000, { km: 1200, departureDate: "2026-12-26", now }); // Saturday, 5 days
+    expect(weekendLong.pct).toBe(15 + 5 + 10);
+    expect(weekendLong.reasons).toHaveLength(3);
+    const today = smartFare(100000, { km: 1200, departureDate: "2026-12-25", now: istToEpoch("2026-12-25", "06:00") }); // Friday
+    expect(today.pct).toBe(40); // 25 + 5 + 10 = 40, at the cap
+    const off = smartFare(100000, { km: 1200, departureDate: "2026-12-22", now }, { enabled: false, advance: [], weekendPct: 0, distance: [], maxPct: 0 });
+    expect(off.pct).toBe(0);
+  });
+
+  it("runs Surya trains at 75% of conventional time with 2-minute halts except at major stations", async () => {
+    const { MAJOR_STATIONS, timeToMinutes } = await import("../shared").then(async (s) => ({ ...s, ...(await import("../catalog/demoCatalog")) }));
+    const trains = buildDemoTrains("2026-12-20");
+    const t = trains.find((x) => x.number === "90101")!; // Bengaluru – Mysuru, pace 1.0: conventional 140 min
+    const dep = timeToMinutes(t.stops[0]!.departure!);
+    const arr = timeToMinutes(t.stops.at(-1)!.arrival!) + t.stops.at(-1)!.dayOffset * 1440;
+    expect(arr - dep).toBe(105); // 140 × 0.75
+    for (const tr of trains) {
+      for (let i = 1; i < tr.stops.length - 1; i++) {
+        const s = tr.stops[i]!;
+        const halt = (timeToMinutes(s.departure!) - timeToMinutes(s.arrival!) + 1440) % 1440;
+        expect(halt).toBe(MAJOR_STATIONS.has(s.code) ? 5 : 2);
+        const prev = tr.stops[i - 1]!;
+        const prevDep = timeToMinutes(prev.departure!) + prev.dayOffset * 1440;
+        expect(timeToMinutes(s.arrival!) + s.dayOffset * 1440).toBeGreaterThan(prevDep);
+      }
+    }
+  });
+
+  it("prices Surya trains 20% below normal-train fares", async () => {
+    const { SURYA_FARE_FACTOR } = await import("../catalog/demoCatalog");
+    expect(SURYA_FARE_FACTOR).toBe(0.8);
+    const t = buildDemoTrains("2026-12-20").find((x) => x.number === "90101")!; // 138 km, CC: normal max(350, 1.5 × 138) = ₹350
+    expect(t.classes.CC!.fareRupees).toBe(280);
   });
 });

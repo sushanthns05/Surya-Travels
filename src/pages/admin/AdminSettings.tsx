@@ -3,9 +3,9 @@ import { Database, Plus, Trash2 } from "lucide-react";
 import { Alert, Button, PageHeader, Spinner, TextInput } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { adminApi, errorMessage } from "@/services/api";
-import { TRAIN_CLASSES, type CancellationRules, type CancellationSlab, type FeeSettings } from "@shared";
+import { DEFAULT_SMART_FARE_RULES, TATKAL_CHARGE_RUPEES, TRAIN_CLASSES, type CancellationRules, type CancellationSlab, type FeeSettings, type SmartFareRules } from "@shared";
 
-interface Ops { fees: FeeSettings; cancellation: CancellationRules }
+interface Ops { fees: FeeSettings; cancellation: CancellationRules; smartFare?: SmartFareRules }
 
 const FEE_FIELDS: [keyof FeeSettings, string][] = [
   ["convenienceFeeFlatRupees", "Convenience fee — flat per booking (₹)"],
@@ -83,6 +83,7 @@ export function AdminSettings() {
               </div>
             </div>
           </section>
+          <SmartFareEditor value={s.smartFare ?? DEFAULT_SMART_FARE_RULES} disabled={!isSuper} onChange={(smartFare) => setS({ ...s, smartFare })} />
           {isSuper && <Button loading={busy} onClick={save}>Save settings</Button>}
         </>
       )}
@@ -91,21 +92,85 @@ export function AdminSettings() {
   );
 }
 
+/** Smart Fare: automatic train fare increases by days to departure, weekend departures and distance. */
+function SmartFareEditor({ value, disabled, onChange }: { value: SmartFareRules; disabled: boolean; onChange: (v: SmartFareRules) => void }) {
+  const num = (v: string) => (v.trim() === "" ? 0 : Number(v));
+  const tierRow = (
+    key: string,
+    before: string,
+    a: number,
+    middle: string,
+    pct: number,
+    setA: (n: number) => void,
+    setPct: (n: number) => void,
+    remove: () => void,
+  ) => (
+    <div key={key} className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-muted">{before}</span>
+      <input aria-label={`${before} value`} type="number" min={0} className="input h-9 w-20" disabled={disabled} value={a} onChange={(e) => setA(num(e.target.value))} />
+      <span className="text-muted">{middle} +</span>
+      <input aria-label={`${before} ${a} percent`} type="number" min={0} className="input h-9 w-20" disabled={disabled} value={pct} onChange={(e) => setPct(num(e.target.value))} />
+      <span className="text-muted">%</span>
+      {!disabled && <button type="button" aria-label="Remove tier" className="text-red-700" onClick={remove}><Trash2 className="size-4" /></button>}
+    </div>
+  );
+  return (
+    <section className="card space-y-4 p-4 text-sm">
+      <div>
+        <h3 className="font-semibold">Smart Fare (trains)</h3>
+        <p className="mt-1 text-muted">
+          Train fares rise automatically as the departure day gets closer, for weekend departures (Fri–Sun) and for long journeys. The increases add up, up to the
+          maximum below. Tatkal adds a flat ₹{TATKAL_CHARGE_RUPEES} per passenger on top. Customers see the reason next to the fare.
+        </p>
+        <label className="mt-2 flex items-center gap-2"><input type="checkbox" disabled={disabled} checked={value.enabled} onChange={(e) => onChange({ ...value, enabled: e.target.checked })} /> Smart Fare is on</label>
+      </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-2">
+          <h4 className="font-medium">Days before departure</h4>
+          {value.advance.map((t, i) =>
+            tierRow(`a${i}`, "Within", t.withinDays, "days:", t.pct,
+              (n) => onChange({ ...value, advance: value.advance.map((x, j) => (j === i ? { ...x, withinDays: n } : x)) }),
+              (n) => onChange({ ...value, advance: value.advance.map((x, j) => (j === i ? { ...x, pct: n } : x)) }),
+              () => onChange({ ...value, advance: value.advance.filter((_, j) => j !== i) })),
+          )}
+          {!disabled && <Button size="sm" variant="ghost" icon={<Plus className="size-4" />} onClick={() => onChange({ ...value, advance: [...value.advance, { withinDays: 0, pct: 0 }] })}>Add tier</Button>}
+          <p className="text-xs text-muted">The tier with the fewest days that still covers the journey applies. "Within 0 days" means travel today.</p>
+        </div>
+        <div className="space-y-2">
+          <h4 className="font-medium">Journey distance</h4>
+          {value.distance.map((t, i) =>
+            tierRow(`d${i}`, "From", t.fromKm, "km:", t.pct,
+              (n) => onChange({ ...value, distance: value.distance.map((x, j) => (j === i ? { ...x, fromKm: n } : x)) }),
+              (n) => onChange({ ...value, distance: value.distance.map((x, j) => (j === i ? { ...x, pct: n } : x)) }),
+              () => onChange({ ...value, distance: value.distance.filter((_, j) => j !== i) })),
+          )}
+          {!disabled && <Button size="sm" variant="ghost" icon={<Plus className="size-4" />} onClick={() => onChange({ ...value, distance: [...value.distance, { fromKm: 0, pct: 0 }] })}>Add tier</Button>}
+          <p className="text-xs text-muted">The highest tier the journey reaches applies.</p>
+        </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <TextInput label="Weekend departure (+%)" type="number" disabled={disabled} value={String(value.weekendPct)} onChange={(e) => onChange({ ...value, weekendPct: num(e.target.value) })} />
+        <TextInput label="Maximum total increase (%)" type="number" disabled={disabled} value={String(value.maxPct)} onChange={(e) => onChange({ ...value, maxPct: num(e.target.value) })} />
+      </div>
+    </section>
+  );
+}
+
 function DemoCatalog() {
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async () => {
-    if (prompt('This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and sample coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are never overwritten.\n\nType LOAD_DEMO_INVENTORY to continue.') !== "LOAD_DEMO_INVENTORY") return;
+    if (prompt('This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and sample coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; only the stop times and fares of timetable trains that no admin has edited are brought up to date.\n\nType LOAD_DEMO_INVENTORY to continue.') !== "LOAD_DEMO_INVENTORY") return;
     setBusy(true); setMsg(null);
     try {
       const r = await adminApi<{ inserted: Record<string, number> }>("seedDemoCatalog", { confirm: "LOAD_DEMO_INVENTORY" });
-      setMsg({ kind: "success", text: `Inserted: ${Object.entries(r.inserted).map(([k, v]) => `${v} ${k}`).join(", ")}.` });
+      setMsg({ kind: "success", text: `Done: ${Object.entries(r.inserted).map(([k, v]) => `${v} ${k}`).join(", ")}.` });
     } catch (e) { setMsg({ kind: "error", text: errorMessage(e) }); } finally { setBusy(false); }
   };
   return (
     <section className="card p-4 text-sm">
       <h2 className="flex items-center gap-2 font-semibold"><Database className="size-4" /> Surya timetable catalogue</h2>
-      <p className="mt-1 text-muted">Loads the Surya Travels train and bus timetable with empty seat inventory. It only inserts missing documents and can be disabled on the server with <code>ALLOW_DEMO_SEED=false</code>.</p>
+      <p className="mt-1 text-muted">Loads the Surya Travels train and bus timetable with empty seat inventory. It inserts missing trains, buses and routes, and updates the stop times and fares of timetable trains no admin has edited (admin-edited trains are never touched). It can be disabled on the server with <code>ALLOW_DEMO_SEED=false</code>.</p>
       {msg && <Alert kind={msg.kind} className="mt-3">{msg.text}</Alert>}
       <Button className="mt-3" variant="outline" loading={busy} onClick={run}>Load Surya timetable</Button>
     </section>

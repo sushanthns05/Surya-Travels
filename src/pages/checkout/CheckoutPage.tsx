@@ -47,7 +47,7 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
   const quoteInput = useMemo(() => {
     if (!draft) return null;
     return draft.mode === "train"
-      ? { mode: "train", trainId: draft.trainId, classCode: draft.classCode, quota: draft.quota ?? "GN", from: draft.from, to: draft.to, passengers: draft.passengers.map((p) => ({ age: Number(p.age) || 1 })) }
+      ? { mode: "train", trainId: draft.trainId, classCode: draft.classCode, quota: draft.quota ?? "GN", date: draft.date, from: draft.from, to: draft.to, passengers: draft.passengers.map((p) => ({ age: Number(p.age) || 1 })) }
       : { mode: "bus", busId: draft.busId, seatIds: draft.seats.map((s) => s.id) };
     // Re-quote only when ages / seats change.
     // eslint-disable-next-line react-hooks/exhaustive-deps

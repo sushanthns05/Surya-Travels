@@ -25,6 +25,28 @@ const DEFAULT_PUBLIC_SETTINGS = {
   },
 };
 
+/** Updates stop times and fares of untouched catalogue trains to match the current timetable. Returns how many changed. */
+async function retimeCatalogTrains(db: Firestore, trains: ReturnType<typeof buildDemoTrains>): Promise<number> {
+  let n = 0;
+  for (let i = 0; i < trains.length; i += 100) {
+    const chunk = trains.slice(i, i + 100);
+    const snaps = await db.getAll(...chunk.map((t) => db.collection("trains").doc(t.id)));
+    const batch = db.batch();
+    let writes = 0;
+    snaps.forEach((s, j) => {
+      const d = s.data();
+      if (!s.exists || !d || d.provider !== "surya" || d.updatedBy) return; // missing, not Surya's, or edited by an admin
+      const t = chunk[j]!;
+      if (JSON.stringify(d.stops) === JSON.stringify(t.stops) && JSON.stringify(d.classes) === JSON.stringify(t.classes)) return;
+      batch.update(s.ref, { stops: t.stops, stationCodes: t.stationCodes, classes: t.classes, updatedAt: FieldValue.serverTimestamp() });
+      writes++;
+    });
+    if (writes) await batch.commit();
+    n += writes;
+  }
+  return n;
+}
+
 /** First day of service for a fresh catalogue: SERVICE_START_DATE, or tomorrow in IST. */
 export function defaultServiceStartDate(now = Date.now()): string {
   const d = process.env.SERVICE_START_DATE;
@@ -32,8 +54,11 @@ export function defaultServiceStartDate(now = Date.now()): string {
 }
 
 /**
- * Inserts the Surya timetable catalogue and default content. Never overwrites an existing document, so it is safe to
- * re-run. In production it runs only when a Super Admin explicitly loads the catalogue (see README).
+ * Inserts the Surya timetable catalogue and default content, and safe to re-run. Existing documents are kept, with
+ * one exception: catalogue trains that no admin has edited get the current timetable's stop times and class fares
+ * (for example after Surya's faster running times or lower fares), so loaded trains stay in step with the
+ * catalogue. Running days, the service start date and every admin-edited train are left untouched.
+ * In production it runs only when a Super Admin explicitly loads the catalogue (see README).
  */
 export async function seedDemoCatalog(db: Firestore): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
@@ -55,7 +80,9 @@ export async function seedDemoCatalog(db: Firestore): Promise<Record<string, num
   };
 
   const start = defaultServiceStartDate();
-  await insertMissing("trains", buildDemoTrains(start));
+  const trains = buildDemoTrains(start);
+  await insertMissing("trains", trains);
+  counts.trainsUpdated = await retimeCatalogTrains(db, trains);
   await insertMissing("buses", buildDemoBuses(start));
   await insertMissing("operators", DEMO_OPERATORS.map((o) => ({ ...o, active: true })));
   await insertMissing("routes", buildDemoRoutes() as unknown as { id: string }[]);

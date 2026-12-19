@@ -2,6 +2,8 @@ import { db } from "./firebase";
 import {
   DEFAULT_CANCELLATION_RULES,
   DEFAULT_FEE_SETTINGS,
+  DEFAULT_SMART_FARE_RULES,
+  type SmartFareRules,
   type CancellationRules,
   type FeeSettings,
 } from "../shared";
@@ -9,6 +11,7 @@ import {
 export interface ServerSettings {
   fees: FeeSettings;
   cancellation: CancellationRules;
+  smartFare: SmartFareRules;
 }
 
 let cache: { at: number; value: ServerSettings } | null = null;
@@ -21,6 +24,7 @@ export async function getSettings(): Promise<ServerSettings> {
   const value: ServerSettings = {
     fees: { ...DEFAULT_FEE_SETTINGS, ...(d.fees ?? {}) },
     cancellation: { ...DEFAULT_CANCELLATION_RULES, ...(d.cancellation ?? {}) },
+    smartFare: { ...DEFAULT_SMART_FARE_RULES, ...(d.smartFare ?? {}) },
   };
   cache = { at: Date.now(), value };
   return value;

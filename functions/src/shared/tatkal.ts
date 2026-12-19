@@ -1,7 +1,6 @@
 /**
  * Tatkal quota rules for Surya Travels train inventory (modelled on the published Indian Railways scheme).
- * For demo trains the Tatkal inventory is SIMULATED, but the opening times and charges are real rules
- * enforced on the server against the current IST time.
+ * Opening times, the passenger limit and the flat ₹75 charge are enforced on the server against IST time.
  */
 import { addDays, istToEpoch } from "./time";
 import type { TrainClass } from "./types";
@@ -17,25 +16,14 @@ export const AC_CLASSES: readonly TrainClass[] = ["1A", "2A", "3A", "3E", "CC", 
 export const TATKAL_MAX_PASSENGERS = 4;
 export const TATKAL_WL_QUOTA = 20;
 
-/** Tatkal charge: a percentage of the base fare, clamped to a per-class minimum and maximum (rupees). */
-const TATKAL_RULES: Partial<Record<TrainClass, { pct: number; min: number; max: number }>> = {
-  "2S": { pct: 10, min: 10, max: 15 },
-  SL: { pct: 30, min: 100, max: 200 },
-  CC: { pct: 30, min: 125, max: 225 },
-  "3E": { pct: 30, min: 300, max: 400 },
-  "3A": { pct: 30, min: 300, max: 400 },
-  "2A": { pct: 30, min: 400, max: 500 },
-  EC: { pct: 30, min: 400, max: 500 },
-};
+/** Surya Tatkal charge: a flat ₹75 per chargeable passenger in every Tatkal class. */
+export const TATKAL_CHARGE_RUPEES = 75;
 
 export const isTatkalClass = (cls: TrainClass) => TATKAL_CLASSES.includes(cls);
 
-/** Tatkal charge per chargeable passenger, in paise, for a given per-passenger base fare in paise. */
-export function tatkalChargePaise(cls: TrainClass, basePaise: number): number {
-  const r = TATKAL_RULES[cls];
-  if (!r) return 0;
-  const rupees = Math.min(r.max, Math.max(r.min, Math.round(((basePaise / 100) * r.pct) / 100)));
-  return rupees * 100;
+/** Tatkal charge per chargeable passenger, in paise (flat ₹75; none in classes without Tatkal). */
+export function tatkalChargePaise(cls: TrainClass, _basePaise = 0): number {
+  return isTatkalClass(cls) ? TATKAL_CHARGE_RUPEES * 100 : 0;
 }
 
 /**

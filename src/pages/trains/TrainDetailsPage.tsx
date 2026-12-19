@@ -172,7 +172,7 @@ export function TrainDetailsPage() {
                   ))}
                 </div>
               </div>
-              <p className="mt-1 text-xs text-muted">Fare per adult passenger, including reservation charge{quota === "TQ" ? " and Tatkal charge" : ""}.{journey.isDemo ? " Availability is simulated." : ""}</p>
+              <p className="mt-1 text-xs text-muted">Fare per adult passenger, including reservation charge, Smart Fare{quota === "TQ" ? " and the ₹75 Tatkal charge" : ""}. Smart Fare rises as the travel date gets closer and on longer and weekend journeys.{journey.isDemo ? " Availability is simulated." : ""}</p>
               <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="radiogroup" aria-label="Travel class">
                 {journey.classes.map((c) => {
                   const v = quotaView(c, quota);
@@ -203,8 +203,7 @@ export function TrainDetailsPage() {
               </div>
               {quota === "TQ" && (
                 <Alert kind="info" className="mt-4" title="Tatkal rules">
-                  Opens one day before the journey at 10:00 IST (AC) / 11:00 IST (SL, 2S). Fares include the Tatkal charge
-                  {selectedClass?.tatkal ? <> of <Money paise={selectedClass.tatkal.tatkalChargePaise} /> per passenger</> : null}. Maximum {TATKAL_MAX_PASSENGERS} passengers. Confirmed Tatkal tickets are not refundable; waitlisted Tatkal tickets are refunded as per the cancellation policy.
+                  Opens one day before the journey at 10:00 IST (AC) / 11:00 IST (SL, 2S). Fares include a flat Tatkal charge of ₹75 per passenger. Maximum {TATKAL_MAX_PASSENGERS} passengers. Confirmed Tatkal tickets are not refundable; waitlisted Tatkal tickets are refunded as per the cancellation policy.
                 </Alert>
               )}
               {tooMany && <Alert kind="error" className="mt-4">Tatkal bookings allow at most {TATKAL_MAX_PASSENGERS} passengers. Remove a passenger to continue.</Alert>}
@@ -258,6 +257,11 @@ export function TrainDetailsPage() {
                   <div className="flex justify-between"><dt className="text-muted">Class</dt><dd className="font-medium">{selected.classCode} · {TRAIN_CLASS_NAMES[selected.classCode]}</dd></div>
                   <div className="flex justify-between"><dt className="text-muted">Quota</dt><dd className="font-medium">{quota === "TQ" ? "Tatkal" : "General"}</dd></div>
                   <div className="flex justify-between"><dt className="text-muted">Fare per adult</dt><dd><Money paise={selected.farePaise} /></dd></div>
+                  {selectedClass?.smartFare && (
+                    <div className="rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+                      <span className="font-semibold">Smart Fare +{selectedClass.smartFare.pct}% included:</span> {selectedClass.smartFare.reasons.join(", ")}. Book earlier for a lower fare.
+                    </div>
+                  )}
                   <div className="flex justify-between"><dt className="text-muted">Chargeable passengers</dt><dd>{chargeable}</dd></div>
                   <div className="flex justify-between border-t border-line pt-2 text-base font-semibold"><dt>Estimated base fare</dt><dd><Money paise={estimate} /></dd></div>
                 </dl>

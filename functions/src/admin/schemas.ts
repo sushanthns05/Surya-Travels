@@ -157,6 +157,15 @@ export const operationsSettingsSchema = z.object({
     bus: z.array(z.object({ hoursBefore: z.number().min(0), refundPercent: z.number().min(0).max(100) })).min(1),
     trainFlatChargeRupees: z.record(z.enum(TRAIN_CLASSES), z.number().min(0).max(2000)),
   }),
+  smartFare: z
+    .object({
+      enabled: z.boolean(),
+      advance: z.array(z.object({ withinDays: z.number().int().min(0).max(365), pct: z.number().min(0).max(100) })).max(10),
+      weekendPct: z.number().min(0).max(100),
+      distance: z.array(z.object({ fromKm: z.number().min(0).max(5000), pct: z.number().min(0).max(100) })).max(10),
+      maxPct: z.number().min(0).max(200),
+    })
+    .optional(),
 });
 
 export const supportTicketUpdateSchema = z.object({

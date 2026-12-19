@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Transaction, DocumentSnapshot } from "firebase-admin/firestore";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
+import { getSettings } from "../lib/settings";
 import {
   addDays,
   getStation,
@@ -12,6 +13,8 @@ import {
   tatkalCapacity,
   tatkalChargePaise,
   tatkalOpensAt,
+  smartFare,
+  type SmartFareRules,
   TATKAL_WL_QUOTA,
   todayIST,
   trainSegmentFarePaise,
@@ -122,6 +125,17 @@ export function segment(train: Train, from: string, to: string): { a: TrainStop;
   return { a: train.stops[ai], b: train.stops[bi], ai, bi };
 }
 
+/**
+ * Per-passenger fare for a segment with Surya Smart Fare applied (distance and days to departure).
+ * Used by search, checkout quotes and bookings so the price shown is the price charged.
+ */
+export function smartTrainFare(train: Train, cls: TrainClass, from: string, to: string, departureEpoch: number, now: number, rules: SmartFareRules) {
+  const base = trainSegmentFarePaise(train, cls, from, to);
+  const seg = segment(train, from, to);
+  const km = seg ? seg.b.distanceKm - seg.a.distanceKm : 0;
+  return smartFare(base, { km, departureDate: todayIST(departureEpoch), now }, rules);
+}
+
 /** Departure/arrival epochs for a journey that boards at `a` on `journeyDate`. */
 export function journeyTimes(train: Train, a: TrainStop, b: TrainStop, journeyDate: string) {
   const startDate = addDays(journeyDate, -a.dayOffset);
@@ -176,6 +190,7 @@ export async function buildResults(
   const invMap = new Map(invSnaps.map((s, i) => [invRefs[i].key, s]));
   const schedules = await scheduleOpenMap(rows.map((r) => scheduleId("train", r.m.train.id, r.times.startDate)));
   const lastBookable = addDays(todayIST(now), bookingWindowDays);
+  const { smartFare: rules } = await getSettings();
 
   return rows.map(({ m, times, seg }) => {
     const departed = times.departureEpoch <= now;
@@ -183,8 +198,9 @@ export async function buildResults(
     const classes: ClassAvailability[] = TRAIN_CLASSES.filter((c) => m.train.classes[c]).map((cls) => {
       const inv = inventoryFromSnap(invMap.get(trainInventoryId(m.train.id, times.startDate, cls)), m.train, times.startDate, cls, open);
       const av = availabilityOf(inv, cls);
-      const farePaise = trainSegmentFarePaise(m.train, cls, m.from, m.to);
-      const out: ClassAvailability = { classCode: cls, ...av, farePaise, simulated: m.train.isDemo };
+      const sf = smartTrainFare(m.train, cls, m.from, m.to, times.departureEpoch, now, rules);
+      const farePaise = sf.farePaise;
+      const out: ClassAvailability = { classCode: cls, ...av, farePaise, simulated: m.train.isDemo, ...(sf.pct ? { smartFare: { pct: sf.pct, reasons: sf.reasons } } : {}) };
       if (isTatkalClass(cls)) {
         const opensAtEpoch = tatkalOpensAt(times.startDate, cls);
         const charge = tatkalChargePaise(cls, farePaise);

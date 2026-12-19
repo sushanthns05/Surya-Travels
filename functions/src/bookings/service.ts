@@ -19,6 +19,7 @@ import {
   runsOn,
   QUOTA_NAMES,
   tatkalChargePaise,
+  type SmartFareRules,
   tatkalOpensAt,
   TATKAL_MAX_PASSENGERS,
   todayIST,
@@ -39,6 +40,7 @@ import {
   allocatePassengers,
   inventoryFromSnap,
   journeyTimes,
+  smartTrainFare,
   loadTrain,
   releaseAllocations,
   scheduleId,
@@ -111,22 +113,30 @@ interface TrainPricing {
   basePaise: number;
   perPassengerPaise: number;
   tatkalChargePaise: number;
+  smartFarePct: number;
   chargeable: number;
   label: string;
 }
 
+/**
+ * Per-passenger train price: segment fare with Smart Fare (when the departure time is known), plus the flat
+ * Tatkal charge. Smart Fare is skipped only for quotes from clients that don't send the journey date.
+ */
 function priceTrain(
   train: Awaited<ReturnType<typeof loadTrain>>,
   input: Pick<TrainBookingInput, "classCode" | "from" | "to"> & { quota?: Quota; passengers: { age: number }[] },
+  smart: { departureEpoch: number; now: number; rules: SmartFareRules } | null,
 ): TrainPricing {
-  const fare = trainSegmentFarePaise(train, input.classCode, input.from, input.to);
+  const sf = smart
+    ? smartTrainFare(train, input.classCode, input.from, input.to, smart.departureEpoch, smart.now, smart.rules)
+    : { farePaise: trainSegmentFarePaise(train, input.classCode, input.from, input.to), pct: 0, reasons: [] as string[] };
+  const fare = sf.farePaise;
   const tatkal = input.quota === "TQ" ? tatkalChargePaise(input.classCode, fare) : 0;
   const per = fare + tatkal;
   const chargeable = chargeablePassengers(input.passengers.map((p) => p.age));
-  const label = tatkal
-    ? `Base fare incl. Tatkal charge (${chargeable} × ${formatINR(per)})`
-    : `Base fare (${chargeable} × ${formatINR(per)})`;
-  return { basePaise: per * chargeable, perPassengerPaise: per, tatkalChargePaise: tatkal, chargeable, label };
+  const parts = [sf.pct ? `Smart Fare +${sf.pct}%` : null, tatkal ? `Tatkal ${formatINR(tatkal)}` : null].filter(Boolean);
+  const label = `Base fare${parts.length ? ` incl. ${parts.join(" and ")}` : ""} (${chargeable} × ${formatINR(per)})`;
+  return { basePaise: per * chargeable, perPassengerPaise: per, tatkalChargePaise: tatkal, smartFarePct: sf.pct, chargeable, label };
 }
 
 /** Server-side Tatkal rules: eligible class, passenger limit and opening time (IST). */
@@ -153,15 +163,17 @@ export interface QuoteInput {
 
 /** Server-side price quote (with optional coupon). The client never supplies amounts. */
 export async function quoteBooking(ctx: CallContext, input: QuoteInput) {
-  const { fees } = await getSettings();
+  const { fees, smartFare: smartRules } = await getSettings();
   let basePaise = 0;
   let label = "Base fare";
   if (input.mode === "train") {
     const train = await loadTrain(input.trainId!);
     if (!train.classes[input.classCode!]) fail("invalid-argument", "This class is not available on the selected train.");
-    if (!segment(train, input.from!, input.to!)) fail("invalid-argument", "Invalid journey for this train.");
+    const seg = segment(train, input.from!, input.to!);
+    if (!seg) return fail("invalid-argument", "Invalid journey for this train.");
     if (input.quota === "TQ" && !isTatkalClass(input.classCode!)) fail("invalid-argument", `Tatkal quota is not available in ${input.classCode}.`);
-    const p = priceTrain(train, { classCode: input.classCode!, quota: input.quota, from: input.from!, to: input.to!, passengers: input.passengers ?? [] });
+    const smart = input.date ? { departureEpoch: journeyTimes(train, seg.a, seg.b, input.date).departureEpoch, now: ctx.now, rules: smartRules } : null;
+    const p = priceTrain(train, { classCode: input.classCode!, quota: input.quota, from: input.from!, to: input.to!, passengers: input.passengers ?? [] }, smart);
     basePaise = p.basePaise;
     label = p.label;
   } else {
@@ -244,7 +256,7 @@ type BuiltBooking = Omit<
 >;
 
 async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: TrainBookingInput): Promise<BuiltBooking> {
-  const { fees } = await getSettings();
+  const { fees, smartFare: smartRules } = await getSettings();
   const train = await loadTrain(input.trainId, tx);
   if (!train.active) fail("failed-precondition", "This train is not accepting bookings.");
   if (input.passengers.length > fees.maxTrainPassengers) fail("invalid-argument", `Maximum ${fees.maxTrainPassengers} passengers per booking.`);
@@ -269,7 +281,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
   const inv = inventoryFromSnap(invSnap, train, times.startDate, input.classCode, open, quota);
   if (!inv.bookingOpen) fail("failed-precondition", "Bookings are closed for this train on the selected date.");
 
-  const pricing = priceTrain(train, input);
+  const pricing = priceTrain(train, input, { departureEpoch: times.departureEpoch, now: ctx.now, rules: smartRules });
   let discount = 0;
   if (coupon) {
     const ev = evaluateCoupon(coupon.coupon, { mode: "train", basePaise: pricing.basePaise, now: ctx.now, userRedemptions: coupon.userCount });

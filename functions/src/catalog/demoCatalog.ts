@@ -19,11 +19,31 @@ import {
 
 type StopSpec = [code: string, distanceKm: number, minutesFromStart: number];
 
+/** Conventional (normal-train) fare levels per class; Surya charges SURYA_FARE_FACTOR of these. */
 const CLASS_RATE_PER_KM: Record<TrainClass, number> = { "1A": 4.2, "2A": 2.5, "3A": 1.8, "3E": 1.6, SL: 0.65, CC: 1.5, EC: 3.0, "2S": 0.4 };
 const CLASS_CAPACITY: Record<TrainClass, number> = { "1A": 18, "2A": 92, "3A": 256, "3E": 160, SL: 432, CC: 390, EC: 112, "2S": 600 };
 const CLASS_MIN_FARE: Record<TrainClass, number> = { "1A": 1200, "2A": 700, "3A": 500, "3E": 450, SL: 150, CC: 350, EC: 700, "2S": 70 };
 
 const round5 = (n: number) => Math.round(n / 5) * 5;
+
+/** Surya fares are 20% cheaper than a normal train's for the same class and distance. */
+export const SURYA_FARE_FACTOR = 0.8;
+
+/**
+ * Surya trains run on Surya's own fast track: they take 75% of a conventional train's running time
+ * (a run of 60 minutes on a normal train takes 45 minutes on a Surya train).
+ */
+export const SURYA_SPEED_FACTOR = 0.75;
+
+/** Major junctions and metro terminals keep a 5-minute halt; every other station has a 2-minute halt. */
+export const MAJOR_STATIONS = new Set([
+  "SBC", "YPR", "SMVB", "MYS", "UBL", "MAQ", "MAS", "MS", "CBE", "MDU", "ERS", "TVC", "SC", "HYB", "KCG", "BZA", "VSKP",
+  "CSMT", "LTT", "MMCT", "PUNE", "NGP", "ADI", "NDLS", "NZM", "HWH", "KOAA", "LKO", "PNBE", "BBS", "JP", "BPL", "ET",
+  "GHY", "DDU", "VGLJ", "KLBG", "BGM", "MAO",
+]);
+export const MAJOR_HALT_MIN = 5;
+export const HALT_MIN = 2;
+export const haltMinutes = (code: string) => (MAJOR_STATIONS.has(code) ? MAJOR_HALT_MIN : HALT_MIN);
 
 function buildStops(start: string, specs: StopSpec[]): TrainStop[] {
   const startMin = timeToMinutes(start);
@@ -31,7 +51,7 @@ function buildStops(start: string, specs: StopSpec[]): TrainStop[] {
     const depAbs = startMin + m;
     const isFirst = i === 0;
     const isLast = i === specs.length - 1;
-    const halt = isFirst || isLast ? 0 : m > 600 ? 5 : 2;
+    const halt = isFirst || isLast ? 0 : haltMinutes(code);
     const arrAbs = depAbs - halt;
     return {
       code,
@@ -51,7 +71,8 @@ function reverseSpecs(specs: StopSpec[]): StopSpec[] {
 function classConfig(classes: TrainClass[], distanceKm: number): Partial<Record<TrainClass, TrainClassConfig>> {
   const out: Partial<Record<TrainClass, TrainClassConfig>> = {};
   for (const c of classes) {
-    out[c] = { fareRupees: Math.max(CLASS_MIN_FARE[c], round5(CLASS_RATE_PER_KM[c] * distanceKm)), capacity: CLASS_CAPACITY[c] };
+    const conventional = Math.max(CLASS_MIN_FARE[c], CLASS_RATE_PER_KM[c] * distanceKm);
+    out[c] = { fareRupees: round5(conventional * SURYA_FARE_FACTOR), capacity: CLASS_CAPACITY[c] };
   }
   return out;
 }
@@ -334,7 +355,19 @@ const ALL_CORRIDORS = [...expandCorridors(CORRIDORS), ...(NETWORK_CORRIDORS as C
 const trainNumber = (cc: number, s: number, dir: 0 | 1) =>
   String(cc >= 100 ? 80000 + (cc - 100) * 10 + s * 2 + 1 + dir : 90000 + cc * 100 + s * 2 + 1 + dir);
 
-const paced = (specs: StopSpec[], pace: number): StopSpec[] => specs.map(([c, d, m]) => [c, d, Math.round((m * pace) / 5) * 5]);
+/**
+ * Applies a service's pace and the Surya speed factor to a corridor's conventional running times, rounded to
+ * 5 minutes. Consecutive stops stay at least 8 minutes apart so every halt fits in either direction.
+ */
+const paced = (specs: StopSpec[], pace: number): StopSpec[] => {
+  let prev = 0;
+  return specs.map(([c, d, m], i) => {
+    let t = Math.round((m * pace * SURYA_SPEED_FACTOR) / 5) * 5;
+    if (i > 0) t = Math.max(t, prev + MAJOR_HALT_MIN + 3);
+    prev = t;
+    return [c, d, t] as StopSpec;
+  });
+};
 
 /** Demo train numbers: 9CC01, 9CC03… outbound and 9CC02, 9CC04… on the return. */
 export function buildDemoTrains(serviceStartDate: string | null = null): Train[] {
@@ -534,7 +567,7 @@ export function buildDemoRoutes() {
       destination: s[s.length - 1][0],
       stops: s.map((x) => x[0]),
       distanceKm: s[s.length - 1][1],
-      durationMin: s[s.length - 1][2],
+      durationMin: paced(s, 1)[s.length - 1][2],
       isDemo: false,
       active: true,
     });
