@@ -1,0 +1,112 @@
+rules_version = '2';
+
+// Surya Travels — Firestore security rules (database: suryatravels).
+// Principle: clients may READ only what they own (or public catalogue/content) and may WRITE only a few
+// self-owned, validated documents. Everything financial, inventory-related or privileged goes through
+// Cloud Functions using the Admin SDK, which bypasses these rules after doing its own authorization.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ───────── helpers ─────────
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function role() { return signedIn() && ('stRole' in request.auth.token) ? request.auth.token.stRole : null; }
+    function isAdmin() { return role() in ['super_admin', 'ops_admin', 'support']; }
+    function isOpsAdmin() { return role() in ['super_admin', 'ops_admin']; }
+    function isSuperAdmin() { return role() == 'super_admin'; }
+    function notBlocked() { return !('stBlocked' in request.auth.token) || request.auth.token.stBlocked != true; }
+    function onlyKeys(allowed) { return request.resource.data.keys().hasOnly(allowed); }
+    function changedOnly(allowed) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowed); }
+    function str(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+    function indianMobile(v) { return v is string && v.matches('^[6-9][0-9]{9}$'); }
+
+    // ───────── customers ─────────
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      // Profiles are created by the createUserProfile function. Owners may edit only name/phone.
+      allow update: if isOwner(uid) && notBlocked()
+        && changedOnly(['fullName', 'phone'])
+        && str(request.resource.data.fullName, 2, 60)
+        && (request.resource.data.phone == null || indianMobile(request.resource.data.phone));
+      allow create, delete: if false;
+
+      match /savedPassengers/{pid} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && notBlocked()
+          && onlyKeys(['name', 'age', 'gender', 'berthPreference', 'nationality', 'updatedAt'])
+          && str(request.resource.data.name, 2, 60)
+          && request.resource.data.age is int && request.resource.data.age >= 1 && request.resource.data.age <= 120
+          && request.resource.data.gender in ['M', 'F', 'O']
+          && (!('berthPreference' in request.resource.data) || str(request.resource.data.berthPreference, 2, 20))
+          && (!('nationality' in request.resource.data) || str(request.resource.data.nationality, 2, 40));
+      }
+
+      match /notifications/{nid} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow update: if isOwner(uid) && changedOnly(['read']) && request.resource.data.read == true;
+        allow delete: if isOwner(uid);
+        allow create: if false;
+      }
+    }
+
+    // ───────── public catalogue & content ─────────
+    match /trains/{id} { allow read: if true; allow write: if false; }
+    match /buses/{id} { allow read: if true; allow write: if false; }
+    match /operators/{id} { allow read: if true; allow write: if false; }
+    match /routes/{id} { allow read: if true; allow write: if false; }
+    match /announcements/{id} { allow read: if true; allow write: if false; }
+    match /faqs/{id} { allow read: if true; allow write: if false; }
+    match /appSettings/public { allow read: if true; allow write: if false; }
+    match /appSettings/operations { allow read: if isAdmin(); allow write: if false; }
+
+    // ───────── inventory (server-only writes) ─────────
+    match /schedules/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /trainInventory/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /trainRunStatus/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /busRunStatus/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /busInventory/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /seatHolds/{id} {
+      allow read: if (signedIn() && resource.data.uid == request.auth.uid) || isAdmin();
+      allow write: if false;
+    }
+
+    // ───────── bookings & money (server-only writes) ─────────
+    match /bookings/{id} {
+      allow read: if (signedIn() && resource.data.uid == request.auth.uid) || isAdmin();
+      allow write: if false;
+    }
+    match /payments/{id} {
+      allow read: if (signedIn() && resource.data.uid == request.auth.uid) || isOpsAdmin();
+      allow write: if false;
+    }
+    match /refunds/{id} {
+      allow read: if (signedIn() && resource.data.uid == request.auth.uid) || isAdmin();
+      allow write: if false;
+    }
+    match /coupons/{code} { allow read: if isAdmin(); allow write: if false; }
+    match /couponUsage/{id} { allow read: if isOpsAdmin(); allow write: if false; }
+    match /cancellationAudit/{id} { allow read: if isAdmin(); allow write: if false; }
+
+    // ───────── support ─────────
+    match /supportTickets/{id} {
+      allow read: if (signedIn() && resource.data.uid == request.auth.uid) || isAdmin();
+      allow create: if signedIn() && notBlocked()
+        && request.resource.data.uid == request.auth.uid
+        && onlyKeys(['uid', 'email', 'subject', 'message', 'category', 'bookingReference', 'status', 'createdAt'])
+        && request.resource.data.status == 'OPEN'
+        && request.resource.data.email == request.auth.token.email
+        && (!('bookingReference' in request.resource.data) || str(request.resource.data.bookingReference, 0, 20))
+        && str(request.resource.data.subject, 3, 120)
+        && str(request.resource.data.message, 10, 2000)
+        && request.resource.data.category in ['booking', 'payment', 'refund', 'account', 'other']
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ───────── audit (append-only, server-written) ─────────
+    match /adminAuditLogs/{id} { allow read: if isOpsAdmin(); allow write: if false; }
+
+    // Everything else (rateLimits, mailQueue, appSettings/bootstrap, …) is server-only.
+    match /{document=**} { allow read, write: if false; }
+  }
+}

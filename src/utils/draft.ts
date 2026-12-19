@@ -1,0 +1,76 @@
+import type { BusPoint, PassengerInput, Quota, TrainClass } from "@shared";
+
+export interface ContactInput {
+  phone: string;
+  email: string;
+}
+
+export interface TrainDraft {
+  mode: "train";
+  trainId: string;
+  trainNumber: string;
+  trainName: string;
+  from: string;
+  to: string;
+  date: string;
+  classCode: TrainClass;
+  quota?: Quota;
+  departure: string;
+  arrival: string;
+  durationMin: number;
+  farePerAdultPaise: number;
+  availabilityLabel: string;
+  passengers: PassengerInput[];
+  contact: ContactInput;
+  idempotencyKey: string;
+  isDemo: boolean;
+}
+
+export interface BusDraft {
+  mode: "bus";
+  busId: string;
+  busName: string;
+  operatorName: string;
+  fromCityId: string;
+  toCityId: string;
+  date: string;
+  departure: string;
+  arrival: string;
+  durationMin: number;
+  holdId: string;
+  holdExpiresAt: number;
+  seats: { id: string; pricePaise: number; ladies: boolean }[];
+  boarding: BusPoint;
+  dropping: BusPoint;
+  passengers: (PassengerInput & { seatId: string })[];
+  contact: ContactInput;
+  idempotencyKey: string;
+  isDemo: boolean;
+}
+
+export type Draft = TrainDraft | BusDraft;
+
+const key = (mode: "train" | "bus") => `st.draft.${mode}`;
+
+export function saveDraft(d: Draft): void {
+  sessionStorage.setItem(key(d.mode), JSON.stringify(d));
+}
+
+export function loadDraft<M extends "train" | "bus">(mode: M): (M extends "train" ? TrainDraft : BusDraft) | null {
+  try {
+    const raw = sessionStorage.getItem(key(mode));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearDraft(mode: "train" | "bus"): void {
+  sessionStorage.removeItem(key(mode));
+}
+
+export function newIdempotencyKey(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}

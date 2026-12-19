@@ -1,0 +1,20 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env.local
+.env.*.local
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+# Never commit credentials
+*service-account*.json
+*-adminsdk-*.json
+.secret.local
+.DS_Store
+test-results/
+# Local tooling
+.claude/
+functions/.env.*
+!functions/.env.example

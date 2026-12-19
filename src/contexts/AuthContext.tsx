@@ -1,0 +1,112 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  onIdTokenChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from "firebase/auth";
+import { auth } from "@/firebase/config";
+import { customerApi } from "@/services/api";
+import type { AdminRole } from "@shared";
+
+interface AuthState {
+  user: User | null;
+  role: AdminRole | null;
+  blocked: boolean;
+  /** true until Firebase has restored the persisted session — never redirect before this is false. */
+  initializing: boolean;
+  register: (input: { fullName: string; email: string; phone: string; password: string }) => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  loginWithGoogle: () => Promise<void>;
+  logout: () => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+  resendVerification: () => Promise<void>;
+  refreshClaims: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthState | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [role, setRole] = useState<AdminRole | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  const [initializing, setInitializing] = useState(true);
+
+  useEffect(() => {
+    return onIdTokenChanged(auth, async (u) => {
+      setUser(u);
+      if (u) {
+        const token = await u.getIdTokenResult();
+        setRole((token.claims.stRole as AdminRole | undefined) ?? null);
+        setBlocked(token.claims.stBlocked === true);
+      } else {
+        setRole(null);
+        setBlocked(false);
+      }
+      setInitializing(false);
+    });
+  }, []);
+
+  const ensureProfile = useCallback(async (extra: { fullName?: string; phone?: string } = {}) => {
+    try {
+      await customerApi("createUserProfile", extra);
+    } catch {
+      // Non-fatal: the profile is retried on the next sign-in.
+    }
+  }, []);
+
+  const value = useMemo<AuthState>(
+    () => ({
+      user,
+      role,
+      blocked,
+      initializing,
+      async register({ fullName, email, phone, password }) {
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        await updateProfile(cred.user, { displayName: fullName });
+        await sendEmailVerification(cred.user).catch(() => undefined);
+        await ensureProfile({ fullName, phone });
+      },
+      async login(email, password) {
+        await signInWithEmailAndPassword(auth, email, password);
+        await ensureProfile();
+      },
+      async loginWithGoogle() {
+        await signInWithPopup(auth, new GoogleAuthProvider());
+        await ensureProfile();
+      },
+      async logout() {
+        sessionStorage.clear();
+        await signOut(auth);
+      },
+      async resetPassword(email) {
+        await sendPasswordResetEmail(auth, email);
+      },
+      async resendVerification() {
+        if (auth.currentUser) await sendEmailVerification(auth.currentUser);
+      },
+      async refreshClaims() {
+        if (!auth.currentUser) return;
+        await auth.currentUser.reload();
+        const t = await auth.currentUser.getIdTokenResult(true);
+        setRole((t.claims.stRole as AdminRole | undefined) ?? null);
+        setBlocked(t.claims.stBlocked === true);
+        setUser(auth.currentUser);
+      },
+    }),
+    [user, role, blocked, initializing, ensureProfile],
+  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthState {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
+  return ctx;
+}

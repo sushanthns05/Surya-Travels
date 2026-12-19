@@ -1,0 +1,254 @@
+/** Domain types shared by the web client and Cloud Functions. Amounts are in paise unless named *Rupees. */
+
+export const TRAIN_CLASSES = ["1A", "2A", "3A", "3E", "SL", "CC", "EC", "2S"] as const;
+export type TrainClass = (typeof TRAIN_CLASSES)[number];
+
+export const TRAIN_CLASS_NAMES: Record<TrainClass, string> = {
+  "1A": "First AC",
+  "2A": "AC 2 Tier",
+  "3A": "AC 3 Tier",
+  "3E": "AC 3 Economy",
+  SL: "Sleeper",
+  CC: "AC Chair Car",
+  EC: "Executive Chair Car",
+  "2S": "Second Sitting",
+};
+
+export type TransportMode = "train" | "bus";
+export type Gender = "M" | "F" | "O";
+export type AdminRole = "super_admin" | "ops_admin" | "support";
+export const ADMIN_ROLES: AdminRole[] = ["super_admin", "ops_admin", "support"];
+
+export interface TrainStop {
+  code: string;
+  arrival: string | null; // HH:MM or null at origin
+  departure: string | null; // HH:MM or null at destination
+  dayOffset: number; // days after train start date
+  distanceKm: number; // from origin
+}
+
+export interface TrainClassConfig {
+  fareRupees: number; // full-route base fare per passenger
+  capacity: number; // berths/seats per journey (simulated)
+}
+
+export interface Train {
+  id: string;
+  number: string;
+  name: string;
+  type: string;
+  stops: TrainStop[];
+  stationCodes: string[];
+  runningDays: number[];
+  classes: Partial<Record<TrainClass, TrainClassConfig>>;
+  active: boolean;
+  isDemo: boolean;
+  provider: string;
+  routeId?: string | null;
+  /** First date (YYYY-MM-DD, IST) this service runs; null/absent = already in service. */
+  serviceStartDate?: string | null;
+}
+
+export type AvailabilityStatus = "AVAILABLE" | "RAC" | "WAITLIST" | "NOT_AVAILABLE" | "BOOKING_CLOSED" | "NOT_OPEN_YET";
+
+export interface ClassAvailability {
+  classCode: TrainClass;
+  status: AvailabilityStatus;
+  count: number; // seats available / RAC position / WL position
+  farePaise: number; // per adult passenger
+  simulated: boolean;
+  /** Tatkal quota for this class, when offered. farePaise includes the Tatkal charge. */
+  tatkal?: TatkalAvailability;
+}
+
+export interface TatkalAvailability {
+  status: AvailabilityStatus;
+  count: number;
+  farePaise: number;
+  tatkalChargePaise: number;
+  opensAtEpoch: number;
+  simulated: boolean;
+}
+
+export interface TrainSearchResult {
+  trainId: string;
+  number: string;
+  name: string;
+  type: string;
+  from: string;
+  to: string;
+  departure: string;
+  arrival: string;
+  departureEpoch: number;
+  arrivalEpoch: number;
+  durationMin: number;
+  distanceKm: number;
+  runningDays: number[];
+  startDate: string;
+  journeyDate: string;
+  classes: ClassAvailability[];
+  isDemo: boolean;
+  provider: string;
+}
+
+export type BusAcType = "AC" | "NON_AC";
+export type BusSeatType = "SLEEPER" | "SEATER" | "SEMI_SLEEPER" | "SEATER_SLEEPER";
+
+export interface BusPoint {
+  id: string;
+  name: string;
+  time: string; // HH:MM
+  dayOffset: number;
+  address?: string;
+}
+
+export interface Bus {
+  id: string;
+  operatorId: string;
+  operatorName: string;
+  fleetNo: string;
+  name: string;
+  acType: BusAcType;
+  seatType: BusSeatType;
+  layoutKey: string;
+  fromCityId: string;
+  toCityId: string;
+  routeId?: string | null;
+  departureTime: string;
+  durationMin: number;
+  boardingPoints: BusPoint[];
+  droppingPoints: BusPoint[];
+  amenities: string[];
+  runningDays: number[];
+  fares: { seater?: number; sleeper?: number; upper?: number }; // rupees
+  ladiesSeats: string[];
+  active: boolean;
+  isDemo: boolean;
+  provider: string;
+  rating?: { average: number; count: number } | null;
+  /** First date (YYYY-MM-DD, IST) this service runs; null/absent = already in service. */
+  serviceStartDate?: string | null;
+}
+
+export interface BusSearchResult {
+  busId: string;
+  operatorName: string;
+  fleetNo: string;
+  name: string;
+  acType: BusAcType;
+  seatType: BusSeatType;
+  fromCityId: string;
+  toCityId: string;
+  date: string;
+  departure: string;
+  arrival: string;
+  departureEpoch: number;
+  arrivalEpoch: number;
+  durationMin: number;
+  boardingPoints: BusPoint[];
+  droppingPoints: BusPoint[];
+  amenities: string[];
+  seatsAvailable: number;
+  totalSeats: number;
+  minFarePaise: number;
+  rating: { average: number; count: number } | null;
+  bookingOpen: boolean;
+  isDemo: boolean;
+  provider: string;
+}
+
+export type SeatState = "AVAILABLE" | "BOOKED" | "HELD" | "MINE";
+
+export interface FareBreakdown {
+  basePaise: number;
+  discountPaise: number;
+  convenienceFeePaise: number;
+  taxPaise: number;
+  totalPaise: number;
+  couponCode: string | null;
+  lines: { label: string; amountPaise: number }[];
+}
+
+export type BookingStatus =
+  | "PENDING_PAYMENT"
+  | "CONFIRMED"
+  | "CANCELLED"
+  | "EXPIRED"
+  | "FAILED";
+
+export type PaymentStatus = "PENDING" | "PAID" | "FAILED" | "REFUND_PENDING" | "REFUNDED" | "PARTIALLY_REFUNDED";
+export type RefundStatus = "PENDING" | "PROCESSING" | "SUCCESSFUL" | "FAILED";
+
+export interface PassengerInput {
+  name: string;
+  age: number;
+  gender: Gender;
+  berthPreference?: string;
+  nationality?: string;
+  seatId?: string;
+}
+
+export interface FeeSettings {
+  convenienceFeeFlatRupees: number;
+  convenienceFeePercent: number;
+  gstPercentOnFee: number;
+  holdMinutes: number;
+  paymentWindowMinutes: number;
+  maxTrainPassengers: number;
+  maxBusSeats: number;
+  bookingWindowDays: number;
+}
+
+export const DEFAULT_FEE_SETTINGS: FeeSettings = {
+  convenienceFeeFlatRupees: 20,
+  convenienceFeePercent: 0,
+  gstPercentOnFee: 18,
+  holdMinutes: 10,
+  paymentWindowMinutes: 15,
+  maxTrainPassengers: 6,
+  maxBusSeats: 6,
+  bookingWindowDays: 120,
+};
+
+export interface CancellationSlab {
+  hoursBefore: number; // applies when departure is at least this many hours away
+  refundPercent: number; // of (base fare − discount)
+}
+
+export interface CancellationRules {
+  train: CancellationSlab[];
+  bus: CancellationSlab[];
+  trainFlatChargeRupees: Partial<Record<TrainClass, number>>;
+}
+
+export const DEFAULT_CANCELLATION_RULES: CancellationRules = {
+  train: [
+    { hoursBefore: 48, refundPercent: 90 },
+    { hoursBefore: 12, refundPercent: 75 },
+    { hoursBefore: 4, refundPercent: 50 },
+    { hoursBefore: 0, refundPercent: 0 },
+  ],
+  bus: [
+    { hoursBefore: 24, refundPercent: 90 },
+    { hoursBefore: 12, refundPercent: 75 },
+    { hoursBefore: 6, refundPercent: 50 },
+    { hoursBefore: 0, refundPercent: 0 },
+  ],
+  trainFlatChargeRupees: { "1A": 240, "2A": 200, "3A": 180, "3E": 180, SL: 120, CC: 180, EC: 240, "2S": 60 },
+};
+
+export interface Coupon {
+  code: string;
+  description: string;
+  type: "PERCENT" | "FLAT";
+  value: number; // percent or rupees
+  maxDiscountRupees: number | null;
+  minAmountRupees: number;
+  modes: TransportMode[];
+  validFrom: string; // YYYY-MM-DD
+  validTo: string; // YYYY-MM-DD
+  usageLimit: number | null;
+  perUserLimit: number;
+  usedCount: number;
+  active: boolean;
+}

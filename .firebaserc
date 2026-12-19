@@ -1,0 +1,12 @@
+{
+  "projects": {
+    "default": "surya-4f39a"
+  },
+  "targets": {
+    "surya-4f39a": {
+      "hosting": {
+        "suryatravels": ["suryatravels"]
+      }
+    }
+  }
+}

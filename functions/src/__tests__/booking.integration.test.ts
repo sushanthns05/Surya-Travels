@@ -1,0 +1,424 @@
+/**
+ * Integration tests against the Firestore + Auth emulators. Run with:  npm run test:emulators  (from repo root)
+ * They exercise the real dispatcher (auth, roles, validation), transactions and inventory logic.
+ */
+process.env.GCLOUD_PROJECT ||= "demo-surya-travels";
+process.env.DISABLE_RATE_LIMIT = "true";
+process.env.PAYMENT_MODE = "demo";
+
+import { beforeAll, describe, expect, it } from "vitest";
+import { db } from "../lib/firebase";
+import { dispatch } from "../lib/dispatcher";
+import type { CallContext } from "../lib/context";
+import { adminOps, customerOps, paymentOps, publicOps } from "../api";
+import { seedDemoCatalog } from "../admin/seed";
+import { expireBooking, finalizeBooking } from "../bookings/service";
+import { addDays, tatkalOpensAt, todayIST, type AdminRole, type BusSearchResult, type TrainSearchResult } from "../shared";
+
+const PROJECT = process.env.GCLOUD_PROJECT;
+const DATE = addDays(todayIST(), 10);
+let keySeq = 0;
+const key = () => `test-key-${Date.now()}-${keySeq++}`;
+
+function ctx(uid: string | null, role: AdminRole | null = null, extra: Partial<CallContext> = {}): CallContext {
+  return { uid, email: uid ? `${uid}@example.com` : null, emailVerified: true, role, ip: "127.0.0.1", now: Date.now(), ...extra };
+}
+const call = <T = any>(ops: typeof publicOps, c: CallContext, op: string, data: unknown) => dispatch(ops, c, { op, data }) as Promise<T>;
+const contact = { phone: "9876543210", email: "traveller@example.com" };
+
+async function expectCode(p: Promise<unknown>, code: string) {
+  await expect(p).rejects.toMatchObject({ code });
+}
+
+async function freshBusTrip(from = "bengaluru", to = "mysuru") {
+  const s = await call<{ results: BusSearchResult[] }>(publicOps, ctx(null), "searchBuses", { fromCityId: from, toCityId: to, date: DATE });
+  const bus = s.results.find((b) => b.bookingOpen)!;
+  return bus;
+}
+
+async function availableSeats(busId: string, n: number, uid: string | null = null, avoidLadies = true): Promise<string[]> {
+  const map = await call<{ seats: { id: string; state: string; ladies: boolean }[] }>(publicOps, ctx(uid), "getBusSeatAvailability", { busId, date: DATE });
+  return map.seats.filter((s) => s.state === "AVAILABLE" && (!avoidLadies || !s.ladies)).slice(0, n).map((s) => s.id);
+}
+
+async function bookBus(uid: string, seats?: string[]) {
+  const bus = await freshBusTrip();
+  const seatIds = seats ?? (await availableSeats(bus.busId, 2));
+  const hold = await call<{ holdId: string }>(customerOps, ctx(uid), "holdBusSeats", { busId: bus.busId, date: DATE, seatIds });
+  const booking = await call<{ bookingId: string; reference: string }>(customerOps, ctx(uid), "createBooking", {
+    mode: "bus",
+    holdId: hold.holdId,
+    boardingPointId: bus.boardingPoints[0].id,
+    droppingPointId: bus.droppingPoints[0].id,
+    passengers: seatIds.map((seatId, i) => ({ name: `Passenger ${String.fromCharCode(65 + i)}`, age: 30 + i, gender: "M", seatId })),
+    contact,
+    idempotencyKey: key(),
+  });
+  return { bus, seatIds, hold, booking };
+}
+
+beforeAll(async () => {
+  const host = process.env.FIRESTORE_EMULATOR_HOST;
+  if (!host) throw new Error("FIRESTORE_EMULATOR_HOST not set — run via `npm run test:emulators`.");
+  await fetch(`http://${host}/emulator/v1/projects/${PROJECT}/databases/suryatravels/documents`, { method: "DELETE" });
+  await seedDemoCatalog(db());
+});
+
+describe("Scenario 2 — train search and demo booking", () => {
+  it("searches demo trains, books, pays (demo) and confirms idempotently", async () => {
+    const s = await call<{ results: TrainSearchResult[]; simulated: boolean }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: DATE });
+    expect(s.simulated).toBe(false);
+    expect(s.results.length).toBeGreaterThan(0);
+    const train = s.results[0];
+    expect(train.isDemo).toBe(false);
+    const cls = train.classes.find((c) => c.status === "AVAILABLE" || c.status === "RAC" || c.status === "WAITLIST")!;
+
+    const input = {
+      mode: "train",
+      trainId: train.trainId,
+      date: DATE,
+      from: train.from,
+      to: train.to,
+      classCode: cls.classCode,
+      passengers: [{ name: "Asha Rao", age: 34, gender: "F" }, { name: "Kiran Rao", age: 4, gender: "M" }],
+      contact,
+      idempotencyKey: key(),
+    };
+    const quote = await call<{ fare: { totalPaise: number; basePaise: number } }>(customerOps, ctx("u-train"), "quoteBooking", { mode: "train", trainId: train.trainId, classCode: cls.classCode, from: train.from, to: train.to, passengers: input.passengers });
+    const created = await call<{ bookingId: string; reference: string; fare: { totalPaise: number; basePaise: number } }>(customerOps, ctx("u-train"), "createBooking", input);
+    expect(created.reference).toMatch(/^STT-/);
+    expect(created.fare.totalPaise).toBe(quote.fare.totalPaise);
+    expect(created.fare.basePaise).toBe(cls.farePaise); // child under 5 travels free
+
+    const again = await call<{ bookingId: string; existing: boolean }>(customerOps, ctx("u-train"), "createBooking", input);
+    expect(again).toMatchObject({ bookingId: created.bookingId, existing: true });
+
+    const paid = await call<{ status: string }>(paymentOps, ctx("u-train"), "completeDemoPayment", { bookingId: created.bookingId, outcome: "success" });
+    expect(paid.status).toBe("CONFIRMED");
+    const b = (await db().collection("bookings").doc(created.bookingId).get()).data()!;
+    expect(b.status).toBe("CONFIRMED");
+    expect(b.paymentStatus).toBe("PAID");
+    expect(b.isDemo).toBe(false);
+    expect(b.payment.provider).toBe("demo"); // test payment
+    expect(b.providerRef).toMatch(/^ST-/);
+    expect(b.passengers[1].allocation.status).toBe("CHILD_NO_BERTH");
+
+    const dup = await call<{ alreadyProcessed: boolean }>(paymentOps, ctx("u-train"), "completeDemoPayment", { bookingId: created.bookingId, outcome: "success" });
+    expect(dup.alreadyProcessed).toBe(true);
+  });
+
+  it("rejects a booking with no passenger aged 12+", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MAS", date: DATE });
+    const t = s.results[0];
+    await expectCode(
+      call(customerOps, ctx("u-kid"), "createBooking", { mode: "train", trainId: t.trainId, date: DATE, from: t.from, to: t.to, classCode: t.classes[0].classCode, passengers: [{ name: "Little One", age: 8, gender: "M" }], contact, idempotencyKey: key() }),
+      "invalid-argument",
+    );
+  });
+});
+
+describe("Service start date", () => {
+  it("rejects bookings before a service's first day", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: DATE });
+    const t = s.results[0];
+    await db().collection("trains").doc(t.trainId).update({ serviceStartDate: addDays(DATE, 1) });
+    const again = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: DATE });
+    expect(again.results.some((x) => x.trainId === t.trainId)).toBe(false);
+    await expectCode(
+      call(customerOps, ctx("u-start"), "createBooking", { mode: "train", trainId: t.trainId, date: DATE, from: t.from, to: t.to, classCode: t.classes[0].classCode, passengers: [{ name: "Early Bird", age: 30, gender: "F" }], contact, idempotencyKey: key() }),
+      "failed-precondition",
+    );
+    await db().collection("trains").doc(t.trainId).update({ serviceStartDate: null });
+  });
+
+  it("starts Surya services with empty inventory (no simulated occupancy)", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "NDLS", to: "HWH", date: addDays(DATE, 3) });
+    for (const t of s.results) for (const c of t.classes) expect(c.status).toBe("AVAILABLE");
+  });
+});
+
+describe("Tatkal quota", () => {
+  const pax = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Tatkal Rider ${String.fromCharCode(65 + i)}`, age: 30 + i, gender: "M" }));
+
+  it("is not bookable before the Tatkal window opens", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: DATE });
+    const t = s.results[0];
+    const c = t.classes.find((x) => x.tatkal)!;
+    expect(c.tatkal!.status).toBe("NOT_OPEN_YET");
+    expect(c.tatkal!.opensAtEpoch).toBe(tatkalOpensAt(t.startDate, c.classCode));
+    await expectCode(
+      call(customerOps, ctx("u-tq"), "createBooking", { mode: "train", trainId: t.trainId, date: DATE, from: t.from, to: t.to, classCode: c.classCode, quota: "TQ", passengers: pax(1), contact, idempotencyKey: key() }),
+      "failed-precondition",
+    );
+  });
+
+  it("books Tatkal once open, charges the Tatkal fare and refuses refunds on confirmed tickets", async () => {
+    const probe = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MAS", date: DATE });
+    const t0 = probe.results.find((t) => t.classes.some((c) => c.tatkal))!;
+    const cls0 = t0.classes.find((c) => c.tatkal)!.classCode;
+    const now = tatkalOpensAt(t0.startDate, cls0) + 5 * 60000; // five minutes after opening
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null, null, { now }), "searchTrains", { from: "SBC", to: "MAS", date: DATE });
+    const t = s.results.find((x) => x.trainId === t0.trainId)!;
+    const c = t.classes.find((x) => x.classCode === cls0)!;
+    expect(["AVAILABLE", "WAITLIST"]).toContain(c.tatkal!.status);
+    expect(c.tatkal!.farePaise).toBe(c.farePaise + c.tatkal!.tatkalChargePaise);
+    expect(c.tatkal!.tatkalChargePaise).toBeGreaterThan(0);
+
+    const u = ctx("u-tq2", null, { now });
+    await expectCode(call(customerOps, u, "createBooking", { mode: "train", trainId: t.trainId, date: DATE, from: t.from, to: t.to, classCode: cls0, quota: "TQ", passengers: pax(5), contact, idempotencyKey: key() }), "invalid-argument");
+
+    const created = await call<{ bookingId: string; fare: { basePaise: number } }>(customerOps, u, "createBooking", { mode: "train", trainId: t.trainId, date: DATE, from: t.from, to: t.to, classCode: cls0, quota: "TQ", passengers: pax(2), contact, idempotencyKey: key() });
+    expect(created.fare.basePaise).toBe(c.tatkal!.farePaise * 2);
+    await call(paymentOps, u, "completeDemoPayment", { bookingId: created.bookingId, outcome: "success" });
+    const b = (await db().collection("bookings").doc(created.bookingId).get()).data()!;
+    expect(b.journey.quota).toBe("TQ");
+    const inv = await db().collection("trainInventory").doc(`${t.trainId}_${t.startDate}_${cls0}_TQ`).get();
+    expect(inv.exists).toBe(true);
+    if (b.passengers.some((p: { allocation: { status: string } }) => p.allocation.status === "CNF")) {
+      const q = await call<{ refundPaise: number; reason?: string }>(customerOps, u, "quoteCancellation", { bookingId: created.bookingId });
+      expect(q.refundPaise).toBe(0);
+      expect(q.reason).toMatch(/Tatkal/);
+    }
+  });
+
+  it("rejects Tatkal in First AC", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MAS", date: DATE });
+    const t = s.results.find((x) => x.classes.some((c) => c.classCode === "1A"))!;
+    expect(t.classes.find((c) => c.classCode === "1A")!.tatkal).toBeUndefined();
+    const now = tatkalOpensAt(t.startDate, "2A") + 60000;
+    await expectCode(
+      call(customerOps, ctx("u-tq3", null, { now }), "createBooking", { mode: "train", trainId: t.trainId, date: DATE, from: t.from, to: t.to, classCode: "1A", quota: "TQ", passengers: pax(1), contact, idempotencyKey: key() }),
+      "invalid-argument",
+    );
+  });
+});
+
+describe("Scenario 1 — bus seat booking with demo payment", () => {
+  it("holds seats, books, handles a failed then successful payment and confirms", async () => {
+    const { booking, seatIds, bus } = await bookBus("u-bus");
+    expect(booking.reference).toMatch(/^STB-/);
+    const failed = await call<{ paymentStatus: string }>(paymentOps, ctx("u-bus"), "completeDemoPayment", { bookingId: booking.bookingId, outcome: "failure" });
+    expect(failed.paymentStatus).toBe("FAILED");
+    const ok = await call<{ status: string }>(paymentOps, ctx("u-bus"), "completeDemoPayment", { bookingId: booking.bookingId, outcome: "success" });
+    expect(ok.status).toBe("CONFIRMED");
+    const map = await call<{ seats: { id: string; state: string }[] }>(publicOps, ctx(null), "getBusSeatAvailability", { busId: bus.busId, date: DATE });
+    for (const id of seatIds) expect(map.seats.find((s) => s.id === id)!.state).toBe("BOOKED");
+  });
+
+  it("enforces ladies-reserved seats server-side", async () => {
+    const bus = await freshBusTrip();
+    const map = await call<{ seats: { id: string; state: string; ladies: boolean }[] }>(publicOps, ctx(null), "getBusSeatAvailability", { busId: bus.busId, date: DATE });
+    const ladies = map.seats.find((s) => s.ladies && s.state === "AVAILABLE")!;
+    const hold = await call<{ holdId: string }>(customerOps, ctx("u-lady"), "holdBusSeats", { busId: bus.busId, date: DATE, seatIds: [ladies.id] });
+    await expectCode(
+      call(customerOps, ctx("u-lady"), "createBooking", { mode: "bus", holdId: hold.holdId, boardingPointId: bus.boardingPoints[0].id, droppingPointId: bus.droppingPoints[0].id, passengers: [{ name: "Ramesh K", age: 40, gender: "M", seatId: ladies.id }], contact, idempotencyKey: key() }),
+      "invalid-argument",
+    );
+    await call(customerOps, ctx("u-lady"), "releaseSeatHold", { holdId: hold.holdId });
+  });
+});
+
+describe("Scenario 5 — concurrent seat reservation", () => {
+  it("only one of many simultaneous customers obtains the same seat", async () => {
+    const bus = await freshBusTrip("bengaluru", "chennai");
+    const [seat] = await availableSeats(bus.busId, 1);
+    const users = Array.from({ length: 8 }, (_, i) => `racer-${i}`);
+    const results = await Promise.allSettled(users.map((u) => call(customerOps, ctx(u), "holdBusSeats", { busId: bus.busId, date: DATE, seatIds: [seat] })));
+    const wins = results.filter((r) => r.status === "fulfilled");
+    expect(wins).toHaveLength(1);
+    for (const r of results.filter((x) => x.status === "rejected")) expect((r as PromiseRejectedResult).reason.code).toBe("aborted");
+  });
+
+  it("releases a hold after expiry so another customer can take the seat", async () => {
+    const bus = await freshBusTrip("bengaluru", "chennai");
+    const [seat] = await availableSeats(bus.busId, 1);
+    await call(customerOps, ctx("early"), "holdBusSeats", { busId: bus.busId, date: DATE, seatIds: [seat] });
+    await expectCode(call(customerOps, ctx("late"), "holdBusSeats", { busId: bus.busId, date: DATE, seatIds: [seat] }), "aborted");
+    const later = ctx("late", null, { now: Date.now() + 11 * 60000 });
+    const res = await call<{ holdId: string }>(customerOps, later, "holdBusSeats", { busId: bus.busId, date: DATE, seatIds: [seat] });
+    expect(res.holdId).toBeTruthy();
+  });
+});
+
+describe("Expiry and coupons", () => {
+  it("expires unpaid bookings, releases seats and the coupon reservation", async () => {
+    const before = (await db().collection("coupons").doc("WELCOME10").get()).data()!.usedCount;
+    const bus = await freshBusTrip("bengaluru", "hyderabad");
+    const seatIds = await availableSeats(bus.busId, 2);
+    const hold = await call<{ holdId: string }>(customerOps, ctx("u-exp"), "holdBusSeats", { busId: bus.busId, date: DATE, seatIds });
+    const b = await call<{ bookingId: string; fare: { discountPaise: number } }>(customerOps, ctx("u-exp"), "createBooking", {
+      mode: "bus", holdId: hold.holdId, boardingPointId: bus.boardingPoints[0].id, droppingPointId: bus.droppingPoints[0].id,
+      passengers: seatIds.map((seatId) => ({ name: "Exp Tester", age: 30, gender: "M", seatId })), contact, couponCode: "WELCOME10", idempotencyKey: key(),
+    });
+    expect(b.fare.discountPaise).toBeGreaterThan(0);
+    expect((await db().collection("coupons").doc("WELCOME10").get()).data()!.usedCount).toBe(before + 1);
+    // Per-user limit is enforced while the reservation is live.
+    const q = await call<{ coupon: { ok: boolean } }>(customerOps, ctx("u-exp"), "quoteBooking", { mode: "bus", busId: bus.busId, seatIds, couponCode: "WELCOME10" });
+    expect(q.coupon.ok).toBe(false);
+
+    expect(await expireBooking(b.bookingId, Date.now() + 60 * 60000)).toBe(true);
+    const doc = (await db().collection("bookings").doc(b.bookingId).get()).data()!;
+    expect(doc.status).toBe("EXPIRED");
+    expect((await db().collection("coupons").doc("WELCOME10").get()).data()!.usedCount).toBe(before);
+    await expectCode(call(paymentOps, ctx("u-exp"), "completeDemoPayment", { bookingId: b.bookingId, outcome: "success" }), "failed-precondition");
+    const free = await availableSeats(bus.busId, 50);
+    for (const s of seatIds) expect(free).toContain(s);
+  });
+
+  it("finalising the same payment twice is a no-op", async () => {
+    const { booking } = await bookBus("u-idem");
+    const b = (await db().collection("bookings").doc(booking.bookingId).get()).data()!;
+    const pay = { provider: "demo" as const, orderId: null, paymentId: "DEMO-PAY-FIXED-1", amountPaise: b.fare.totalPaise };
+    expect((await finalizeBooking(booking.bookingId, pay)).status).toBe("CONFIRMED");
+    expect((await finalizeBooking(booking.bookingId, pay)).alreadyProcessed).toBe(true);
+    const payments = await db().collection("payments").where("bookingId", "==", booking.bookingId).get();
+    expect(payments.size).toBe(1);
+  });
+
+  it("rejects a payment whose amount does not match the server total", async () => {
+    const { booking } = await bookBus("u-mismatch");
+    const r = await finalizeBooking(booking.bookingId, { provider: "demo", orderId: null, paymentId: "DEMO-PAY-WRONG", amountPaise: 100 });
+    expect(r.status).toBe("FAILED");
+    const refunds = await db().collection("refunds").where("bookingId", "==", booking.bookingId).get();
+    expect(refunds.docs[0].data().reason).toBe("AMOUNT_MISMATCH");
+  });
+});
+
+describe("Security — authentication, authorization and IDOR", () => {
+  it("requires sign-in for customer and payment operations", async () => {
+    await expectCode(call(customerOps, ctx(null), "holdBusSeats", { busId: "x", date: DATE, seatIds: ["1"] }), "unauthenticated");
+    await expectCode(call(paymentOps, ctx(null), "createPaymentOrder", { bookingId: "abc" }), "unauthenticated");
+  });
+
+  it("blocks customers and support agents from privileged admin operations", async () => {
+    await expectCode(call(adminOps, ctx("cust"), "getAdminAnalytics", {}), "permission-denied");
+    await expectCode(call(adminOps, ctx("agent", "support"), "upsertCoupon", { code: "HACK", description: "x".repeat(5), type: "FLAT", value: 999, modes: ["bus"], validFrom: DATE, validTo: DATE }), "permission-denied");
+    await expectCode(call(adminOps, ctx("ops", "ops_admin"), "setUserRole", { uid: "cust", role: "super_admin" }), "permission-denied");
+    await expectCode(call(adminOps, ctx("ops", "ops_admin"), "seedDemoCatalog", { confirm: "LOAD_DEMO_INVENTORY" }), "permission-denied");
+  });
+
+  it("blocked customers cannot transact", async () => {
+    await expectCode(call(customerOps, ctx("bad", null, { blocked: true }), "holdBusSeats", { busId: "x", date: DATE, seatIds: ["1"] }), "permission-denied");
+  });
+
+  it("customers cannot read, pay for or cancel another customer's booking", async () => {
+    const { booking } = await bookBus("owner-a");
+    await expectCode(call(customerOps, ctx("intruder-b"), "quoteCancellation", { bookingId: booking.bookingId }), "not-found");
+    await expectCode(call(customerOps, ctx("intruder-b"), "cancelBooking", { bookingId: booking.bookingId, reason: "not mine" }), "not-found");
+    await expectCode(call(paymentOps, ctx("intruder-b"), "createPaymentOrder", { bookingId: booking.bookingId }), "not-found");
+    await expectCode(call(paymentOps, ctx("intruder-b"), "completeDemoPayment", { bookingId: booking.bookingId, outcome: "success" }), "not-found");
+  });
+
+  it("customers cannot reuse another customer's seat hold", async () => {
+    const bus = await freshBusTrip("bengaluru", "kochi");
+    const seatIds = await availableSeats(bus.busId, 1);
+    const hold = await call<{ holdId: string }>(customerOps, ctx("holder"), "holdBusSeats", { busId: bus.busId, date: DATE, seatIds });
+    await expectCode(
+      call(customerOps, ctx("thief"), "createBooking", { mode: "bus", holdId: hold.holdId, boardingPointId: bus.boardingPoints[0].id, droppingPointId: bus.droppingPoints[0].id, passengers: [{ name: "Thief", age: 30, gender: "M", seatId: seatIds[0] }], contact, idempotencyKey: key() }),
+      "permission-denied",
+    );
+  });
+
+  it("rejects unknown operations and malformed input", async () => {
+    await expectCode(call(publicOps, ctx(null), "deleteEverything", {}), "not-found");
+    await expect(call(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "SBC", date: DATE })).rejects.toBeTruthy();
+    await expect(call(publicOps, ctx(null), "searchBuses", { fromCityId: "atlantis", toCityId: "mysuru", date: DATE })).rejects.toBeTruthy();
+  });
+
+  it("public booking lookup requires the matching contact and hides passenger names", async () => {
+    const { booking } = await bookBus("u-lookup");
+    await expectCode(call(publicOps, ctx(null), "lookupBooking", { reference: booking.reference, contact: "someone@else.com" }), "not-found");
+    const r = await call<Record<string, unknown>>(publicOps, ctx(null), "lookupBooking", { reference: booking.reference, contact: contact.email });
+    expect(JSON.stringify(r)).not.toContain("Passenger A");
+    await expectCode(call(publicOps, ctx(null), "lookupRailPnr", { pnr: "1234567890" }), "failed-precondition");
+  });
+});
+
+describe("Scenario 4 — cancellation and refund workflow", () => {
+  it("customer cancels, seats are released, admin progresses the (simulated) refund", async () => {
+    const { booking, seatIds, bus } = await bookBus("u-cancel");
+    await call(paymentOps, ctx("u-cancel"), "completeDemoPayment", { bookingId: booking.bookingId, outcome: "success" });
+    const q = await call<{ allowed: boolean; refundPaise: number }>(customerOps, ctx("u-cancel"), "quoteCancellation", { bookingId: booking.bookingId });
+    expect(q.allowed).toBe(true);
+    expect(q.refundPaise).toBeGreaterThan(0);
+    const c = await call<{ refundId: string; refundPaise: number }>(customerOps, ctx("u-cancel"), "cancelBooking", { bookingId: booking.bookingId, reason: "Change of plans" });
+    expect(c.refundPaise).toBe(q.refundPaise);
+    const free = await availableSeats(bus.busId, 60);
+    for (const s of seatIds) expect(free).toContain(s);
+
+    await expectCode(call(adminOps, ctx("agent", "support"), "updateRefund", { refundId: c.refundId, action: "mark_successful" }), "permission-denied");
+    await call(adminOps, ctx("ops", "ops_admin"), "updateRefund", { refundId: c.refundId, action: "initiate" });
+    expect((await db().collection("refunds").doc(c.refundId).get()).data()!.status).toBe("PROCESSING");
+    await call(adminOps, ctx("ops", "ops_admin"), "updateRefund", { refundId: c.refundId, action: "mark_successful", note: "Simulated" });
+    const b = (await db().collection("bookings").doc(booking.bookingId).get()).data()!;
+    expect(b.status).toBe("CANCELLED");
+    expect(b.refund.status).toBe("SUCCESSFUL");
+    expect(b.paymentStatus).toBe("PARTIALLY_REFUNDED");
+    const audit = await db().collection("adminAuditLogs").where("entityId", "==", c.refundId).get();
+    expect(audit.size).toBeGreaterThanOrEqual(2);
+    const cancelAudit = await db().collection("cancellationAudit").where("bookingId", "==", booking.bookingId).get();
+    expect(cancelAudit.size).toBe(1);
+  });
+
+  it("admin (ops) can cancel any booking; it is audit-logged", async () => {
+    const { booking } = await bookBus("u-admin-cancel");
+    await call(paymentOps, ctx("u-admin-cancel"), "completeDemoPayment", { bookingId: booking.bookingId, outcome: "success" });
+    await call(adminOps, ctx("ops2", "ops_admin"), "adminCancelBooking", { bookingId: booking.bookingId, reason: "Operator cancelled trip" });
+    const audit = await db().collection("adminAuditLogs").where("entityId", "==", booking.bookingId).get();
+    expect(audit.docs[0].data().action).toBe("booking.cancel");
+  });
+});
+
+describe("Scenario 3 — admin adds a bus and it appears in search", () => {
+  it("operator → route → bus → schedule → customer search", async () => {
+    const ops = ctx("ops-admin", "ops_admin");
+    const { id: operatorId } = await call<{ id: string }>(adminOps, ops, "upsertOperator", { name: "Test Highway Lines" });
+    await call(adminOps, ops, "upsertRoute", { mode: "bus", name: "Mysuru – Mangaluru", source: "mysuru", destination: "mangaluru", stops: ["mysuru", "mangaluru"], distanceKm: 250, durationMin: 330 });
+    const { id: busId } = await call<{ id: string }>(adminOps, ops, "upsertBus", {
+      operatorId, fleetNo: "KA-09-T-0001", name: "Test Highway AC Sleeper", acType: "AC", seatType: "SLEEPER", layoutKey: "2x1-sleeper-36",
+      fromCityId: "mysuru", toCityId: "mangaluru", departureTime: "22:00", durationMin: 330,
+      boardingPoints: [{ id: "B1", name: "Mysuru Bus Stand", time: "22:00", dayOffset: 0 }], droppingPoints: [{ id: "D1", name: "Pumpwell", time: "03:30", dayOffset: 1 }],
+      amenities: ["Blanket"], runningDays: [0, 1, 2, 3, 4, 5, 6], fares: { sleeper: 900, upper: 850 }, ladiesSeats: ["L1"],
+    });
+    await call(adminOps, ops, "manageSchedule", { mode: "bus", entityId: busId, date: DATE, bookingOpen: true });
+    const s = await call<{ results: BusSearchResult[] }>(publicOps, ctx(null), "searchBuses", { fromCityId: "mysuru", toCityId: "mangaluru", date: DATE });
+    const found = s.results.find((b) => b.busId === busId)!;
+    expect(found).toBeTruthy();
+    expect(found.isDemo).toBe(false);
+    expect(found.totalSeats).toBe(36);
+
+    await call(adminOps, ops, "manageSchedule", { mode: "bus", entityId: busId, date: DATE, bookingOpen: false });
+    const closed = await call<{ results: BusSearchResult[] }>(publicOps, ctx(null), "searchBuses", { fromCityId: "mysuru", toCityId: "mangaluru", date: DATE });
+    expect(closed.results.find((b) => b.busId === busId)!.bookingOpen).toBe(false);
+    await expectCode(call(customerOps, ctx("u-closed"), "holdBusSeats", { busId, date: DATE, seatIds: ["L2"] }), "failed-precondition");
+
+    const logs = await db().collection("adminAuditLogs").where("entityId", "==", busId).get();
+    expect(logs.size).toBeGreaterThanOrEqual(1);
+  });
+
+  it("admin can add a train and see it in search", async () => {
+    const ops = ctx("ops-admin", "ops_admin");
+    await call(adminOps, ops, "upsertTrain", {
+      number: "12345", name: "Test Coastal Express", type: "Express", runningDays: [0, 1, 2, 3, 4, 5, 6],
+      stops: [
+        { code: "MAQ", arrival: null, departure: "06:00", dayOffset: 0, distanceKm: 0 },
+        { code: "UBL", arrival: "14:00", departure: null, dayOffset: 0, distanceKm: 400 },
+      ],
+      classes: { CC: { fareRupees: 600, capacity: 50 } },
+    });
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "MAQ", to: "UBL", date: DATE });
+    expect(s.results.some((t) => t.number === "12345" && !t.isDemo)).toBe(true);
+    await expectCode(call(adminOps, ops, "upsertTrain", { number: "12345", name: "Dup", type: "Express", runningDays: [1], stops: [{ code: "SBC", arrival: null, departure: "06:00", dayOffset: 0, distanceKm: 0 }, { code: "MYS", arrival: "08:00", departure: null, dayOffset: 0, distanceKm: 138 }], classes: { CC: { fareRupees: 300, capacity: 50 } }, id: "other-id" }), "already-exists");
+  });
+});
+
+describe("Rate limiting", () => {
+  it("throttles excessive requests", async () => {
+    process.env.DISABLE_RATE_LIMIT = "false";
+    const c = ctx(null, null, { ip: "10.9.8.7" });
+    const attempts = Array.from({ length: 12 }, () => call(publicOps, c, "lookupBooking", { reference: "STB-NOPE1234", contact: "a@b.com" }).catch((e) => e.code));
+    const codes = await Promise.all(attempts);
+    process.env.DISABLE_RATE_LIMIT = "true";
+    expect(codes.filter((x) => x === "resource-exhausted").length).toBeGreaterThan(0);
+  });
+});

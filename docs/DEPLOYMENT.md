@@ -1,0 +1,63 @@
+# Deployment
+
+Target: **https://suryatravels.web.app** · Firebase project **`surya-4f39a`** · Hosting target `suryatravels`.
+
+The project is shared with other apps. Deploy **only** the Surya Travels resources: the named Firestore database
+`suryatravels`, the functions codebase `surya-travels` and the hosting target `suryatravels`. Never run a bare
+`firebase deploy`.
+
+## One-time prerequisites (project owner)
+
+1. **Blaze plan** on `surya-4f39a` (required for Cloud Functions, Secret Manager and the named database).
+2. **Firestore database**:
+   `firebase firestore:databases:create suryatravels --location=asia-south1 --project surya-4f39a`
+3. **Authentication** → Sign-in method: enable *Email/Password* and *Google*. Settings → Authorized domains: confirm
+   `suryatravels.web.app` (and any custom domain).
+4. **Admin bootstrap email**: create `functions/.env.surya-4f39a` (git-ignored) with
+   `BOOTSTRAP_ADMIN_EMAILS=<owner email>`.
+5. **Payments (optional, test mode)**: see README → Payment setup. Without Razorpay keys the site uses the labelled
+   test payment (`PAYMENT_MODE=demo`).
+6. **App Check (optional)**: create a reCAPTCHA Enterprise key, register the web app in App Check, set
+   `VITE_APPCHECK_SITE_KEY` in `.env.production`, then set `ENFORCE_APP_CHECK=true` after monitoring metrics.
+7. **First day of service**: set `SERVICE_START_DATE=YYYY-MM-DD` in `functions/.env` if it should not be the day after
+   the timetable is loaded.
+
+## Release checklist
+
+```bash
+npm ci && npm --prefix functions ci
+npm run lint && npm run typecheck && npm test && npm run test:functions
+npm run emulators   # separate terminal
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm --prefix functions run test:integration
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npx vitest run --config tests/rules/vitest.config.mts
+npm run build
+```
+
+## Deploy (in this order)
+
+```bash
+firebase deploy --only firestore:suryatravels --project surya-4f39a          # rules + indexes
+firebase deploy --only functions:surya-travels --project surya-4f39a         # backend
+firebase deploy --only hosting:suryatravels --project surya-4f39a            # web app
+```
+
+## After the first deploy
+
+1. Register with the bootstrap email, verify it, sign in and open `/admin/access` → **Claim Super Admin**.
+2. Admin → Settings → **Load Surya timetable** (inserts trains, buses, routes, FAQs and coupons; never overwrites).
+3. Review Admin → Content (contact details, policies) and Settings (fees, GST, cancellation slabs).
+4. Verify: home page, a train and a bus search on/after the start date, a test-payment booking, ticket PDF,
+   cancellation, live status, and admin access denied for a normal customer.
+
+## Rollback
+
+- Hosting: Firebase console → Hosting → suryatravels → release history → *Rollback*.
+- Functions: redeploy the previous commit with `--only functions:surya-travels`.
+- Rules: redeploy the previous `firestore.rules`.
+
+## CI/CD
+
+`.github/workflows/ci.yml` runs lint, typecheck, unit tests and the build on every push and pull request. The deploy
+job runs only on `main`, only after the checks pass, and only when the repository variable `ENABLE_DEPLOY=true` is set (do this after the first manual deploy is verified).
+Preferred: **Workload Identity Federation** (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT` secrets);
+never commit service-account JSON.

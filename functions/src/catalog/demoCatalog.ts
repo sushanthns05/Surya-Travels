@@ -1,0 +1,501 @@
+/**
+ * Surya Travels timetable catalogue (formerly the demo inventory). Every train, bus, schedule and availability figure generated here is
+ * SIMULATED and flagged with isDemo=true. Train numbers use a reserved 9xxxx demo range and names are fictional,
+ * so nothing here can be mistaken for a live Indian Railways or bus-operator schedule.
+ */
+import {
+  getLayout,
+  minutesToTime,
+  timeToMinutes,
+  type Bus,
+  type BusAcType,
+  type BusPoint,
+  type BusSeatType,
+  type Train,
+  type TrainClass,
+  type TrainClassConfig,
+  type TrainStop,
+} from "../shared";
+
+type StopSpec = [code: string, distanceKm: number, minutesFromStart: number];
+
+const CLASS_RATE_PER_KM: Record<TrainClass, number> = { "1A": 4.2, "2A": 2.5, "3A": 1.8, "3E": 1.6, SL: 0.65, CC: 1.5, EC: 3.0, "2S": 0.4 };
+const CLASS_CAPACITY: Record<TrainClass, number> = { "1A": 18, "2A": 92, "3A": 256, "3E": 160, SL: 432, CC: 390, EC: 112, "2S": 600 };
+const CLASS_MIN_FARE: Record<TrainClass, number> = { "1A": 1200, "2A": 700, "3A": 500, "3E": 450, SL: 150, CC: 350, EC: 700, "2S": 70 };
+
+const round5 = (n: number) => Math.round(n / 5) * 5;
+
+function buildStops(start: string, specs: StopSpec[]): TrainStop[] {
+  const startMin = timeToMinutes(start);
+  return specs.map(([code, distanceKm, m], i) => {
+    const depAbs = startMin + m;
+    const isFirst = i === 0;
+    const isLast = i === specs.length - 1;
+    const halt = isFirst || isLast ? 0 : m > 600 ? 5 : 2;
+    const arrAbs = depAbs - halt;
+    return {
+      code,
+      arrival: isFirst ? null : minutesToTime(arrAbs),
+      departure: isLast ? null : minutesToTime(depAbs),
+      dayOffset: Math.floor(arrAbs / 1440),
+      distanceKm,
+    };
+  });
+}
+
+function reverseSpecs(specs: StopSpec[]): StopSpec[] {
+  const [, D, T] = specs[specs.length - 1];
+  return [...specs].reverse().map(([c, d, m]) => [c, D - d, T - m] as StopSpec);
+}
+
+function classConfig(classes: TrainClass[], distanceKm: number): Partial<Record<TrainClass, TrainClassConfig>> {
+  const out: Partial<Record<TrainClass, TrainClassConfig>> = {};
+  for (const c of classes) {
+    out[c] = { fareRupees: Math.max(CLASS_MIN_FARE[c], round5(CLASS_RATE_PER_KM[c] * distanceKm)), capacity: CLASS_CAPACITY[c] };
+  }
+  return out;
+}
+
+/** One train pair on a corridor: [name, return-direction name, type, start, return start, classes, pace]. */
+type ServiceSpec = [name: string, returnName: string, type: string, start: string, returnStart: string, classes: TrainClass[], pace: number];
+
+interface Corridor {
+  cc: number; // corridor code, used in the 9CCxx demo train-number range
+  stops: StopSpec[];
+  services: ServiceSpec[];
+}
+
+const DAILY = [0, 1, 2, 3, 4, 5, 6];
+
+/**
+ * Every train below is a fictional Surya Travels demo service with its own unique name and number.
+ * Stations and distances are real; timings, classes and availability are SIMULATED.
+ */
+const CORRIDORS: Corridor[] = [
+  { cc: 1, stops: [["SBC", 0, 0], ["KGI", 12, 20], ["MYA", 93, 90], ["MYS", 138, 140]], services: [
+    ["Surya Palace City Express", "Surya Garden City Express", "Express", "06:00", "15:30", ["CC", "2S"], 1.0],
+    ["Surya Mysuru Superfast", "Surya Bengaluru Superfast", "Superfast", "09:45", "18:10", ["EC", "CC", "2S"], 0.85],
+    ["Surya Sandalwood Intercity", "Surya Silk City Intercity", "Intercity", "14:20", "06:30", ["CC", "SL", "2S"], 1.05],
+    ["Surya Chamundi Hills Mail", "Surya Nandi Hills Mail", "Mail", "19:30", "20:00", ["3A", "SL", "2S"], 1.15],
+  ] },
+  { cc: 2, stops: [["SBC", 0, 0], ["KJM", 12, 20], ["BWT", 70, 75], ["JTJ", 145, 150], ["KPD", 220, 220], ["AJJ", 290, 285], ["MAS", 362, 350]], services: [
+    ["Surya Marina Mail", "Surya Cubbon Mail", "Mail", "22:40", "23:00", ["1A", "2A", "3A", "SL"], 1.1],
+    ["Surya Bay of Bengal Superfast", "Surya Deccan Gateway Superfast", "Superfast", "06:00", "17:30", ["EC", "CC", "2S"], 0.85],
+    ["Surya Yelagiri Intercity", "Surya Palar Intercity", "Intercity", "13:15", "07:10", ["CC", "SL", "2S"], 1.0],
+  ] },
+  { cc: 3, stops: [["SBC", 0, 0], ["YPR", 6, 15], ["DMM", 200, 225], ["ATP", 240, 270], ["KRNT", 355, 405], ["MBNR", 480, 530], ["KCG", 610, 665]], services: [
+    ["Surya Pearl City Express", "Surya Tech City Express", "Express", "20:00", "18:45", ["2A", "3A", "3E", "SL"], 1.0],
+    ["Surya Rayalaseema Superfast", "Surya Hussain Sagar Superfast", "Superfast", "06:30", "06:15", ["CC", "3A", "SL", "2S"], 0.9],
+    ["Surya Tungabhadra Mail", "Surya Musi River Mail", "Mail", "22:30", "21:45", ["1A", "2A", "3A", "SL"], 1.1],
+  ] },
+  { cc: 4, stops: [["CSMT", 0, 0], ["DR", 9, 15], ["TNA", 34, 38], ["KYN", 54, 60], ["LNL", 128, 150], ["SVJR", 189, 195], ["PUNE", 192, 205]], services: [
+    ["Surya Lonavala Ghat Express", "Surya Sahyadri Ghat Express", "Express", "07:00", "17:10", ["CC", "2S"], 1.0],
+    ["Surya Mula Mutha Superfast", "Surya Arabian Sea Superfast", "Superfast", "06:10", "18:20", ["EC", "CC", "2S"], 0.85],
+    ["Surya Peshwa Intercity", "Surya Gateway Intercity", "Intercity", "17:40", "07:15", ["CC", "SL", "2S"], 1.05],
+    ["Surya Khandala Night Express", "Surya Shaniwar Night Express", "Express", "22:30", "22:45", ["3A", "SL", "2S"], 1.1],
+  ] },
+  { cc: 5, stops: [["SC", 0, 0], ["CHZ", 10, 15], ["KZJ", 132, 140], ["WL", 142, 152], ["KMT", 240, 245], ["BZA", 350, 345]], services: [
+    ["Surya Krishna Valley Intercity", "Surya Bhagyanagar Intercity", "Intercity", "06:00", "15:30", ["CC", "3A", "SL", "2S"], 1.0],
+    ["Surya Kakatiya Superfast", "Surya Amaravati Superfast", "Superfast", "14:45", "06:20", ["EC", "CC", "2S"], 0.85],
+    ["Surya Indrakeeladri Express", "Surya Thousand Pillar Express", "Express", "22:10", "22:30", ["2A", "3A", "SL"], 1.15],
+  ] },
+  { cc: 6, stops: [["MAS", 0, 0], ["AJJ", 69, 60], ["KPD", 129, 105], ["JTJ", 214, 180], ["SA", 334, 280], ["ED", 394, 340], ["TUP", 444, 385], ["CBE", 496, 440]], services: [
+    ["Surya Nilgiri Foothills Superfast", "Surya Siruvani Superfast", "Superfast", "06:10", "15:15", ["EC", "CC", "2S"], 0.9],
+    ["Surya Noyyal Mail", "Surya Adyar Mail", "Mail", "21:30", "22:00", ["1A", "2A", "3A", "SL"], 1.1],
+    ["Surya Shevaroy Intercity", "Surya Bhavani Intercity", "Intercity", "13:00", "06:45", ["CC", "SL", "2S"], 1.0],
+  ] },
+  { cc: 7, stops: [["SBC", 0, 0], ["KJM", 12, 20], ["HSRA", 40, 50], ["SA", 205, 235], ["ED", 265, 300], ["TUP", 315, 350], ["CBE", 365, 405], ["PGT", 420, 475], ["TCR", 495, 565], ["AWY", 550, 620], ["ERS", 570, 645]], services: [
+    ["Surya Malabar Coast Express", "Surya Backwater Express", "Express", "21:00", "18:30", ["2A", "3A", "SL"], 1.0],
+    ["Surya Periyar Superfast", "Surya Arabian Gateway Superfast", "Superfast", "06:15", "06:00", ["CC", "3A", "SL", "2S"], 0.9],
+    ["Surya Kerala Night Mail", "Surya Karnataka Night Mail", "Mail", "19:15", "20:10", ["1A", "2A", "3A", "SL"], 1.05],
+  ] },
+  { cc: 8, stops: [["NDLS", 0, 0], ["MTJ", 141, 110], ["KOTA", 465, 340], ["RTM", 730, 560], ["BRC", 993, 780], ["ST", 1122, 885], ["BVI", 1354, 1080], ["DR", 1374, 1100], ["CSMT", 1384, 1120]], services: [
+    ["Surya Rajputana Express", "Surya Konkan Gateway Express", "Superfast", "16:30", "17:00", ["1A", "2A", "3A"], 1.0],
+    ["Surya Yamuna Superfast", "Surya Marine Drive Superfast", "Superfast", "22:00", "21:30", ["2A", "3A", "3E", "SL"], 1.05],
+    ["Surya Chambal Mail", "Surya Narmada Mail", "Mail", "11:00", "11:30", ["2A", "3A", "SL", "2S"], 1.15],
+  ] },
+  { cc: 9, stops: [["YPR", 0, 0], ["HAS", 170, 195], ["SKLR", 210, 255], ["MAQ", 360, 540]], services: [
+    ["Surya Western Ghats Express", "Surya Kudremukh Express", "Express", "21:15", "20:20", ["2A", "3A", "SL"], 1.0],
+    ["Surya Shiradi Day Express", "Surya Karavali Day Express", "Express", "07:00", "11:30", ["CC", "SL", "2S"], 1.0],
+    ["Surya Hoysala Mail", "Surya Tulunadu Mail", "Mail", "19:50", "18:00", ["3A", "SL", "2S"], 1.1],
+  ] },
+  { cc: 10, stops: [["NZM", 0, 0], ["AGC", 195, 180], ["VGLJ", 415, 360], ["BPL", 706, 610], ["ET", 798, 705], ["NGP", 1095, 1010], ["SC", 1670, 1600], ["MBNR", 1780, 1720], ["KRNT", 1905, 1850], ["ATP", 2025, 1985], ["DMM", 2065, 2030], ["YPR", 2360, 2300], ["SBC", 2366, 2315]], services: [
+    ["Surya Grand Trunk Express", "Surya Southern Star Express", "Superfast", "20:15", "19:20", ["1A", "2A", "3A", "SL"], 1.0],
+    ["Surya Capital Link Superfast", "Surya Garden City Link Superfast", "Superfast", "15:50", "16:30", ["1A", "2A", "3A"], 0.92],
+    ["Surya Satpura Express", "Surya Nallamala Express", "Express", "09:30", "10:00", ["2A", "3A", "3E", "SL"], 1.08],
+  ] },
+  { cc: 11, stops: [["UBL", 0, 0], ["DVG", 145, 170], ["ASK", 315, 330], ["TK", 400, 420], ["YPR", 463, 490], ["SBC", 469, 505]], services: [
+    ["Surya Unkal Lake Intercity", "Surya Malaprabha Intercity", "Intercity", "06:00", "14:15", ["CC", "2S", "SL"], 1.0],
+    ["Surya Uttara Karnataka Express", "Surya Bayaluseeme Express", "Express", "22:00", "22:30", ["2A", "3A", "SL"], 1.05],
+    ["Surya Tunga Superfast", "Surya Varada Superfast", "Superfast", "13:30", "06:50", ["EC", "CC", "2S"], 0.85],
+  ] },
+  { cc: 12, stops: [["NDLS", 0, 0], ["GZB", 25, 35], ["CNB", 440, 300], ["PRYJ", 634, 460], ["DDU", 787, 600], ["GAYA", 990, 780], ["DHN", 1188, 950], ["ASN", 1246, 1010], ["BWN", 1355, 1110], ["HWH", 1450, 1190]], services: [
+    ["Surya Ganga Sagar Express", "Surya Hooghly Express", "Superfast", "16:50", "17:05", ["1A", "2A", "3A"], 1.0],
+    ["Surya Purvanchal Mail", "Surya Bengal Mail", "Mail", "20:20", "20:00", ["2A", "3A", "SL", "2S"], 1.2],
+    ["Surya Kashi Superfast", "Surya Victoria Superfast", "Superfast", "06:40", "08:15", ["2A", "3A", "3E", "SL"], 1.08],
+  ] },
+  { cc: 13, stops: [["NDLS", 0, 0], ["GZB", 25, 35], ["ALJN", 130, 150], ["ETW", 300, 300], ["CNB", 440, 400], ["LKO", 512, 490]], services: [
+    ["Surya Awadh Express", "Surya Indraprastha Express", "Express", "22:15", "22:30", ["1A", "2A", "3A", "SL"], 1.0],
+    ["Surya Nawab Superfast", "Surya Dilli Superfast", "Superfast", "06:05", "15:30", ["EC", "CC", "2S"], 0.8],
+    ["Surya Lakhnavi Mail", "Surya Qutub Mail", "Mail", "11:45", "10:50", ["3A", "SL", "2S"], 1.15],
+  ] },
+  { cc: 14, stops: [["MS", 0, 0], ["TBM", 26, 35], ["CGL", 56, 60], ["VM", 159, 150], ["TPJ", 336, 320], ["DG", 430, 410], ["MDU", 495, 480]], services: [
+    ["Surya Temple City Express", "Surya Marina Express", "Express", "21:40", "21:20", ["2A", "3A", "SL"], 1.0],
+    ["Surya Jasmine City Superfast", "Surya Chola Coast Superfast", "Superfast", "06:30", "07:00", ["CC", "SL", "2S"], 0.9],
+    ["Surya Rockfort Intercity", "Surya Kodai Intercity", "Intercity", "13:20", "14:10", ["CC", "2S"], 1.0],
+  ] },
+  { cc: 15, stops: [["ADI", 0, 0], ["ANND", 64, 60], ["BRC", 100, 100], ["BH", 170, 165], ["ST", 230, 225], ["VAPI", 330, 310], ["BVI", 462, 430], ["MMCT", 492, 470]], services: [
+    ["Surya Kankaria Superfast", "Surya Juhu Superfast", "Superfast", "06:00", "06:20", ["EC", "CC", "2S"], 0.85],
+    ["Surya Gujarat Coast Mail", "Surya Mahim Mail", "Mail", "21:30", "21:40", ["1A", "2A", "3A", "SL"], 1.1],
+    ["Surya Tapti Intercity", "Surya Mahi Intercity", "Intercity", "14:10", "13:40", ["CC", "SL", "2S"], 1.0],
+  ] },
+  { cc: 16, stops: [["HWH", 0, 0], ["SRC", 6, 10], ["KGP", 116, 110], ["BLS", 234, 210], ["CTC", 410, 380], ["BBS", 437, 410], ["KUR", 456, 440], ["PURI", 500, 490]], services: [
+    ["Surya Golden Sands Express", "Surya City of Joy Express", "Express", "22:00", "20:45", ["2A", "3A", "SL"], 1.0],
+    ["Surya Kalinga Superfast", "Surya Bengal Coast Superfast", "Superfast", "06:00", "12:40", ["EC", "CC", "2S"], 0.85],
+    ["Surya Chilika Mail", "Surya Sundarbans Mail", "Mail", "13:30", "06:10", ["3A", "SL", "2S"], 1.12],
+  ] },
+  { cc: 17, stops: [["SC", 0, 0], ["KZJ", 132, 140], ["KMT", 240, 245], ["BZA", 350, 345], ["EE", 410, 405], ["RJY", 500, 490], ["SLO", 550, 540], ["VSKP", 700, 690]], services: [
+    ["Surya Konaseema Express", "Surya Nizam Express", "Express", "17:15", "17:00", ["1A", "2A", "3A", "SL"], 1.0],
+    ["Surya Kailasagiri Superfast", "Surya Banjara Superfast", "Superfast", "06:00", "05:45", ["CC", "3A", "SL", "2S"], 0.9],
+    ["Surya Bay Breeze Mail", "Surya Laknavaram Mail", "Mail", "21:45", "21:15", ["2A", "3A", "3E", "SL"], 1.08],
+  ] },
+  { cc: 18, stops: [["NDLS", 0, 0], ["DEC", 12, 20], ["GGN", 32, 40], ["REWARI", 82, 90], ["AWR", 158, 160], ["JP", 308, 290]], services: [
+    ["Surya Pink City Express", "Surya Raisina Express", "Express", "06:05", "17:45", ["EC", "CC", "2S"], 0.9],
+    ["Surya Aravalli Superfast", "Surya Chandni Chowk Superfast", "Superfast", "15:00", "06:00", ["CC", "3A", "SL", "2S"], 1.0],
+    ["Surya Amber Fort Mail", "Surya Lodhi Garden Mail", "Mail", "22:40", "22:20", ["2A", "3A", "SL"], 1.15],
+  ] },
+  { cc: 19, stops: [["NDLS", 0, 0], ["PNP", 90, 90], ["KKDE", 160, 150], ["UMB", 200, 185], ["LDH", 313, 290], ["JUC", 370, 345], ["ASR", 450, 430]], services: [
+    ["Surya Five Rivers Express", "Surya Red Fort Express", "Express", "07:20", "16:50", ["CC", "SL", "2S"], 1.0],
+    ["Surya Sutlej Superfast", "Surya Jantar Mantar Superfast", "Superfast", "16:30", "05:00", ["EC", "CC", "2S"], 0.85],
+    ["Surya Beas Mail", "Surya Kurukshetra Mail", "Mail", "21:15", "21:30", ["1A", "2A", "3A", "SL"], 1.1],
+  ] },
+  { cc: 20, stops: [["ERS", 0, 0], ["KTYM", 65, 70], ["KYJ", 110, 120], ["QLN", 155, 165], ["VAK", 180, 190], ["TVC", 220, 235]], services: [
+    ["Surya Vembanad Express", "Surya Kovalam Express", "Express", "06:10", "14:30", ["CC", "SL", "2S"], 1.0],
+    ["Surya Ashtamudi Superfast", "Surya Shankhumugham Superfast", "Superfast", "17:30", "06:00", ["EC", "CC", "2S"], 0.85],
+    ["Surya Kuttanad Mail", "Surya Neyyar Mail", "Mail", "21:50", "22:15", ["3A", "SL", "2S"], 1.1],
+  ] },
+  { cc: 21, stops: [["SBC", 0, 0], ["YPR", 6, 15], ["TK", 70, 80], ["ASK", 165, 180], ["DVG", 330, 350], ["UBL", 470, 520], ["MAO", 690, 790]], services: [
+    ["Surya Goa Beach Express", "Surya Bengaluru Hills Express", "Express", "20:30", "16:15", ["2A", "3A", "SL"], 1.0],
+    ["Surya Dudhsagar Superfast", "Surya Zuari Superfast", "Superfast", "07:00", "06:30", ["CC", "3A", "SL", "2S"], 0.9],
+    ["Surya Malnad Mail", "Surya Colva Mail", "Mail", "22:45", "21:30", ["2A", "3A", "SL", "2S"], 1.12],
+  ] },
+  { cc: 22, stops: [["NDLS", 0, 0], ["MTJ", 141, 120], ["AGC", 195, 170], ["GWL", 313, 270], ["VGLJ", 410, 360], ["BINA", 563, 510], ["RKMP", 698, 620], ["BPL", 704, 640]], services: [
+    ["Surya Lake City Superfast", "Surya India Gate Superfast", "Superfast", "06:00", "14:40", ["EC", "CC", "2S"], 0.82],
+    ["Surya Betwa Express", "Surya Chambal Valley Express", "Express", "21:30", "21:00", ["1A", "2A", "3A", "SL"], 1.0],
+    ["Surya Orchha Mail", "Surya Sanchi Mail", "Mail", "12:10", "10:30", ["3A", "SL", "2S"], 1.12],
+  ] },
+  // Konkan coast: Mangaluru – Udupi – Kundapura – Byndoor – Bhatkal – Karwar – Madgaon
+  { cc: 23, stops: [["MAQ", 0, 0], ["SL", 22, 25], ["MULK", 36, 42], ["PADD", 45, 52], ["UD", 60, 70], ["BKJ", 72, 84], ["KUDA", 88, 102], ["BYNR", 115, 130], ["BTJL", 135, 152], ["MRDW", 150, 168], ["HNA", 170, 190], ["KT", 187, 208], ["GOK", 200, 222], ["ANKL", 215, 238], ["KAWR", 240, 265], ["CNO", 272, 300], ["MAO", 310, 340]], services: [
+    ["Surya Karavali Coast Express", "Surya Goa Coast Express", "Express", "05:45", "14:30", ["CC", "SL", "2S"], 1.0],
+    ["Surya Mookambika Intercity", "Surya Gokarna Intercity", "Intercity", "13:40", "06:15", ["CC", "2S"], 1.05],
+    ["Surya Murdeshwar Mail", "Surya Kali River Mail", "Mail", "22:10", "21:50", ["3A", "SL", "2S"], 1.1],
+  ] },
+  // Konkan coast: Madgaon – Sawantwadi – Ratnagiri – Chiplun – Panvel – Mumbai LTT
+  { cc: 24, stops: [["MAO", 0, 0], ["KRMI", 23, 25], ["THVM", 47, 50], ["PERN", 60, 65], ["SWV", 82, 90], ["KUDL", 106, 115], ["SNDD", 113, 125], ["KKW", 135, 150], ["RAJP", 185, 205], ["RN", 263, 290], ["CHI", 340, 375], ["KHED", 368, 405], ["MNI", 438, 485], ["ROHA", 484, 535], ["PNVL", 560, 625], ["TNA", 585, 660], ["LTT", 595, 680]], services: [
+    ["Surya Konkan Kanya Superfast", "Surya Sahyadri Coast Superfast", "Superfast", "06:00", "05:30", ["EC", "CC", "2S"], 0.85],
+    ["Surya Sindhudurg Express", "Surya Ratnagiri Express", "Express", "18:30", "22:45", ["2A", "3A", "SL"], 1.0],
+    ["Surya Alphonso Mail", "Surya Malvan Mail", "Mail", "21:00", "11:15", ["3A", "SL", "2S"], 1.1],
+  ] },
+  // Full Konkan Railway: Mangaluru – Kundapura – Karwar – Madgaon – Ratnagiri – Mumbai LTT
+  { cc: 25, stops: [["MAQ", 0, 0], ["SL", 22, 25], ["UD", 60, 70], ["KUDA", 88, 102], ["BYNR", 115, 130], ["BTJL", 135, 152], ["MRDW", 150, 168], ["HNA", 170, 190], ["KT", 187, 208], ["ANKL", 215, 238], ["KAWR", 240, 265], ["MAO", 310, 340], ["THVM", 357, 395], ["SWV", 392, 435], ["KUDL", 416, 460], ["KKW", 445, 495], ["RN", 573, 640], ["CHI", 650, 725], ["KHED", 678, 755], ["ROHA", 794, 885], ["PNVL", 870, 975], ["TNA", 895, 1010], ["LTT", 905, 1030]], services: [
+    ["Surya Matsyagandha Coast Express", "Surya Mumbai Karavali Express", "Express", "14:20", "15:40", ["2A", "3A", "SL", "2S"], 1.0],
+    ["Surya Udupi Krishna Superfast", "Surya Konkan Gateway Superfast", "Superfast", "06:30", "23:05", ["3A", "3E", "SL", "2S"], 0.9],
+    ["Surya Yakshagana Night Mail", "Surya Arabian Night Mail", "Mail", "19:45", "17:20", ["1A", "2A", "3A", "SL"], 1.08],
+  ] },
+];
+
+
+// ───────────── timetable expansion: 5+ services per corridor, 10+ on busy corridors ─────────────
+
+const BUSY_CORRIDORS = new Set([1, 2, 3, 4, 5, 8, 12, 13, 15, 18]);
+
+const NAME_POOL = (
+  "Peacock Hornbill Myna Bulbul Sarus Flamingo Koel Oriole Hoopoe Drongo Barbet Egret Heron Ibis Kite Falcon Eagle Swift Swallow Sparrow " +
+  "Pelican Stork Kestrel Shrike Robin Lark Wagtail Sunbird Minivet Parakeet Pitta Trogon Nightjar Owlet Cormorant Darter Lapwing Plover Tern Crane " +
+  "Hawk Osprey Magpie Babbler Warbler Tailorbird Weaver Munia Starling Thrush Flycatcher Woodpecker Partridge Quail " +
+  "Lotus Marigold Hibiscus Champak Parijat Mogra Kanakambaram Tulip Orchid Lily Rose Sunflower Bougainvillea Gulmohar Palash Kadamba Ixora " +
+  "Plumeria Magnolia Lavender Daisy Dahlia Aster Cosmos Zinnia Petunia Poppy Iris Camellia " +
+  "Banyan Neem Peepal Teak Sal Deodar Ashoka Amaltas Arjuna Mahogany Tamarind Areca Bamboo Cedar Pine Oak Rosewood Jamun Jackfruit Casuarina Palmyra " +
+  "Emerald Sapphire Ruby Coral Topaz Amber Opal Garnet Onyx Jade Turquoise Crystal Diamond Saffron Indigo Vermilion Ivory Golden Silver Copper Bronze " +
+  "Dawn Dusk Twilight Aurora Comet Meteor Nebula Galaxy Orion Polaris Sirius Vega Rohini Ashwini Bharani Krittika Swati Chitra Vishakha Anuradha " +
+  "Jyeshtha Revati Shravan Monsoon Rainbow Thunder Breeze Horizon Zenith Equinox Solstice Daybreak Sunrise Sunset Moonlight Starlight Skyline Cloud Mist Dew " +
+  "Pragati Sankalp Vijay Utsav Anand Shanti Prerna Udaan Sangam Milan Abhiyan Darshan Saarthi Sahyog Samarth Swagat Vandan Gaurav Navyug Nirmal " +
+  "Ujjwal Akash Prithvi Agni Vayu Tiger Leopard Elephant Gaur Nilgai Blackbuck Cheetal Sambar Langur Dolphin Turtle Panther Lion"
+).split(" ");
+
+const EXTRA_TYPES = ["Express", "Superfast", "Intercity", "Mail"] as const;
+const EXTRA_PACE: Record<(typeof EXTRA_TYPES)[number], number> = { Express: 1.0, Superfast: 0.88, Intercity: 1.03, Mail: 1.12 };
+/** Departure slots spread across the day; long-distance corridors lean towards evening departures. */
+const SHORT_SLOTS = ["05:20", "07:40", "08:50", "11:10", "12:30", "15:50", "17:10", "18:40", "20:50", "23:10"];
+const LONG_SLOTS = ["05:50", "08:20", "10:40", "13:10", "15:30", "17:40", "18:50", "21:40", "22:50", "23:40"];
+
+function extraClasses(type: (typeof EXTRA_TYPES)[number], km: number): TrainClass[] {
+  if (km < 400) return type === "Mail" ? ["3A", "SL", "2S"] : type === "Superfast" ? ["EC", "CC", "2S"] : ["CC", "SL", "2S"];
+  if (type === "Superfast") return ["1A", "2A", "3A", "SL"];
+  if (type === "Intercity") return ["CC", "3A", "SL", "2S"];
+  if (type === "Mail") return ["2A", "3A", "SL", "2S"];
+  return ["2A", "3A", "3E", "SL"];
+}
+
+/** Adds uniquely named Surya services until each corridor has its target count (per direction). */
+function expandCorridors(corridors: Corridor[]): Corridor[] {
+  const used = new Set(corridors.flatMap((c) => c.services.flatMap((s) => [s[0], s[1]])));
+  let w = 0;
+  const nextName = (type: string) => {
+    for (;;) {
+      const word = NAME_POOL[w % NAME_POOL.length];
+      const suffix = w >= NAME_POOL.length ? ` ${["Link", "Flyer", "Arrow", "Star"][Math.floor(w / NAME_POOL.length) - 1] ?? "Special"}` : "";
+      w++;
+      const name = `Surya ${word}${suffix} ${type}`;
+      if (!used.has(name)) {
+        used.add(name);
+        return name;
+      }
+    }
+  };
+  return corridors.map((c) => {
+    const target = BUSY_CORRIDORS.has(c.cc) ? 10 : 5;
+    const km = c.stops[c.stops.length - 1][1];
+    const slots = km < 400 ? SHORT_SLOTS : LONG_SLOTS;
+    const takenOut = new Set(c.services.map((s) => s[3]));
+    const takenRet = new Set(c.services.map((s) => s[4]));
+    const services = [...c.services];
+    let i = 0;
+    while (services.length < target) {
+      const type = EXTRA_TYPES[(c.cc + services.length) % EXTRA_TYPES.length];
+      const start = slots.find((t, k) => k >= i % slots.length && !takenOut.has(t)) ?? slots.find((t) => !takenOut.has(t))!;
+      const ret = [...slots].reverse().find((t) => !takenRet.has(t))!;
+      takenOut.add(start);
+      takenRet.add(ret);
+      services.push([nextName(type), nextName(type), type, start, ret, extraClasses(type, km), EXTRA_PACE[type]]);
+      i += 3;
+    }
+    return { ...c, services };
+  });
+}
+
+const ALL_CORRIDORS = expandCorridors(CORRIDORS);
+
+const paced = (specs: StopSpec[], pace: number): StopSpec[] => specs.map(([c, d, m]) => [c, d, Math.round((m * pace) / 5) * 5]);
+
+/** Demo train numbers: 9CC01, 9CC03… outbound and 9CC02, 9CC04… on the return. */
+export function buildDemoTrains(serviceStartDate: string | null = null): Train[] {
+  const trains: Train[] = [];
+  for (const corridor of ALL_CORRIDORS) {
+    corridor.services.forEach(([name, returnName, type, start, returnStart, classes, pace], s) => {
+      const out = paced(corridor.stops, pace);
+      for (const dir of [0, 1] as const) {
+        const number = String(90000 + corridor.cc * 100 + s * 2 + 1 + dir);
+        const stops = buildStops(dir === 0 ? start : returnStart, dir === 0 ? out : reverseSpecs(out));
+        trains.push({
+          id: `st-${number}`,
+          number,
+          name: dir === 0 ? name : returnName,
+          type,
+          stops,
+          stationCodes: stops.map((x) => x.code),
+          runningDays: DAILY,
+          classes: classConfig(classes, stops[stops.length - 1].distanceKm),
+          active: true,
+          isDemo: false,
+          provider: "surya",
+          routeId: `st-route-train-${corridor.cc}`,
+          serviceStartDate,
+        });
+      }
+    });
+  }
+  return trains;
+}
+
+// ───────────────────────── Buses ─────────────────────────
+
+/** Every bus is operated by Surya Travels; the divisions are service lines, not separate companies. */
+export const DEMO_OPERATORS = [
+  { id: "st-op-premium", name: "Surya Travels Premium", isDemo: false },
+  { id: "st-op-sleeper", name: "Surya Travels Sleeper Line", isDemo: false },
+  { id: "st-op-express", name: "Surya Travels Express", isDemo: false },
+  { id: "st-op-citylink", name: "Surya Travels CityLink", isDemo: false },
+  { id: "st-op-coastal", name: "Surya Travels Coastal", isDemo: false },
+];
+
+const CITY_POINTS: Record<string, string[]> = {
+  bengaluru: ["Majestic (Kempegowda Bus Station)", "Madiwala", "Hebbal Flyover", "Electronic City"],
+  mysuru: ["Mysuru Suburban Bus Stand", "Hunsur Road Circle", "Bannimantap"],
+  chennai: ["Koyambedu (CMBT)", "Guindy", "Porur", "Tambaram"],
+  hyderabad: ["Ameerpet", "Lakdikapul", "Kukatpally", "LB Nagar"],
+  mumbai: ["Dadar East", "Sion", "Borivali East", "Vashi"],
+  pune: ["Swargate", "Wakad", "Hinjewadi Phase 1", "Shivajinagar"],
+  kochi: ["Vyttila Hub", "Edappally", "Kaloor"],
+  mangaluru: ["KSRTC Bus Stand Bejai", "Pumpwell Circle", "Hampankatta"],
+  hubballi: ["Hosur Bus Terminal", "Gokul Road", "Unkal Cross"],
+  coimbatore: ["Gandhipuram", "Singanallur", "Ukkadam"],
+  vijayawada: ["Pandit Nehru Bus Station", "Benz Circle", "Ramavarappadu Ring"],
+  delhi: ["Kashmere Gate ISBT", "Majnu Ka Tilla", "Dhaula Kuan", "Anand Vihar ISBT"],
+  jaipur: ["Sindhi Camp", "Narayan Singh Circle", "Durgapura"],
+  manali: ["Manali Private Bus Stand", "Mall Road"],
+  agra: ["Idgah Bus Stand", "Bhagwan Talkies"],
+  panaji: ["Kadamba Bus Stand Panaji", "Mapusa", "Porvorim"],
+  tirupati: ["Tirupati Central Bus Station", "Alipiri"],
+};
+
+function points(cityId: string, startMin: number, dayOffsetBase: number, spacing: number, prefix: string): BusPoint[] {
+  const names = CITY_POINTS[cityId] ?? [`${cityId[0].toUpperCase()}${cityId.slice(1)} Central Bus Stand`, `${cityId[0].toUpperCase()}${cityId.slice(1)} Bypass`];
+  return names.slice(0, 3).map((name, i) => {
+    const abs = startMin + i * spacing;
+    return { id: `${prefix}${i + 1}`, name, time: minutesToTime(abs), dayOffset: dayOffsetBase + Math.floor(abs / 1440) };
+  });
+}
+
+interface BusVariant {
+  acType: BusAcType;
+  seatType: BusSeatType;
+  layoutKey: string;
+  perHour: { seater?: number; sleeper?: number; upper?: number };
+  amenities: string[];
+  suffix: string;
+}
+
+const VARIANTS: BusVariant[] = [
+  { acType: "AC", seatType: "SLEEPER", layoutKey: "2x1-sleeper-36", perHour: { sleeper: 175, upper: 160 }, amenities: ["WiFi", "Charging point", "Blanket", "Water bottle", "Reading light", "CCTV"], suffix: "AC Sleeper (2+1)" },
+  { acType: "AC", seatType: "SEATER", layoutKey: "2x2-seater-45", perHour: { seater: 115 }, amenities: ["Charging point", "Water bottle", "CCTV"], suffix: "AC Seater (2+2)" },
+  { acType: "NON_AC", seatType: "SEATER_SLEEPER", layoutKey: "2x1-seater-sleeper-48", perHour: { seater: 80, upper: 120 }, amenities: ["Charging point", "Reading light"], suffix: "Non-AC Seater / Sleeper (2+1)" },
+  { acType: "AC", seatType: "SEMI_SLEEPER", layoutKey: "2x2-semi-sleeper-36", perHour: { seater: 130 }, amenities: ["Charging point", "Water bottle", "Blanket", "Movie"], suffix: "AC Semi-sleeper (2+2)" },
+  { acType: "NON_AC", seatType: "SLEEPER", layoutKey: "2x1-sleeper-36", perHour: { sleeper: 130, upper: 120 }, amenities: ["Reading light", "Charging point"], suffix: "Non-AC Sleeper (2+1)" },
+];
+
+interface BusRouteSpec {
+  from: string;
+  to: string;
+  durationMin: number;
+  busy?: boolean;
+}
+
+const BUS_ROUTES: BusRouteSpec[] = [
+  { from: "bengaluru", to: "mysuru", durationMin: 200, busy: true },
+  { from: "bengaluru", to: "chennai", durationMin: 380, busy: true },
+  { from: "bengaluru", to: "hyderabad", durationMin: 620, busy: true },
+  { from: "bengaluru", to: "mangaluru", durationMin: 480, busy: true },
+  { from: "bengaluru", to: "kochi", durationMin: 600 },
+  { from: "bengaluru", to: "hubballi", durationMin: 450 },
+  { from: "bengaluru", to: "coimbatore", durationMin: 420 },
+  { from: "bengaluru", to: "panaji", durationMin: 660 },
+  { from: "bengaluru", to: "tirupati", durationMin: 300 },
+  { from: "mumbai", to: "pune", durationMin: 210, busy: true },
+  { from: "hyderabad", to: "vijayawada", durationMin: 300, busy: true },
+  { from: "chennai", to: "coimbatore", durationMin: 480 },
+  { from: "delhi", to: "jaipur", durationMin: 330, busy: true },
+  { from: "delhi", to: "manali", durationMin: 750 },
+  { from: "delhi", to: "agra", durationMin: 240 },
+];
+
+/** Departure slots: short routes run through the day, long routes mostly overnight. */
+const BUS_SLOTS_SHORT = ["05:30", "06:45", "08:15", "10:00", "12:30", "14:45", "16:30", "18:15", "21:00", "23:30"];
+const BUS_SLOTS_LONG = ["06:00", "08:30", "13:00", "18:30", "19:30", "20:30", "21:15", "22:00", "22:45", "23:30"];
+const BUS_SLOTS_LONG_5 = ["07:00", "19:00", "20:45", "22:00", "23:15"];
+const BUS_SLOTS_SHORT_5 = ["06:30", "09:45", "14:00", "18:30", "22:30"];
+
+function busDepartures(route: BusRouteSpec): [time: string, variant: number, operator: number][] {
+  const long = route.durationMin >= 420;
+  const slots = route.busy ? (long ? BUS_SLOTS_LONG : BUS_SLOTS_SHORT) : long ? BUS_SLOTS_LONG_5 : BUS_SLOTS_SHORT_5;
+  return slots.map((t, i) => {
+    const night = timeToMinutes(t) >= 19 * 60 || timeToMinutes(t) < 5 * 60;
+    // Overnight long-distance services are mostly sleepers; day services are seaters.
+    const variant = long && night ? [0, 4, 2, 0, 3][i % 5] : [1, 3, 1, 2, 3][i % 5];
+    const operator = variant === 0 || variant === 4 ? 1 : variant === 3 ? 0 : route.from === "mangaluru" || route.to === "mangaluru" || route.to === "panaji" ? 4 : long ? 2 : 3;
+    return [t, variant, operator];
+  });
+}
+
+const round10 = (n: number) => Math.round(n / 10) * 10;
+
+export function buildDemoBuses(serviceStartDate: string | null = null): Bus[] {
+  const buses: Bus[] = [];
+  const usedIds = new Set<string>();
+  let fleet = 1;
+  for (const route of BUS_ROUTES) {
+    for (const dir of [0, 1] as const) {
+      const from = dir === 0 ? route.from : route.to;
+      const to = dir === 0 ? route.to : route.from;
+      busDepartures(route).forEach(([time, vi, oi], idx) => {
+        // Return services leave at a shifted time so both directions look different.
+        let dep = dir === 0 ? time : minutesToTime(timeToMinutes(time) + (idx % 2 === 0 ? 45 : -30));
+        // Keep departures (and therefore ids) unique per direction.
+        while (usedIds.has(`st-bus-${from}-${to}-${dep.replace(":", "")}`)) dep = minutesToTime(timeToMinutes(dep) + 15);
+        const v = VARIANTS[vi];
+        const op = DEMO_OPERATORS[oi];
+        const depMin = timeToMinutes(dep);
+        const arrAbs = depMin + route.durationMin;
+        const hours = route.durationMin / 60;
+        const fares: Bus["fares"] = {};
+        for (const [k, rate] of Object.entries(v.perHour)) fares[k as keyof Bus["fares"]] = Math.max(199, round10(rate * hours));
+        const layoutSeats = getLayout(v.layoutKey)!.seats;
+        const id = `st-bus-${from}-${to}-${dep.replace(":", "")}`;
+        usedIds.add(id);
+        buses.push({
+          id,
+          operatorId: op.id,
+          operatorName: op.name,
+          fleetNo: `ST-B${String(fleet++).padStart(4, "0")}`,
+          name: `${op.name} ${v.suffix}`,
+          acType: v.acType,
+          seatType: v.seatType,
+          layoutKey: v.layoutKey,
+          fromCityId: from,
+          toCityId: to,
+          routeId: `st-route-bus-${from}-${to}`,
+          departureTime: dep,
+          durationMin: route.durationMin,
+          boardingPoints: points(from, depMin, 0, 20, "B"),
+          droppingPoints: points(to, arrAbs - 30, 0, 15, "D"),
+          amenities: v.amenities,
+          runningDays: DAILY,
+          fares,
+          ladiesSeats: [layoutSeats[3].id, layoutSeats[7].id],
+          active: true,
+          isDemo: false,
+          provider: "surya",
+          rating: null,
+          serviceStartDate,
+        });
+      });
+    }
+  }
+  return buses;
+}
+
+export function buildDemoRoutes() {
+  const routes: Record<string, unknown>[] = [];
+  for (const c of ALL_CORRIDORS) {
+    const s = c.stops;
+    routes.push({
+      id: `st-route-train-${c.cc}`,
+      mode: "train",
+      name: `${s[0][0]} – ${s[s.length - 1][0]}`,
+      source: s[0][0],
+      destination: s[s.length - 1][0],
+      stops: s.map((x) => x[0]),
+      distanceKm: s[s.length - 1][1],
+      durationMin: s[s.length - 1][2],
+      isDemo: false,
+      active: true,
+    });
+  }
+  for (const r of BUS_ROUTES) {
+    for (const [a, b] of [[r.from, r.to], [r.to, r.from]]) {
+      routes.push({
+        id: `st-route-bus-${a}-${b}`,
+        mode: "bus",
+        name: `${a} – ${b}`,
+        source: a,
+        destination: b,
+        stops: [a, b],
+        distanceKm: Math.round((r.durationMin / 60) * 55),
+        durationMin: r.durationMin,
+        isDemo: false,
+        active: true,
+      });
+    }
+  }
+  return routes;
+}

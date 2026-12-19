@@ -1,0 +1,178 @@
+import { useCallback, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
+import { ArrowLeftRight, Bus, CalendarDays, MapPin, Search, Train, Users } from "lucide-react";
+import { clsx } from "clsx";
+import { Autocomplete, type Option } from "./Autocomplete";
+import { Button } from "@/components/common/ui";
+import {
+  addDays,
+  getCity,
+  getStation,
+  searchCities,
+  searchStations,
+  todayIST,
+  TRAIN_CLASSES,
+  TRAIN_CLASS_NAMES,
+} from "@shared";
+
+export type SearchMode = "train" | "bus";
+
+const stationOptions = (q: string): Option[] => searchStations(q, 10).map((s) => ({ value: s.code, label: s.name, sublabel: `${s.city}, ${s.state}`, badge: s.code }));
+const stationDisplay = (code: string) => {
+  const s = getStation(code);
+  return s ? `${s.name} (${s.code})` : code;
+};
+const cityOptions = (q: string): Option[] => searchCities(q, 10).map((c) => ({ value: c.id, label: c.name, sublabel: c.state }));
+const cityDisplay = (id: string) => getCity(id)?.name ?? id;
+
+export function validateSearch(mode: SearchMode, v: { from: string; to: string; date: string }, today = todayIST()): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const exists = mode === "train" ? (x: string) => !!getStation(x) : (x: string) => !!getCity(x);
+  if (!v.from || !exists(v.from)) errors.from = mode === "train" ? "Choose a departure station" : "Choose a departure city";
+  if (!v.to || !exists(v.to)) errors.to = mode === "train" ? "Choose an arrival station" : "Choose a destination city";
+  if (!errors.from && !errors.to && v.from === v.to) errors.to = "Origin and destination must be different";
+  if (mode === "train" && !errors.from && !errors.to && getStation(v.from)?.city === getStation(v.to)?.city)
+    errors.to = "Both stations are in the same city";
+  if (!v.date) errors.date = "Choose a date";
+  else if (v.date < today) errors.date = "Date cannot be in the past";
+  else if (v.date > addDays(today, 120)) errors.date = "Bookings open 120 days in advance";
+  return errors;
+}
+
+export function SearchWidget({ initialMode = "train", compact = false, initial }: { initialMode?: SearchMode; compact?: boolean; initial?: Partial<{ from: string; to: string; date: string; cls: string; pax: number; quota: string }> }) {
+  const navigate = useNavigate();
+  const today = todayIST();
+  const [mode, setMode] = useState<SearchMode>(initialMode);
+  const [train, setTrain] = useState({ from: initialMode === "train" ? (initial?.from ?? "") : "", to: initialMode === "train" ? (initial?.to ?? "") : "", date: initial?.date ?? addDays(today, 1), cls: initial?.cls ?? "", quota: initial?.quota ?? "GN" });
+  const [bus, setBus] = useState({ from: initialMode === "bus" ? (initial?.from ?? "") : "", to: initialMode === "bus" ? (initial?.to ?? "") : "", date: initial?.date ?? addDays(today, 1), pax: initial?.pax ?? 1 });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const swap = useCallback(() => {
+    if (mode === "train") setTrain((t) => ({ ...t, from: t.to, to: t.from }));
+    else setBus((b) => ({ ...b, from: b.to, to: b.from }));
+  }, [mode]);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const v = mode === "train" ? train : bus;
+    const errs = validateSearch(mode, v, today);
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
+    if (mode === "train") {
+      const p = new URLSearchParams({ from: train.from, to: train.to, date: train.date });
+      if (train.cls) p.set("class", train.cls);
+      if (train.quota === "TQ") p.set("quota", "TQ");
+      navigate(`/trains/search?${p}`);
+    } else {
+      navigate(`/buses/search?${new URLSearchParams({ from: bus.from, to: bus.to, date: bus.date, pax: String(bus.pax) })}`);
+    }
+  };
+
+  const v = mode === "train" ? train : bus;
+  const set = (patch: Record<string, string | number>) => (mode === "train" ? setTrain((t) => ({ ...t, ...patch })) : setBus((b) => ({ ...b, ...patch })));
+
+  return (
+    <div className={clsx("card overflow-visible", !compact && "shadow-[var(--shadow-raised)]")}>
+      <div role="tablist" aria-label="Transport type" className="flex border-b border-line">
+        {(
+          [
+            { m: "train", label: "Book Trains", Icon: Train },
+            { m: "bus", label: "Book Buses", Icon: Bus },
+          ] as const
+        ).map(({ m, label, Icon }) => (
+          <button
+            key={m}
+            role="tab"
+            aria-selected={mode === m}
+            onClick={() => {
+              setMode(m);
+              setErrors({});
+            }}
+            className={clsx(
+              "flex flex-1 items-center justify-center gap-2 border-b-2 px-4 py-3.5 text-sm font-semibold transition-colors sm:flex-none sm:px-6",
+              mode === m ? "border-sun-500 text-navy-900" : "border-transparent text-muted hover:text-ink",
+            )}
+          >
+            <Icon className="size-4" aria-hidden />
+            {label}
+          </button>
+        ))}
+      </div>
+      <form onSubmit={submit} noValidate className="grid gap-3 p-4 sm:p-5 md:grid-cols-[1fr_auto_1fr] md:items-start xl:grid-cols-[1fr_auto_1fr_11rem_11rem_auto]">
+        <Autocomplete
+          key={`${mode}-from`}
+          label={mode === "train" ? "From station" : "From city"}
+          value={v.from}
+          onChange={(x) => set({ from: x })}
+          search={mode === "train" ? stationOptions : cityOptions}
+          display={mode === "train" ? stationDisplay : cityDisplay}
+          placeholder={mode === "train" ? "Station name or code" : "e.g. Bengaluru"}
+          icon={<MapPin className="size-4" />}
+          error={errors.from}
+        />
+        <button type="button" onClick={swap} className="mx-auto mt-0 grid size-10 place-items-center rounded-full border border-line bg-white text-navy-900 hover:bg-canvas md:mt-6" aria-label="Swap origin and destination">
+          <ArrowLeftRight className="size-4 rotate-90 md:rotate-0" />
+        </button>
+        <Autocomplete
+          key={`${mode}-to`}
+          label={mode === "train" ? "To station" : "To city"}
+          value={v.to}
+          onChange={(x) => set({ to: x })}
+          search={mode === "train" ? stationOptions : cityOptions}
+          display={mode === "train" ? stationDisplay : cityDisplay}
+          placeholder={mode === "train" ? "Station name or code" : "e.g. Mysuru"}
+          icon={<MapPin className="size-4" />}
+          error={errors.to}
+        />
+        <div className="contents md:col-span-3 md:grid md:grid-cols-[1fr_1fr_auto] md:items-start md:gap-3 xl:contents">
+        <div>
+          <label htmlFor={`${mode}-date`} className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">{mode === "train" ? "Journey date" : "Departure date"}</label>
+          <div className="relative">
+            <CalendarDays className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
+            <input id={`${mode}-date`} type="date" min={today} max={addDays(today, 120)} value={v.date} onChange={(e) => set({ date: e.target.value })} className={clsx("input h-12 pl-10", errors.date && "input-error")} aria-invalid={!!errors.date || undefined} />
+          </div>
+          {errors.date && <p className="mt-1 text-xs text-red-600">{errors.date}</p>}
+        </div>
+        {mode === "train" ? (
+          <div>
+            <label htmlFor="train-class" className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">Travel class</label>
+            <select id="train-class" value={train.cls} onChange={(e) => setTrain((t) => ({ ...t, cls: e.target.value }))} className="input h-12">
+              <option value="">All classes</option>
+              {TRAIN_CLASSES.map((c) => (
+                <option key={c} value={c}>{c} — {TRAIN_CLASS_NAMES[c]}</option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div>
+            <label htmlFor="bus-pax" className="mb-1 block text-xs font-semibold uppercase tracking-wide text-muted">Passengers</label>
+            <div className="relative">
+              <Users className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
+              <select id="bus-pax" value={bus.pax} onChange={(e) => setBus((b) => ({ ...b, pax: Number(e.target.value) }))} className="input h-12 pl-10">
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <option key={n} value={n}>{n} {n === 1 ? "passenger" : "passengers"}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+        <Button type="submit" variant="accent" size="lg" className="h-12 md:mt-5" icon={<Search className="size-4" />}>
+          {mode === "train" ? "Search trains" : "Search buses"}
+        </Button>
+        </div>
+        {mode === "train" && (
+          <fieldset className="flex flex-wrap items-center gap-2 md:col-span-3 xl:col-span-6">
+            <legend className="sr-only">Booking quota</legend>
+            {([["GN", "General"], ["TQ", "Tatkal"]] as const).map(([value, label]) => (
+              <label key={value} className={clsx("inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium", train.quota === value ? "border-royal-600 bg-royal-50 text-royal-700" : "border-line text-muted hover:text-ink")}>
+                <input type="radio" name="quota" value={value} checked={train.quota === value} onChange={() => setTrain((t) => ({ ...t, quota: value }))} className="sr-only" />
+                {label}
+              </label>
+            ))}
+            {train.quota === "TQ" && <span className="text-xs text-muted">Tatkal opens 1 day before the journey · 10:00 AC / 11:00 non-AC (IST)</span>}
+          </fieldset>
+        )}
+      </form>
+    </div>
+  );
+}

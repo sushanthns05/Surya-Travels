@@ -1,0 +1,166 @@
+import { z } from "zod";
+import { TRAIN_CLASSES, dateSchema, timeSchema, getLayout, getStation, getCity } from "../shared";
+
+const slugId = z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,63}$/, "Use lowercase letters, digits and hyphens (2–64 chars)");
+const days = z.array(z.number().int().min(0).max(6)).min(1, "Select at least one running day").max(7);
+const stationCode = z.string().trim().toUpperCase().refine((c) => !!getStation(c), "Unknown station code");
+const cityId = z.string().trim().refine((c) => !!getCity(c), "Unknown city");
+
+export const trainStopSchema = z.object({
+  code: stationCode,
+  arrival: timeSchema.nullable(),
+  departure: timeSchema.nullable(),
+  dayOffset: z.number().int().min(0).max(4),
+  distanceKm: z.number().min(0).max(5000),
+});
+
+const classConfig = z.object({ fareRupees: z.number().min(10).max(50000), capacity: z.number().int().min(1).max(2000) });
+
+export const trainSchema = z
+  .object({
+    id: slugId.optional(),
+    number: z.string().trim().regex(/^\d{5}$/, "Train number must be 5 digits"),
+    name: z.string().trim().min(3).max(80),
+    type: z.string().trim().min(2).max(30).default("Express"),
+    stops: z.array(trainStopSchema).min(2, "A train needs at least an origin and a destination"),
+    runningDays: days,
+    classes: z.record(z.enum(TRAIN_CLASSES), classConfig).refine((c) => Object.keys(c).length > 0, "Configure at least one class"),
+    active: z.boolean().default(true),
+    routeId: z.string().max(64).nullable().optional(),
+  })
+  .superRefine((t, ctx) => {
+    const codes = t.stops.map((s) => s.code);
+    if (new Set(codes).size !== codes.length) ctx.addIssue({ code: "custom", path: ["stops"], message: "Duplicate station in stops" });
+    if (t.stops[0].departure === null) ctx.addIssue({ code: "custom", path: ["stops", 0, "departure"], message: "Origin needs a departure time" });
+    if (t.stops[t.stops.length - 1].arrival === null) ctx.addIssue({ code: "custom", path: ["stops", t.stops.length - 1, "arrival"], message: "Destination needs an arrival time" });
+    for (let i = 1; i < t.stops.length; i++) {
+      if (t.stops[i].distanceKm <= t.stops[i - 1].distanceKm) ctx.addIssue({ code: "custom", path: ["stops", i, "distanceKm"], message: "Distance must increase along the route" });
+      if (t.stops[i].dayOffset < t.stops[i - 1].dayOffset) ctx.addIssue({ code: "custom", path: ["stops", i, "dayOffset"], message: "Day offset cannot decrease" });
+      if (i < t.stops.length - 1 && (!t.stops[i].arrival || !t.stops[i].departure)) ctx.addIssue({ code: "custom", path: ["stops", i], message: "Intermediate stops need arrival and departure times" });
+    }
+  });
+
+const pointSchema = z.object({
+  id: z.string().trim().min(1).max(20),
+  name: z.string().trim().min(2).max(80),
+  time: timeSchema,
+  dayOffset: z.number().int().min(0).max(2).default(0),
+  address: z.string().trim().max(200).optional(),
+});
+
+export const busSchema = z.object({
+  id: slugId.optional(),
+  operatorId: z.string().min(1).max(64),
+  fleetNo: z.string().trim().min(2).max(20),
+  name: z.string().trim().min(3).max(100),
+  acType: z.enum(["AC", "NON_AC"]),
+  seatType: z.enum(["SLEEPER", "SEATER", "SEMI_SLEEPER", "SEATER_SLEEPER"]),
+  layoutKey: z.string().refine((k) => !!getLayout(k), "Unknown seat layout"),
+  fromCityId: cityId,
+  toCityId: cityId,
+  routeId: z.string().max(64).nullable().optional(),
+  departureTime: timeSchema,
+  durationMin: z.number().int().min(15).max(3 * 1440),
+  boardingPoints: z.array(pointSchema).min(1).max(15),
+  droppingPoints: z.array(pointSchema).min(1).max(15),
+  amenities: z.array(z.string().trim().min(2).max(30)).max(20).default([]),
+  runningDays: days,
+  fares: z.object({ seater: z.number().min(50).max(20000).optional(), sleeper: z.number().min(50).max(20000).optional(), upper: z.number().min(50).max(20000).optional() }),
+  ladiesSeats: z.array(z.string().max(8)).max(20).default([]),
+  active: z.boolean().default(true),
+}).refine((b) => b.fromCityId !== b.toCityId, { message: "Origin and destination must differ", path: ["toCityId"] });
+
+export const operatorSchema = z.object({
+  id: slugId.optional(),
+  name: z.string().trim().min(2).max(80),
+  contactEmail: z.string().email().max(120).optional().or(z.literal("")),
+  contactPhone: z.string().max(20).optional().or(z.literal("")),
+  active: z.boolean().default(true),
+});
+
+export const routeSchema = z.object({
+  id: slugId.optional(),
+  mode: z.enum(["train", "bus"]),
+  name: z.string().trim().min(3).max(80),
+  source: z.string().trim().min(2).max(40),
+  destination: z.string().trim().min(2).max(40),
+  stops: z.array(z.string().trim().min(2).max(40)).min(2).max(40),
+  distanceKm: z.number().min(1).max(5000),
+  durationMin: z.number().int().min(10).max(5 * 1440),
+  active: z.boolean().default(true),
+});
+
+export const scheduleSchema = z.object({
+  mode: z.enum(["train", "bus"]),
+  entityId: z.string().min(1).max(64),
+  date: dateSchema, // bus: journey date; train: train start date
+  bookingOpen: z.boolean(),
+  cancelled: z.boolean().default(false),
+  note: z.string().max(200).optional(),
+  capacity: z.record(z.enum(TRAIN_CLASSES), z.number().int().min(0).max(2000)).optional(),
+});
+
+export const couponSchema = z.object({
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{3,20}$/),
+  description: z.string().trim().min(3).max(140),
+  type: z.enum(["PERCENT", "FLAT"]),
+  value: z.number().positive().max(100000),
+  maxDiscountRupees: z.number().positive().nullable().default(null),
+  minAmountRupees: z.number().min(0).default(0),
+  modes: z.array(z.enum(["train", "bus"])).min(1),
+  validFrom: dateSchema,
+  validTo: dateSchema,
+  usageLimit: z.number().int().positive().nullable().default(null),
+  perUserLimit: z.number().int().min(1).max(100).default(1),
+  active: z.boolean().default(true),
+}).refine((c) => c.type !== "PERCENT" || c.value <= 100, { message: "Percentage cannot exceed 100", path: ["value"] })
+  .refine((c) => c.validFrom <= c.validTo, { message: "Valid-to must be after valid-from", path: ["validTo"] });
+
+export const announcementSchema = z.object({
+  id: z.string().max(64).optional(),
+  title: z.string().trim().min(3).max(120),
+  body: z.string().trim().max(600).default(""),
+  kind: z.enum(["info", "warning", "promo"]).default("info"),
+  active: z.boolean().default(true),
+  order: z.number().int().min(0).max(1000).default(0),
+});
+
+export const faqSchema = z.object({
+  id: z.string().max(64).optional(),
+  question: z.string().trim().min(5).max(200),
+  answer: z.string().trim().min(5).max(2000),
+  category: z.string().trim().max(40).default("General"),
+  order: z.number().int().min(0).max(1000).default(0),
+  active: z.boolean().default(true),
+});
+
+export const publicSettingsSchema = z.object({
+  contact: z.object({ email: z.string().max(120), phone: z.string().max(30), address: z.string().max(300) }),
+  support: z.object({ hours: z.string().max(120), email: z.string().max(120), phone: z.string().max(30) }),
+  companyName: z.string().max(120),
+  policies: z.object({ terms: z.string().max(20000), cancellation: z.string().max(20000), privacy: z.string().max(20000) }),
+});
+
+export const operationsSettingsSchema = z.object({
+  fees: z.object({
+    convenienceFeeFlatRupees: z.number().min(0).max(1000),
+    convenienceFeePercent: z.number().min(0).max(20),
+    gstPercentOnFee: z.number().min(0).max(28),
+    holdMinutes: z.number().int().min(2).max(30),
+    paymentWindowMinutes: z.number().int().min(5).max(60),
+    maxTrainPassengers: z.number().int().min(1).max(6),
+    maxBusSeats: z.number().int().min(1).max(10),
+    bookingWindowDays: z.number().int().min(1).max(365),
+  }),
+  cancellation: z.object({
+    train: z.array(z.object({ hoursBefore: z.number().min(0), refundPercent: z.number().min(0).max(100) })).min(1),
+    bus: z.array(z.object({ hoursBefore: z.number().min(0), refundPercent: z.number().min(0).max(100) })).min(1),
+    trainFlatChargeRupees: z.record(z.enum(TRAIN_CLASSES), z.number().min(0).max(2000)),
+  }),
+});
+
+export const supportTicketUpdateSchema = z.object({
+  ticketId: z.string().min(1).max(64),
+  status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"]),
+  reply: z.string().trim().max(2000).optional(),
+});

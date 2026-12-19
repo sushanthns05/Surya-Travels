@@ -1,0 +1,66 @@
+import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, where, type Unsubscribe } from "firebase/firestore";
+import { db } from "@/firebase/config";
+import type { FareBreakdown, TransportMode } from "@shared";
+
+export interface Allocation {
+  status: "CNF" | "RAC" | "WL" | "CHILD_NO_BERTH";
+  label: string;
+  coach?: string;
+  berth?: number;
+  berthType?: string;
+}
+
+export interface Booking {
+  id: string;
+  reference: string;
+  uid: string;
+  mode: TransportMode;
+  status: "PENDING_PAYMENT" | "CONFIRMED" | "CANCELLED" | "EXPIRED" | "FAILED";
+  paymentStatus: string;
+  isDemo: boolean;
+  provider: string;
+  providerRef?: string | null;
+  journey: Record<string, any> & { journeyDate: string; departure: string; arrival: string; departureEpoch: number; arrivalEpoch: number; durationMin: number };
+  passengers: { name: string; age: number; gender: string; berthPreference?: string; nationality?: string; seatId?: string; allocation?: Allocation }[];
+  contact: { phone: string; email: string };
+  fare: FareBreakdown;
+  couponCode: string | null;
+  paymentMode: "demo" | "razorpay";
+  expiresAt: number;
+  payment?: { provider: string; orderId: string | null; paymentId: string; paidAt: number } | null;
+  cancellation?: { at: number; reason: string; refundPaise: number; refundPercent: number; byRole: string } | null;
+  refund?: { refundId: string; amountPaise: number; status: string } | null;
+  lastPaymentError?: string;
+  failureReason?: string;
+  createdAt?: { toMillis(): number };
+}
+
+export function watchBooking(id: string, cb: (b: Booking | null, err?: string) => void): Unsubscribe {
+  return onSnapshot(
+    doc(db, "bookings", id),
+    (s) => cb(s.exists() ? ({ id: s.id, ...(s.data() as Omit<Booking, "id">) }) : null),
+    (e) => cb(null, e.code === "permission-denied" ? "You don't have access to this booking." : "Could not load the booking."),
+  );
+}
+
+export async function listMyBookings(uid: string): Promise<Booking[]> {
+  const snap = await getDocs(query(collection(db, "bookings"), where("uid", "==", uid), orderBy("createdAt", "desc"), limit(100)));
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Booking, "id">) }));
+}
+
+export interface PaymentRecord {
+  id: string;
+  bookingId: string;
+  reference: string;
+  provider: string;
+  amountPaise: number;
+  status: string;
+  isDemo: boolean;
+  paymentId?: string;
+  createdAt?: { toMillis(): number };
+}
+
+export async function listMyPayments(uid: string): Promise<PaymentRecord[]> {
+  const snap = await getDocs(query(collection(db, "payments"), where("uid", "==", uid), orderBy("createdAt", "desc"), limit(100)));
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRecord, "id">) }));
+}

@@ -1,0 +1,301 @@
+import { createHash } from "node:crypto";
+import type { Transaction, DocumentSnapshot } from "firebase-admin/firestore";
+import { db } from "../lib/firebase";
+import { fail } from "../lib/errors";
+import {
+  addDays,
+  getStation,
+  istToEpoch,
+  STATIONS,
+  isTatkalClass,
+  runsOn,
+  tatkalCapacity,
+  tatkalChargePaise,
+  tatkalOpensAt,
+  TATKAL_WL_QUOTA,
+  todayIST,
+  trainSegmentFarePaise,
+  TRAIN_CLASSES,
+  type AvailabilityStatus,
+  type ClassAvailability,
+  type Quota,
+  type TatkalAvailability,
+  type Train,
+  type TrainClass,
+  type TrainSearchResult,
+  type TrainStop,
+} from "../shared";
+
+export const WL_QUOTA = 40;
+const RAC_CLASSES: TrainClass[] = ["SL", "3A", "3E", "2A"];
+
+export function racQuota(cls: TrainClass, capacity: number): number {
+  return RAC_CLASSES.includes(cls) ? Math.max(2, Math.round(capacity * 0.08)) : 0;
+}
+
+export interface TrainInventoryState {
+  booked: number;
+  rac: number;
+  wl: number;
+  nextBerthSeq: number;
+  capacity: number;
+  bookingOpen: boolean;
+  exists: boolean;
+  quota?: Quota;
+  racLimit?: number;
+  wlLimit?: number;
+}
+
+export const trainInventoryId = (trainId: string, startDate: string, cls: TrainClass, quota: Quota = "GN") =>
+  quota === "TQ" ? `${trainId}_${startDate}_${cls}_TQ` : `${trainId}_${startDate}_${cls}`;
+
+const racLimitOf = (inv: TrainInventoryState, cls: TrainClass) => inv.racLimit ?? racQuota(cls, inv.capacity);
+const wlLimitOf = (inv: TrainInventoryState) => inv.wlLimit ?? WL_QUOTA;
+export const scheduleId = (mode: "train" | "bus", entityId: string, date: string) => `${mode}_${entityId}_${date}`;
+
+/** Deterministic SIMULATED baseline occupancy so demo availability varies realistically by date. */
+export function simulatedBaseline(trainId: string, startDate: string, cls: TrainClass, capacity: number, quota: Quota = "GN") {
+  const h = createHash("sha1").update(quota === "TQ" ? `${trainId}|${startDate}|${cls}|TQ` : `${trainId}|${startDate}|${cls}`).digest();
+  const frac = 0.3 + (h[0] / 255) * 0.85; // 30%–115% demand
+  const demand = Math.round(capacity * frac);
+  const booked = Math.min(capacity, demand);
+  let overflow = Math.max(0, demand - capacity);
+  const rq = quota === "TQ" ? 0 : racQuota(cls, capacity);
+  const rac = Math.min(rq, overflow);
+  overflow -= rac;
+  const wl = Math.min(quota === "TQ" ? TATKAL_WL_QUOTA : WL_QUOTA, overflow);
+  return { booked, rac, wl };
+}
+
+export function inventoryFromSnap(
+  snap: DocumentSnapshot | undefined,
+  train: Train,
+  startDate: string,
+  cls: TrainClass,
+  scheduleOpen: boolean,
+  quota: Quota = "GN",
+): TrainInventoryState {
+  const classCapacity = train.classes[cls]?.capacity ?? 0;
+  const capacity = quota === "TQ" ? tatkalCapacity(classCapacity) : classCapacity;
+  const limits = quota === "TQ" ? { quota, racLimit: 0, wlLimit: TATKAL_WL_QUOTA } : { quota };
+  const d = snap?.exists ? (snap.data() as Partial<TrainInventoryState>) : undefined;
+  if (d) {
+    return {
+      ...limits,
+      booked: d.booked ?? 0,
+      rac: d.rac ?? 0,
+      wl: d.wl ?? 0,
+      nextBerthSeq: d.nextBerthSeq ?? d.booked ?? 0,
+      capacity: d.capacity ?? capacity,
+      bookingOpen: scheduleOpen && d.bookingOpen !== false,
+      exists: true,
+    };
+  }
+  // Demo trains start with simulated occupancy; Surya services start empty and fill only with real bookings.
+  const b = train.isDemo ? simulatedBaseline(train.id, startDate, cls, capacity, quota) : { booked: 0, rac: 0, wl: 0 };
+  // Tatkal berths are numbered after the general quota so simulated berth numbers never collide.
+  const seqBase = quota === "TQ" ? classCapacity : 0;
+  return { ...limits, ...b, nextBerthSeq: seqBase + b.booked, capacity, bookingOpen: scheduleOpen, exists: false };
+}
+
+export function availabilityOf(inv: TrainInventoryState, cls: TrainClass): { status: AvailabilityStatus; count: number } {
+  if (!inv.bookingOpen) return { status: "BOOKING_CLOSED", count: 0 };
+  const free = inv.capacity - inv.booked;
+  if (free > 0) return { status: "AVAILABLE", count: free };
+  if (inv.rac < racLimitOf(inv, cls)) return { status: "RAC", count: inv.rac + 1 };
+  if (inv.wl < wlLimitOf(inv)) return { status: "WAITLIST", count: inv.wl + 1 };
+  return { status: "NOT_AVAILABLE", count: 0 };
+}
+
+export async function loadTrain(trainId: string, tx?: Transaction): Promise<Train> {
+  const ref = db().collection("trains").doc(trainId);
+  const snap = tx ? await tx.get(ref) : await ref.get();
+  if (!snap.exists) fail("not-found", "Train not found.");
+  const t = { id: snap.id, ...(snap.data() as Omit<Train, "id">) };
+  return t;
+}
+
+export function segment(train: Train, from: string, to: string): { a: TrainStop; b: TrainStop; ai: number; bi: number } | null {
+  const ai = train.stops.findIndex((s) => s.code === from);
+  const bi = train.stops.findIndex((s) => s.code === to);
+  if (ai < 0 || bi < 0 || bi <= ai) return null;
+  return { a: train.stops[ai], b: train.stops[bi], ai, bi };
+}
+
+/** Departure/arrival epochs for a journey that boards at `a` on `journeyDate`. */
+export function journeyTimes(train: Train, a: TrainStop, b: TrainStop, journeyDate: string) {
+  const startDate = addDays(journeyDate, -a.dayOffset);
+  const departureEpoch = istToEpoch(startDate, a.departure!, a.dayOffset);
+  const arrivalEpoch = istToEpoch(startDate, b.arrival!, b.dayOffset);
+  return { startDate, departureEpoch, arrivalEpoch, durationMin: Math.round((arrivalEpoch - departureEpoch) / 60000) };
+}
+
+export function sameCityCodes(code: string): string[] {
+  const st = getStation(code);
+  if (!st) return [code];
+  return STATIONS.filter((s) => s.city === st.city).map((s) => s.code);
+}
+
+async function scheduleOpenMap(keys: string[]): Promise<Map<string, boolean>> {
+  const m = new Map<string, boolean>();
+  if (!keys.length) return m;
+  const refs = keys.map((k) => db().collection("schedules").doc(k));
+  const snaps = await db().getAll(...refs);
+  snaps.forEach((s, i) => m.set(keys[i], !(s.exists && (s.data()?.bookingOpen === false || s.data()?.cancelled === true))));
+  return m;
+}
+
+export async function buildResults(
+  trains: Train[],
+  matches: { train: Train; from: string; to: string }[],
+  journeyDate: string,
+  now: number,
+  bookingWindowDays: number,
+): Promise<TrainSearchResult[]> {
+  void trains;
+  const rows: { m: (typeof matches)[number]; times: ReturnType<typeof journeyTimes>; seg: NonNullable<ReturnType<typeof segment>> }[] = [];
+  for (const m of matches) {
+    const seg = segment(m.train, m.from, m.to)!;
+    const times = journeyTimes(m.train, seg.a, seg.b, journeyDate);
+    if (!runsOn(m.train, times.startDate)) continue;
+    rows.push({ m, times, seg });
+  }
+  const invRefs: { key: string; ref: FirebaseFirestore.DocumentReference }[] = [];
+  for (const r of rows)
+    for (const cls of TRAIN_CLASSES)
+      if (r.m.train.classes[cls]) {
+        const key = trainInventoryId(r.m.train.id, r.times.startDate, cls);
+        invRefs.push({ key, ref: db().collection("trainInventory").doc(key) });
+        // Tatkal inventory is only read once the Tatkal window has opened.
+        if (isTatkalClass(cls) && now >= tatkalOpensAt(r.times.startDate, cls)) {
+          const tk = trainInventoryId(r.m.train.id, r.times.startDate, cls, "TQ");
+          invRefs.push({ key: tk, ref: db().collection("trainInventory").doc(tk) });
+        }
+      }
+  const invSnaps = invRefs.length ? await db().getAll(...invRefs.map((x) => x.ref)) : [];
+  const invMap = new Map(invSnaps.map((s, i) => [invRefs[i].key, s]));
+  const schedules = await scheduleOpenMap(rows.map((r) => scheduleId("train", r.m.train.id, r.times.startDate)));
+  const lastBookable = addDays(todayIST(now), bookingWindowDays);
+
+  return rows.map(({ m, times, seg }) => {
+    const departed = times.departureEpoch <= now;
+    const open = !departed && journeyDate <= lastBookable && (schedules.get(scheduleId("train", m.train.id, times.startDate)) ?? true);
+    const classes: ClassAvailability[] = TRAIN_CLASSES.filter((c) => m.train.classes[c]).map((cls) => {
+      const inv = inventoryFromSnap(invMap.get(trainInventoryId(m.train.id, times.startDate, cls)), m.train, times.startDate, cls, open);
+      const av = availabilityOf(inv, cls);
+      const farePaise = trainSegmentFarePaise(m.train, cls, m.from, m.to);
+      const out: ClassAvailability = { classCode: cls, ...av, farePaise, simulated: m.train.isDemo };
+      if (isTatkalClass(cls)) {
+        const opensAtEpoch = tatkalOpensAt(times.startDate, cls);
+        const charge = tatkalChargePaise(cls, farePaise);
+        let tav: { status: ClassAvailability["status"]; count: number };
+        if (!open) tav = { status: "BOOKING_CLOSED", count: 0 };
+        else if (now < opensAtEpoch) tav = { status: "NOT_OPEN_YET", count: 0 };
+        else {
+          const tinv = inventoryFromSnap(invMap.get(trainInventoryId(m.train.id, times.startDate, cls, "TQ")), m.train, times.startDate, cls, open, "TQ");
+          tav = availabilityOf(tinv, cls);
+        }
+        const tatkal: TatkalAvailability = { ...tav, farePaise: farePaise + charge, tatkalChargePaise: charge, opensAtEpoch, simulated: m.train.isDemo };
+        out.tatkal = tatkal;
+      }
+      return out;
+    });
+    return {
+      trainId: m.train.id,
+      number: m.train.number,
+      name: m.train.name,
+      type: m.train.type,
+      from: m.from,
+      to: m.to,
+      departure: seg.a.departure!,
+      arrival: seg.b.arrival!,
+      departureEpoch: times.departureEpoch,
+      arrivalEpoch: times.arrivalEpoch,
+      durationMin: times.durationMin,
+      distanceKm: seg.b.distanceKm - seg.a.distanceKm,
+      runningDays: m.train.runningDays,
+      startDate: times.startDate,
+      journeyDate,
+      classes,
+      isDemo: m.train.isDemo,
+      provider: m.train.provider,
+    };
+  });
+}
+
+export async function searchTrains(q: { from: string; to: string; date: string; classCode?: TrainClass }, now: number, bookingWindowDays: number) {
+  const fromCodes = sameCityCodes(q.from);
+  const toCodes = new Set(sameCityCodes(q.to));
+  const snap = await db().collection("trains").where("stationCodes", "array-contains-any", fromCodes.slice(0, 10)).get();
+  const trains = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Train, "id">) })).filter((t) => t.active);
+  const matches: { train: Train; from: string; to: string }[] = [];
+  for (const train of trains) {
+    const fromStop = train.stops.find((s) => fromCodes.includes(s.code) && s.departure);
+    if (!fromStop) continue;
+    const fi = train.stops.indexOf(fromStop);
+    const toStop = train.stops.slice(fi + 1).find((s) => toCodes.has(s.code));
+    if (!toStop) continue;
+    if (q.classCode && !train.classes[q.classCode]) continue;
+    matches.push({ train, from: fromStop.code, to: toStop.code });
+  }
+  const results = await buildResults(trains, matches, q.date, now, bookingWindowDays);
+  return results.sort((a, b) => a.departureEpoch - b.departureEpoch);
+}
+
+/** Simulated coach/berth for confirmed demo passengers. */
+const COACH_PREFIX: Record<TrainClass, string> = { "1A": "H", "2A": "A", "3A": "B", "3E": "M", SL: "S", CC: "C", EC: "E", "2S": "D" };
+const PER_COACH: Record<TrainClass, number> = { "1A": 24, "2A": 46, "3A": 64, "3E": 80, SL: 72, CC: 78, EC: 56, "2S": 108 };
+const SLEEPER_BERTHS = ["LB", "MB", "UB", "LB", "MB", "UB", "SL", "SU"];
+
+export function simulatedBerth(cls: TrainClass, seq: number): { coach: string; berth: number; berthType: string } {
+  const per = PER_COACH[cls];
+  const coach = `${COACH_PREFIX[cls]}${Math.floor((seq - 1) / per) + 1}`;
+  const berth = ((seq - 1) % per) + 1;
+  const berthType = ["CC", "EC", "2S"].includes(cls)
+    ? berth % 5 === 1 || berth % 5 === 0 ? "WS" : "MS"
+    : cls === "1A" ? (berth % 2 ? "LB" : "UB") : cls === "2A" ? ["LB", "UB", "LB", "UB", "SL", "SU"][(berth - 1) % 6] : SLEEPER_BERTHS[(berth - 1) % 8];
+  return { coach, berth, berthType };
+}
+
+export interface PassengerAllocation {
+  status: "CNF" | "RAC" | "WL" | "CHILD_NO_BERTH";
+  label: string;
+  coach?: string;
+  berth?: number;
+  berthType?: string;
+  position?: number;
+}
+
+/** Allocates passengers against the inventory state (mutates `inv`). Throws if the class is full. */
+export function allocatePassengers(inv: TrainInventoryState, cls: TrainClass, ages: number[], childFreeAge: number): PassengerAllocation[] {
+  const rq = racLimitOf(inv, cls);
+  const wlLimit = wlLimitOf(inv);
+  const wlPrefix = inv.quota === "TQ" ? "TQWL" : "WL";
+  const berthCap = inv.quota === "TQ" ? Number.MAX_SAFE_INTEGER : inv.capacity;
+  return ages.map((age) => {
+    if (age < childFreeAge) return { status: "CHILD_NO_BERTH", label: "Child – no berth" };
+    if (inv.booked < inv.capacity) {
+      inv.booked++;
+      inv.nextBerthSeq++;
+      const b = simulatedBerth(cls, Math.min(inv.nextBerthSeq, berthCap));
+      return { status: "CNF", label: `CNF / ${b.coach} / ${b.berth} / ${b.berthType}`, ...b };
+    }
+    if (inv.rac < rq) {
+      inv.rac++;
+      return { status: "RAC", label: `RAC ${inv.rac}`, position: inv.rac };
+    }
+    if (inv.wl < wlLimit) {
+      inv.wl++;
+      return { status: "WL", label: `${wlPrefix} ${inv.wl}`, position: inv.wl };
+    }
+    return fail("resource-exhausted", "No seats, RAC or waitlist available in this class for the selected date.");
+  });
+}
+
+export function releaseAllocations(inv: TrainInventoryState, allocations: PassengerAllocation[]): void {
+  for (const a of allocations) {
+    if (a.status === "CNF") inv.booked = Math.max(0, inv.booked - 1);
+    else if (a.status === "RAC") inv.rac = Math.max(0, inv.rac - 1);
+    else if (a.status === "WL") inv.wl = Math.max(0, inv.wl - 1);
+  }
+}

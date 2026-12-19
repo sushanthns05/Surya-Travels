@@ -1,0 +1,115 @@
+import { Link } from "react-router";
+import { clsx } from "clsx";
+import { ArrowRight } from "lucide-react";
+import { DemoBadge } from "@/components/common/ui";
+import { formatDuration, formatINR, getStation, runningDaysLabel, TRAIN_CLASS_NAMES, type ClassAvailability, type Quota, type TrainSearchResult } from "@shared";
+
+const opensLabel = (epoch: number) =>
+  new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(epoch);
+
+export function availabilityText(c: Pick<ClassAvailability, "status" | "count"> & { opensAtEpoch?: number }, quota: Quota = "GN"): string {
+  const tq = quota === "TQ" ? "TQ " : "";
+  switch (c.status) {
+    case "NOT_OPEN_YET":
+      return c.opensAtEpoch ? `OPENS ${opensLabel(c.opensAtEpoch)}` : "NOT OPEN YET";
+    case "AVAILABLE":
+      return `AVAILABLE ${c.count}`;
+    case "RAC":
+      return `RAC ${c.count}`;
+    case "WAITLIST":
+      return `${tq}WL ${c.count}`;
+    case "BOOKING_CLOSED":
+      return "BOOKING CLOSED";
+    default:
+      return "NOT AVAILABLE";
+  }
+}
+
+export function availabilityColor(status: ClassAvailability["status"]): string {
+  return status === "AVAILABLE" ? "text-green-700" : status === "RAC" || status === "WAITLIST" ? "text-amber-700" : status === "NOT_OPEN_YET" ? "text-royal-700" : "text-red-700";
+}
+
+/** The availability a class shows for the chosen quota; null when the class has no Tatkal quota. */
+export function quotaView(c: ClassAvailability, quota: Quota) {
+  if (quota === "GN") return { status: c.status, count: c.count, farePaise: c.farePaise, opensAtEpoch: undefined as number | undefined };
+  return c.tatkal ? { status: c.tatkal.status, count: c.tatkal.count, farePaise: c.tatkal.farePaise, opensAtEpoch: c.tatkal.opensAtEpoch } : null;
+}
+
+export const isBookableStatus = (s: ClassAvailability["status"]) => s === "AVAILABLE" || s === "RAC" || s === "WAITLIST";
+
+export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchResult; preferredClass?: string; quota?: Quota }) {
+  const q = (cls?: string) => {
+    const p = new URLSearchParams({ from: t.from, to: t.to, date: t.journeyDate });
+    if (cls) p.set("class", cls);
+    if (quota === "TQ") p.set("quota", "TQ");
+    return `/trains/${t.trainId}?${p}`;
+  };
+  return (
+    <article className="card overflow-hidden" aria-label={`${t.number} ${t.name}`}>
+      <div className="flex flex-col gap-4 p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="font-semibold">
+              <span className="mr-2 rounded bg-navy-50 px-1.5 py-0.5 text-xs font-bold text-navy-900">{t.number}</span>
+              {t.name}
+            </h3>
+            <p className="mt-1 text-xs text-muted">{t.type} · Runs {runningDaysLabel(t.runningDays)} · {t.distanceKm} km</p>
+          </div>
+          {t.isDemo && <DemoBadge label="Demo · simulated" />}
+        </div>
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+          <div>
+            <p className="text-xl font-bold tabular-nums">{t.departure}</p>
+            <p className="truncate text-sm text-muted" title={getStation(t.from)?.name}>{getStation(t.from)?.name ?? t.from} ({t.from})</p>
+          </div>
+          <div className="flex flex-col items-center text-xs text-muted">
+            <span>{formatDuration(t.durationMin)}</span>
+            <span className="my-1 h-px w-16 bg-line sm:w-28" aria-hidden />
+          </div>
+          <div className="text-right">
+            <p className="text-xl font-bold tabular-nums">{t.arrival}</p>
+            <p className="truncate text-sm text-muted" title={getStation(t.to)?.name}>{getStation(t.to)?.name ?? t.to} ({t.to})</p>
+          </div>
+        </div>
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+          {t.classes.map((c) => {
+            const v = quotaView(c, quota);
+            if (!v)
+              return (
+                <div key={c.classCode} className="min-w-[8.5rem] shrink-0 rounded-lg border border-dashed border-line px-3 py-2 text-muted">
+                  <span className="text-sm font-bold">{c.classCode}</span>
+                  <p className="mt-0.5 text-xs">No Tatkal quota</p>
+                </div>
+              );
+            return (
+              <Link
+                key={c.classCode}
+                to={q(c.classCode)}
+                className={clsx(
+                  "min-w-[8.5rem] shrink-0 rounded-lg border px-3 py-2 transition-colors hover:border-royal-600/50 hover:bg-royal-50/40",
+                  preferredClass === c.classCode ? "border-royal-600 bg-royal-50/50" : "border-line",
+                )}
+                aria-label={`${TRAIN_CLASS_NAMES[c.classCode]}${quota === "TQ" ? " Tatkal" : ""}: ${availabilityText(v, quota)}, ${formatINR(v.farePaise)}`}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-sm font-bold">{c.classCode}</span>
+                  <span className="text-sm font-semibold tabular-nums">{formatINR(v.farePaise)}</span>
+                </div>
+                <p className={clsx("mt-0.5 text-xs font-semibold", availabilityColor(v.status))}>{availabilityText(v, quota)}</p>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-3 border-t border-line bg-canvas/60 px-4 py-2.5 sm:px-5">
+        <p className="text-xs text-muted">{t.isDemo ? "Availability is simulated for demo inventory." : "Live Surya Travels seat availability."}</p>
+        <div className="flex gap-2">
+          <Link to={q()} className="hidden h-9 items-center rounded-lg px-3 text-sm font-semibold text-navy-900 hover:bg-white sm:inline-flex">View details</Link>
+          <Link to={q(preferredClass || t.classes.find((c) => { const v = quotaView(c, quota); return v && isBookableStatus(v.status); })?.classCode)} className="inline-flex h-9 items-center gap-1 rounded-lg bg-royal-600 px-3 text-sm font-semibold text-white hover:bg-royal-700">
+            Book now <ArrowRight className="size-4" />
+          </Link>
+        </div>
+      </div>
+    </article>
+  );
+}

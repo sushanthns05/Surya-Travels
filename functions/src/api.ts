@@ -1,0 +1,318 @@
+/**
+ * Operation registry. Each callable Cloud Function dispatches to one of these maps; every operation declares
+ * its input schema, who may call it and its rate limit (see lib/dispatcher.ts).
+ */
+import { z } from "zod";
+import { op, type OpMap } from "./lib/dispatcher";
+import { db } from "./lib/firebase";
+import { fail } from "./lib/errors";
+import { getSettings } from "./lib/settings";
+import {
+  dateSchema,
+  trainClassSchema,
+  bookingInputSchema,
+  couponCodeSchema,
+  nameSchema,
+  phoneSchema,
+  getCity,
+  getStation,
+  listLayouts,
+  type AdminRole,
+} from "./shared";
+import { getBusProvider, getTrainProvider } from "./providers/registry";
+import { lookupRailwayPnr } from "./providers/authorized/FutureAuthorizedTrainProvider";
+import { releaseHold } from "./buses/service";
+import { findTrains, getRunningStatus, reportTrainDelay } from "./trains/tracking";
+import { findBuses, getBusRunningStatus, reportBusDelay } from "./buses/tracking";
+import { cancelBooking, createBooking, lookupBooking, quoteBooking, quoteCancellation } from "./bookings/service";
+import { adminRefundAction, checkRefundStatus, completeDemoPayment, createPaymentOrder, verifyPayment } from "./payments/service";
+import { bootstrapSuperAdmin, ensureUserProfile, setUserDisabled, setUserRole } from "./auth/service";
+import * as admin from "./admin/service";
+import * as S from "./admin/schemas";
+import { seedDemoCatalog } from "./admin/seed";
+import { writeAuditAsync } from "./lib/audit";
+
+const stationCode = z.string().trim().toUpperCase().refine((c) => !!getStation(c), "Unknown station");
+const cityId = z.string().trim().refine((c) => !!getCity(c), "Unknown city");
+const docId = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
+
+const ALL_ADMINS: AdminRole[] = ["super_admin", "ops_admin", "support"];
+const OPS: AdminRole[] = ["super_admin", "ops_admin"];
+const SUPER: AdminRole[] = ["super_admin"];
+
+// ───────────── Public (no sign-in required) ─────────────
+export const publicOps: OpMap = {
+  searchTrains: op({
+    schema: z.object({ from: stationCode, to: stationCode, date: dateSchema, classCode: trainClassSchema.optional() }).refine((q) => q.from !== q.to, "Origin and destination must differ"),
+    access: "public",
+    rate: { limit: 60, windowSec: 60 },
+    handler: async (ctx, q) => ({ results: await getTrainProvider().searchTrains(q, ctx.now), simulated: getTrainProvider().isDemo }),
+  }),
+  getTrainDetails: op({
+    schema: z.object({ trainId: docId, from: stationCode.optional(), to: stationCode.optional(), date: dateSchema.optional() }),
+    access: "public",
+    rate: { limit: 60, windowSec: 60 },
+    handler: async (ctx, q) => getTrainProvider().getTrainDetails(q.trainId, q, ctx.now),
+  }),
+  getTrainRunningStatus: op({
+    schema: z.object({ trainId: docId, startDate: dateSchema.nullish() }),
+    access: "public",
+    rate: { limit: 120, windowSec: 60 },
+    handler: (ctx, q) => getRunningStatus(q.trainId, q.startDate ?? undefined, ctx.now),
+  }),
+  findTrains: op({
+    schema: z.object({ q: z.string().trim().min(2).max(60) }),
+    access: "public",
+    rate: { limit: 60, windowSec: 60 },
+    handler: async (_ctx, q) => ({ trains: await findTrains(q.q) }),
+  }),
+  getBusRunningStatus: op({
+    schema: z.object({ busId: docId, date: dateSchema.nullish() }),
+    access: "public",
+    rate: { limit: 120, windowSec: 60 },
+    handler: (ctx, q) => getBusRunningStatus(q.busId, q.date ?? undefined, ctx.now),
+  }),
+  findBuses: op({
+    schema: z.object({ q: z.string().trim().min(2).max(60) }),
+    access: "public",
+    rate: { limit: 60, windowSec: 60 },
+    handler: async (_ctx, q) => ({ buses: await findBuses(q.q) }),
+  }),
+  getTrainAvailability: op({
+    schema: z.object({ trainId: docId, from: stationCode, to: stationCode, date: dateSchema }),
+    access: "public",
+    rate: { limit: 60, windowSec: 60 },
+    handler: async (ctx, q) => ({ classes: await getTrainProvider().getAvailability(q.trainId, q, ctx.now) }),
+  }),
+  searchBuses: op({
+    schema: z.object({ fromCityId: cityId, toCityId: cityId, date: dateSchema }).refine((q) => q.fromCityId !== q.toCityId, "Origin and destination must differ"),
+    access: "public",
+    rate: { limit: 60, windowSec: 60 },
+    handler: async (ctx, q) => ({ results: await getBusProvider().searchBuses(q, ctx.now), simulated: getBusProvider().isDemo }),
+  }),
+  getBusDetails: op({
+    schema: z.object({ busId: docId }),
+    access: "public",
+    handler: async (_ctx, q) => getBusProvider().getBusDetails(q.busId),
+  }),
+  getBusSeatAvailability: op({
+    schema: z.object({ busId: docId, date: dateSchema }),
+    access: "public",
+    rate: { limit: 120, windowSec: 60 },
+    handler: async (ctx, q) => getBusProvider().getSeatAvailability(q.busId, q.date, ctx.uid, ctx.now),
+  }),
+  lookupBooking: op({
+    schema: z.object({ reference: z.string().trim().min(6).max(20), contact: z.string().trim().min(5).max(254) }),
+    access: "public",
+    rate: { limit: 10, windowSec: 300 },
+    handler: async (_ctx, q) => lookupBooking(q.reference, q.contact),
+  }),
+  lookupRailPnr: op({
+    schema: z.object({ pnr: z.string().regex(/^\d{10}$/, "PNR must be 10 digits") }),
+    access: "public",
+    rate: { limit: 10, windowSec: 300 },
+    handler: async (_ctx, q) => lookupRailwayPnr(q.pnr),
+  }),
+  getConfig: op({
+    schema: z.object({}),
+    access: "public",
+    handler: async () => {
+      const { fees, cancellation } = await getSettings();
+      return {
+        paymentMode: process.env.PAYMENT_MODE === "razorpay" ? "razorpay" : "demo",
+        demoPayments: process.env.PAYMENT_MODE !== "razorpay" && process.env.DEMO_PAYMENTS_ENABLED !== "false",
+        trainProvider: getTrainProvider().id,
+        busProvider: getBusProvider().id,
+        fees,
+        cancellation,
+        layouts: listLayouts().map((l) => ({ key: l.key, name: l.name })),
+      };
+    },
+  }),
+};
+
+// ───────────── Customer (signed in) ─────────────
+export const customerOps: OpMap = {
+  createUserProfile: op({
+    schema: z.object({ fullName: nameSchema.optional(), phone: phoneSchema.optional() }),
+    access: "user",
+    rate: { limit: 20, windowSec: 60 },
+    handler: (ctx, input) => ensureUserProfile(ctx, input),
+  }),
+  holdBusSeats: op({
+    schema: z.object({ busId: docId, date: dateSchema, seatIds: z.array(z.string().min(1).max(8)).min(1).max(10) }),
+    access: "user",
+    rate: { limit: 30, windowSec: 60 },
+    handler: (ctx, q) => getBusProvider().holdSeats({ ...q, uid: ctx.uid!, now: ctx.now }),
+  }),
+  releaseSeatHold: op({
+    schema: z.object({ holdId: z.string().min(8).max(64) }),
+    access: "user",
+    rate: { limit: 30, windowSec: 60 },
+    handler: async (ctx, q) => {
+      await releaseHold(q.holdId, ctx.uid, ctx.now);
+      return { ok: true };
+    },
+  }),
+  quoteBooking: op({
+    schema: z.discriminatedUnion("mode", [
+      z.object({ mode: z.literal("train"), trainId: docId, classCode: trainClassSchema, quota: z.enum(["GN", "TQ"]).optional(), from: stationCode, to: stationCode, passengers: z.array(z.object({ age: z.coerce.number().int().min(1).max(120) })).min(1).max(6), couponCode: couponCodeSchema.optional().nullable() }),
+      z.object({ mode: z.literal("bus"), busId: docId, seatIds: z.array(z.string().min(1).max(8)).min(1).max(10), couponCode: couponCodeSchema.optional().nullable() }),
+    ]),
+    access: "user",
+    rate: { limit: 60, windowSec: 60 },
+    handler: (ctx, q) => quoteBooking(ctx, q),
+  }),
+  validateCoupon: op({
+    schema: z.object({ code: couponCodeSchema, mode: z.enum(["train", "bus"]), trainId: docId.optional(), classCode: trainClassSchema.optional(), from: stationCode.optional(), to: stationCode.optional(), passengers: z.array(z.object({ age: z.number() })).optional(), busId: docId.optional(), seatIds: z.array(z.string()).optional() }),
+    access: "user",
+    rate: { limit: 20, windowSec: 60 },
+    handler: async (ctx, q) => {
+      const r = await quoteBooking(ctx, { ...q, couponCode: q.code });
+      return { valid: !!r.coupon?.ok, reason: r.coupon?.reason ?? null, discountPaise: r.coupon?.discountPaise ?? 0, fare: r.fare };
+    },
+  }),
+  createBooking: op({
+    schema: bookingInputSchema,
+    access: "user",
+    rate: { limit: 15, windowSec: 60 },
+    handler: (ctx, input) => createBooking(ctx, input),
+  }),
+  quoteCancellation: op({
+    schema: z.object({ bookingId: docId }),
+    access: "user",
+    handler: (ctx, q) => quoteCancellation(ctx, q.bookingId),
+  }),
+  cancelBooking: op({
+    schema: z.object({ bookingId: docId, reason: z.string().trim().min(3, "Please give a reason").max(300) }),
+    access: "user",
+    rate: { limit: 10, windowSec: 60 },
+    handler: (ctx, q) => cancelBooking(ctx, q.bookingId, q.reason),
+  }),
+  checkRefundStatus: op({
+    schema: z.object({ refundId: docId }),
+    access: "user",
+    handler: (ctx, q) => checkRefundStatus(ctx, q.refundId),
+  }),
+  bootstrapSuperAdmin: op({
+    schema: z.object({}),
+    access: "user",
+    rate: { limit: 5, windowSec: 600 },
+    handler: (ctx) => bootstrapSuperAdmin(ctx),
+  }),
+  verifyAdminAccess: op({
+    schema: z.object({}),
+    access: "user",
+    handler: async (ctx) => ({ isAdmin: !!ctx.role, role: ctx.role }),
+  }),
+};
+
+// ───────────── Payments (signed in) ─────────────
+export const paymentOps: OpMap = {
+  createPaymentOrder: op({
+    schema: z.object({ bookingId: docId }),
+    access: "user",
+    rate: { limit: 20, windowSec: 60 },
+    handler: (ctx, q) => createPaymentOrder(ctx, q.bookingId),
+  }),
+  verifyPayment: op({
+    schema: z.object({ bookingId: docId, razorpayOrderId: z.string().min(5).max(64), razorpayPaymentId: z.string().min(5).max(64), razorpaySignature: z.string().min(10).max(256) }),
+    access: "user",
+    rate: { limit: 20, windowSec: 60 },
+    handler: (ctx, q) => verifyPayment(ctx, q),
+  }),
+  completeDemoPayment: op({
+    schema: z.object({ bookingId: docId, outcome: z.enum(["success", "failure"]) }),
+    access: "user",
+    rate: { limit: 20, windowSec: 60 },
+    handler: (ctx, q) => completeDemoPayment(ctx, q),
+  }),
+};
+
+// ───────────── Admin ─────────────
+export const adminOps: OpMap = {
+  getAdminAnalytics: op({ schema: z.object({}), access: ALL_ADMINS, handler: (ctx) => admin.getAnalytics(ctx.now) }),
+
+  upsertTrain: op({ schema: S.trainSchema, access: OPS, handler: (ctx, i) => admin.upsertTrain(ctx, i) }),
+  upsertBus: op({ schema: S.busSchema, access: OPS, handler: (ctx, i) => admin.upsertBus(ctx, i) }),
+  upsertOperator: op({ schema: S.operatorSchema, access: OPS, handler: (ctx, i) => admin.upsertOperator(ctx, i) }),
+  upsertRoute: op({ schema: S.routeSchema, access: OPS, handler: (ctx, i) => admin.upsertRoute(ctx, i) }),
+  setEntityActive: op({
+    schema: z.object({ collection: z.enum(["trains", "buses", "operators", "routes", "coupons", "announcements", "faqs"]), id: docId, active: z.boolean() }),
+    access: OPS,
+    handler: (ctx, i) => admin.setEntityActive(ctx, i),
+  }),
+  deleteEntity: op({
+    schema: z.object({ collection: z.enum(["trains", "buses", "routes", "operators", "announcements", "faqs"]), id: docId }),
+    access: OPS,
+    handler: (ctx, i) => admin.deleteEntity(ctx, i),
+  }),
+  manageSchedule: op({ schema: S.scheduleSchema, access: OPS, handler: (ctx, i) => admin.updateSchedule(ctx, i) }),
+  reportTrainDelay: op({
+    schema: z.object({ trainId: docId, startDate: dateSchema, delayMinutes: z.number().int().min(0).max(1440), fromStation: stationCode, note: z.string().trim().max(200).optional().nullable() }),
+    access: OPS,
+    handler: (ctx, i) => reportTrainDelay(ctx, i),
+  }),
+  reportBusDelay: op({
+    schema: z.object({ busId: docId, date: dateSchema, delayMinutes: z.number().int().min(0).max(1440), fromPointId: z.string().min(1).max(10), note: z.string().trim().max(200).optional().nullable() }),
+    access: OPS,
+    handler: (ctx, i) => reportBusDelay(ctx, i),
+  }),
+  listSchedules: op({
+    schema: z.object({ mode: z.enum(["train", "bus"]), entityId: docId, fromDate: dateSchema.optional(), days: z.number().int().min(1).max(180).optional() }),
+    access: ALL_ADMINS,
+    handler: async (_ctx, i) => ({ schedules: await admin.listSchedules(i) }),
+  }),
+  getSeatInventory: op({
+    schema: z.object({ busId: docId, date: dateSchema }),
+    access: ALL_ADMINS,
+    handler: (ctx, q) => getBusProvider().getSeatAvailability(q.busId, q.date, null, ctx.now),
+  }),
+  getTrainInventory: op({
+    schema: z.object({ trainId: docId, from: stationCode, to: stationCode, date: dateSchema }),
+    access: ALL_ADMINS,
+    handler: async (ctx, q) => ({ classes: await getTrainProvider().getAvailability(q.trainId, q, ctx.now) }),
+  }),
+
+  upsertCoupon: op({ schema: S.couponSchema, access: OPS, handler: (ctx, i) => admin.upsertCoupon(ctx, i) }),
+  upsertAnnouncement: op({ schema: S.announcementSchema, access: OPS, handler: (ctx, i) => admin.upsertAnnouncement(ctx, i) }),
+  upsertFaq: op({ schema: S.faqSchema, access: OPS, handler: (ctx, i) => admin.upsertFaq(ctx, i) }),
+  updatePublicSettings: op({ schema: S.publicSettingsSchema, access: OPS, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "public", i) }),
+  updateOperationsSettings: op({ schema: S.operationsSettingsSchema, access: SUPER, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "operations", i) }),
+  getOperationsSettings: op({ schema: z.object({}), access: ALL_ADMINS, handler: () => getSettings() }),
+
+  adminCancelBooking: op({
+    schema: z.object({ bookingId: docId, reason: z.string().trim().min(3).max(300) }),
+    access: OPS,
+    handler: (ctx, q) => cancelBooking(ctx, q.bookingId, q.reason, true),
+  }),
+  adminQuoteCancellation: op({ schema: z.object({ bookingId: docId }), access: ALL_ADMINS, handler: (ctx, q) => quoteCancellation(ctx, q.bookingId, true) }),
+  updateRefund: op({
+    schema: z.object({ refundId: docId, action: z.enum(["initiate", "sync", "mark_processing", "mark_successful", "mark_failed"]), note: z.string().max(300).optional() }),
+    access: OPS,
+    handler: (ctx, q) => adminRefundAction(ctx, q),
+  }),
+
+  setUserRole: op({
+    schema: z.object({ uid: z.string().max(128).optional(), email: z.string().email().optional(), role: z.enum(["super_admin", "ops_admin", "support"]).nullable() }),
+    access: SUPER,
+    handler: (ctx, i) => setUserRole(ctx, i as { uid?: string; email?: string; role: AdminRole | null }),
+  }),
+  setUserDisabled: op({
+    schema: z.object({ uid: z.string().min(1).max(128), disabled: z.boolean(), reason: z.string().trim().min(3).max(300) }),
+    access: OPS,
+    handler: (ctx, i) => setUserDisabled(ctx, i),
+  }),
+  updateSupportTicket: op({ schema: S.supportTicketUpdateSchema, access: ALL_ADMINS, handler: (ctx, i) => admin.updateSupportTicket(ctx, i) }),
+
+  seedDemoCatalog: op({
+    schema: z.object({ confirm: z.literal("LOAD_DEMO_INVENTORY") }),
+    access: SUPER,
+    handler: async (ctx) => {
+      if (process.env.ALLOW_DEMO_SEED === "false") fail("failed-precondition", "Demo seeding is disabled in this environment.");
+      const counts = await seedDemoCatalog(db());
+      await writeAuditAsync(ctx, { action: "demo.seed", entityType: "catalog", entityId: "demo", after: counts });
+      return { inserted: counts };
+    },
+  }),
+};

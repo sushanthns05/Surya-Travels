@@ -1,0 +1,18 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "surya-travels",
+      "runtime": "nodejs22",
+      "ignore": ["node_modules", ".git", "firebase-debug.log", "firebase-debug.*.log", "*.local", "src", "**/*.test.ts"]
+    }
+  ],
+  "emulators": {
+    "auth": { "port": 9099 },
+    "functions": { "port": 5001 },
+    "hub": { "port": 4401 },
+    "logging": { "port": 4501 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
+  }
+}

@@ -1,0 +1,278 @@
+import { AggregateField, FieldValue, type DocumentData } from "firebase-admin/firestore";
+import type { z } from "zod";
+import { db } from "../lib/firebase";
+import { fail } from "../lib/errors";
+import type { CallContext } from "../lib/context";
+import { writeAudit, writeAuditAsync } from "../lib/audit";
+import { clearSettingsCache } from "../lib/settings";
+import { todayIST, addDays, type Train } from "../shared";
+import { scheduleId } from "../trains/service";
+import { busInventoryId } from "../buses/service";
+import type {
+  announcementSchema,
+  busSchema,
+  couponSchema,
+  faqSchema,
+  operatorSchema,
+  routeSchema,
+  scheduleSchema,
+  supportTicketUpdateSchema,
+  trainSchema,
+} from "./schemas";
+import { createNotification } from "../notifications/service";
+
+function slugify(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "item";
+}
+
+/** Generic audited upsert. Returns the document id. */
+async function auditedUpsert(ctx: CallContext, collection: string, id: string, data: DocumentData, entityType: string): Promise<string> {
+  const ref = db().collection(collection).doc(id);
+  await db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const before = snap.exists ? snap.data() : null;
+    tx.set(ref, { ...data, updatedAt: FieldValue.serverTimestamp(), updatedBy: ctx.uid, ...(snap.exists ? {} : { createdAt: FieldValue.serverTimestamp(), createdBy: ctx.uid }) }, { merge: false });
+    writeAudit(ctx, { action: `${entityType}.${snap.exists ? "update" : "create"}`, entityType, entityId: id, before, after: data }, tx);
+  });
+  return id;
+}
+
+async function auditedPatch(ctx: CallContext, collection: string, id: string, patch: DocumentData, entityType: string, action: string): Promise<void> {
+  const ref = db().collection(collection).doc(id);
+  await db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail("not-found", `${entityType} not found.`);
+    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, snap.data()?.[k] ?? null]));
+    tx.update(ref, { ...patch, updatedAt: FieldValue.serverTimestamp(), updatedBy: ctx.uid });
+    writeAudit(ctx, { action, entityType, entityId: id, before, after: patch }, tx);
+  });
+}
+
+// ───────────── Trains ─────────────
+
+export async function upsertTrain(ctx: CallContext, input: z.infer<typeof trainSchema>) {
+  const id = input.id ?? `train-${input.number}`;
+  const existing = await db().collection("trains").doc(id).get();
+  const dup = await db().collection("trains").where("number", "==", input.number).limit(2).get();
+  if (dup.docs.some((d) => d.id !== id)) fail("already-exists", `Train number ${input.number} already exists.`);
+  const data: Omit<Train, "id"> = {
+    number: input.number,
+    name: input.name,
+    type: input.type,
+    stops: input.stops,
+    stationCodes: input.stops.map((s) => s.code),
+    runningDays: [...new Set(input.runningDays)].sort(),
+    classes: input.classes,
+    active: input.active,
+    isDemo: existing.exists ? Boolean(existing.data()?.isDemo) : false,
+    provider: existing.exists ? (existing.data()?.provider ?? "surya") : "surya",
+    routeId: input.routeId ?? null,
+  };
+  return { id: await auditedUpsert(ctx, "trains", id, data, "train") };
+}
+
+export async function setEntityActive(ctx: CallContext, input: { collection: "trains" | "buses" | "operators" | "routes" | "coupons" | "announcements" | "faqs"; id: string; active: boolean }) {
+  await auditedPatch(ctx, input.collection, input.id, { active: input.active }, input.collection.replace(/s$/, ""), `${input.collection.replace(/s$/, "")}.${input.active ? "enable" : "disable"}`);
+  return { ok: true };
+}
+
+/** Hard delete only when nothing references the entity; otherwise it must be deactivated. */
+export async function deleteEntity(ctx: CallContext, input: { collection: "trains" | "buses" | "routes" | "operators" | "announcements" | "faqs"; id: string }) {
+  const ref = db().collection(input.collection).doc(input.id);
+  const snap = await ref.get();
+  if (!snap.exists) fail("not-found", "Not found.");
+  if (input.collection === "trains" || input.collection === "buses") {
+    const field = input.collection === "trains" ? "journey.trainId" : "journey.busId";
+    const used = await db().collection("bookings").where(field, "==", input.id).limit(1).get();
+    if (!used.empty) fail("failed-precondition", "This entry has bookings. Deactivate it instead of deleting it.");
+  }
+  if (input.collection === "operators") {
+    const used = await db().collection("buses").where("operatorId", "==", input.id).limit(1).get();
+    if (!used.empty) fail("failed-precondition", "This operator still has buses. Remove or reassign them first.");
+  }
+  await ref.delete();
+  await writeAuditAsync(ctx, { action: `${input.collection.replace(/s$/, "")}.delete`, entityType: input.collection, entityId: input.id, before: snap.data() });
+  return { ok: true };
+}
+
+// ───────────── Buses / operators / routes ─────────────
+
+export async function upsertBus(ctx: CallContext, input: z.infer<typeof busSchema>) {
+  const op = await db().collection("operators").doc(input.operatorId).get();
+  if (!op.exists) fail("invalid-argument", "Select a valid bus operator.");
+  const id = input.id ?? `bus-${input.fromCityId}-${input.toCityId}-${input.departureTime.replace(":", "")}-${slugify(input.fleetNo)}`;
+  const existing = await db().collection("buses").doc(id).get();
+  const data = {
+    ...input,
+    id: undefined,
+    operatorName: op.data()!.name as string,
+    isDemo: existing.exists ? Boolean(existing.data()?.isDemo) : false,
+    provider: existing.exists ? (existing.data()?.provider ?? "surya") : "surya",
+    rating: existing.exists ? (existing.data()?.rating ?? null) : null,
+    runningDays: [...new Set(input.runningDays)].sort(),
+  };
+  return { id: await auditedUpsert(ctx, "buses", id, data, "bus") };
+}
+
+export async function upsertOperator(ctx: CallContext, input: z.infer<typeof operatorSchema>) {
+  const id = input.id ?? `op-${slugify(input.name)}`;
+  const existing = await db().collection("operators").doc(id).get();
+  return { id: await auditedUpsert(ctx, "operators", id, { ...input, id: undefined, isDemo: existing.exists ? Boolean(existing.data()?.isDemo) : false }, "operator") };
+}
+
+export async function upsertRoute(ctx: CallContext, input: z.infer<typeof routeSchema>) {
+  const id = input.id ?? `route-${input.mode}-${slugify(input.source)}-${slugify(input.destination)}`;
+  const existing = await db().collection("routes").doc(id).get();
+  return { id: await auditedUpsert(ctx, "routes", id, { ...input, id: undefined, isDemo: existing.exists ? Boolean(existing.data()?.isDemo) : false }, "route") };
+}
+
+// ───────────── Schedules & inventory ─────────────
+
+export async function updateSchedule(ctx: CallContext, input: z.infer<typeof scheduleSchema>) {
+  const coll = input.mode === "train" ? "trains" : "buses";
+  const entity = await db().collection(coll).doc(input.entityId).get();
+  if (!entity.exists) fail("not-found", `${input.mode === "train" ? "Train" : "Bus"} not found.`);
+  const id = scheduleId(input.mode, input.entityId, input.date);
+  const ref = db().collection("schedules").doc(id);
+  await db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const invRefs =
+      input.mode === "train" && input.capacity
+        ? Object.keys(input.capacity).map((cls) => db().collection("trainInventory").doc(`${input.entityId}_${input.date}_${cls}`))
+        : [];
+    const invSnaps = await Promise.all(invRefs.map((r) => tx.get(r)));
+    const data = { mode: input.mode, entityId: input.entityId, date: input.date, bookingOpen: input.bookingOpen, cancelled: input.cancelled, note: input.note ?? null, updatedAt: FieldValue.serverTimestamp(), updatedBy: ctx.uid };
+    tx.set(ref, data, { merge: true });
+    invRefs.forEach((r, i) => {
+      const cls = r.id.split("_").pop()!;
+      const capacity = input.capacity![cls as keyof typeof input.capacity]!;
+      const cur = invSnaps[i].data();
+      if (cur && capacity < (cur.booked ?? 0)) fail("failed-precondition", `Capacity for ${cls} cannot be lower than berths already booked (${cur.booked}).`);
+      tx.set(r, { trainId: input.entityId, startDate: input.date, classCode: cls, capacity, ...(cur ? {} : { booked: 0, rac: 0, wl: 0, nextBerthSeq: 0 }), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    });
+    if (input.mode === "bus") {
+      tx.set(db().collection("busInventory").doc(busInventoryId(input.entityId, input.date)), { busId: input.entityId, date: input.date, bookingOpen: input.bookingOpen && !input.cancelled }, { merge: true });
+    }
+    writeAudit(ctx, { action: "schedule.update", entityType: "schedule", entityId: id, before: snap.data() ?? null, after: { ...data, updatedAt: undefined, capacity: input.capacity ?? null } }, tx);
+  });
+  return { id };
+}
+
+export async function listSchedules(input: { mode: "train" | "bus"; entityId: string; fromDate?: string; days?: number }) {
+  const from = input.fromDate ?? todayIST();
+  const to = addDays(from, input.days ?? 30);
+  const snap = await db().collection("schedules").where("entityId", "==", input.entityId).get();
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as { mode: string; date: string }) }))
+    .filter((s) => s.mode === input.mode && s.date >= from && s.date <= to);
+}
+
+// ───────────── Coupons & content ─────────────
+
+export async function upsertCoupon(ctx: CallContext, input: z.infer<typeof couponSchema>) {
+  const existing = await db().collection("coupons").doc(input.code).get();
+  const data = { ...input, usedCount: existing.exists ? (existing.data()?.usedCount ?? 0) : 0, isDemo: existing.exists ? Boolean(existing.data()?.isDemo) : false };
+  return { id: await auditedUpsert(ctx, "coupons", input.code, data, "coupon") };
+}
+
+export async function upsertAnnouncement(ctx: CallContext, input: z.infer<typeof announcementSchema>) {
+  const id = input.id ?? db().collection("announcements").doc().id;
+  return { id: await auditedUpsert(ctx, "announcements", id, { ...input, id: undefined }, "announcement") };
+}
+
+export async function upsertFaq(ctx: CallContext, input: z.infer<typeof faqSchema>) {
+  const id = input.id ?? db().collection("faqs").doc().id;
+  return { id: await auditedUpsert(ctx, "faqs", id, { ...input, id: undefined }, "faq") };
+}
+
+export async function updateSettingsDoc(ctx: CallContext, docId: "public" | "operations", data: DocumentData) {
+  await auditedUpsert(ctx, "appSettings", docId, data, "settings");
+  if (docId === "operations") clearSettingsCache();
+  return { ok: true };
+}
+
+export async function updateSupportTicket(ctx: CallContext, input: z.infer<typeof supportTicketUpdateSchema>) {
+  const ref = db().collection("supportTickets").doc(input.ticketId);
+  const snap = await ref.get();
+  if (!snap.exists) fail("not-found", "Ticket not found.");
+  const patch: DocumentData = { status: input.status, updatedAt: FieldValue.serverTimestamp() };
+  if (input.reply) patch.replies = FieldValue.arrayUnion({ by: "support", byUid: ctx.uid, message: input.reply, at: Date.now() });
+  await ref.update(patch);
+  await writeAuditAsync(ctx, { action: "support.update", entityType: "supportTicket", entityId: input.ticketId, before: { status: snap.data()!.status }, after: { status: input.status, replied: !!input.reply } });
+  if (input.reply) await createNotification(snap.data()!.uid, { type: "ANNOUNCEMENT", title: "Support replied to your request", body: input.reply.slice(0, 200) });
+  return { ok: true };
+}
+
+// ───────────── Analytics ─────────────
+
+export async function getAnalytics(now: number) {
+  const bookings = db().collection("bookings");
+  const today = todayIST(now);
+  const since = now - 30 * 86400000;
+  const [users, total, train, bus, confirmed, cancelled, pending, refundsPending, recent, paidAgg, demoPaidAgg] = await Promise.all([
+    db().collection("users").count().get(),
+    bookings.count().get(),
+    bookings.where("mode", "==", "train").count().get(),
+    bookings.where("mode", "==", "bus").count().get(),
+    bookings.where("status", "==", "CONFIRMED").count().get(),
+    bookings.where("status", "==", "CANCELLED").count().get(),
+    bookings.where("status", "==", "PENDING_PAYMENT").count().get(),
+    db().collection("refunds").where("status", "in", ["PENDING", "PROCESSING"]).count().get(),
+    bookings.where("expiresAt", ">=", since).select("mode", "status", "paymentStatus", "fare.totalPaise", "isDemo", "expiresAt", "journey.departureEpoch", "journey.arrivalEpoch").get(),
+    db().collection("payments").where("status", "==", "CAPTURED").where("isDemo", "==", false).aggregate({ sum: AggregateField.sum("amountPaise") }).get(),
+    db().collection("payments").where("status", "==", "CAPTURED").where("isDemo", "==", true).aggregate({ sum: AggregateField.sum("amountPaise") }).get(),
+  ]);
+
+  const days: Record<string, { date: string; train: number; bus: number; revenuePaise: number; demoRevenuePaise: number }> = {};
+  for (let i = 29; i >= 0; i--) {
+    const d = todayIST(now - i * 86400000);
+    days[d] = { date: d, train: 0, bus: 0, revenuePaise: 0, demoRevenuePaise: 0 };
+  }
+  let todays = 0;
+  let upcoming = 0;
+  let completed = 0;
+  for (const doc of recent.docs) {
+    const b = doc.data();
+    const created = doc.createTime.toMillis();
+    const d = todayIST(created);
+    if (d === today) todays++;
+    if (b.status === "CONFIRMED") {
+      if ((b.journey?.departureEpoch ?? 0) > now) upcoming++;
+      else if ((b.journey?.arrivalEpoch ?? 0) < now) completed++;
+    }
+    if (!days[d]) continue;
+    days[d][b.mode as "train" | "bus"]++;
+    if (b.paymentStatus === "PAID" || b.paymentStatus === "REFUND_PENDING" || b.paymentStatus === "PARTIALLY_REFUNDED" || b.status === "CONFIRMED") {
+      if (b.isDemo) days[d].demoRevenuePaise += b.fare?.totalPaise ?? 0;
+      else days[d].revenuePaise += b.fare?.totalPaise ?? 0;
+    }
+  }
+  // Inventory utilisation for upcoming bus trips with any activity.
+  const inv = await db().collection("busInventory").where("date", ">=", today).limit(200).get();
+  let bookedSeats = 0;
+  let trips = 0;
+  for (const d of inv.docs) {
+    trips++;
+    bookedSeats += Object.keys(d.data().booked ?? {}).length;
+  }
+  return {
+    totals: {
+      users: users.data().count,
+      bookings: total.data().count,
+      trainBookings: train.data().count,
+      busBookings: bus.data().count,
+      confirmed: confirmed.data().count,
+      cancelled: cancelled.data().count,
+      pendingPayments: pending.data().count,
+      refundsPending: refundsPending.data().count,
+      todaysBookings: todays,
+      upcomingJourneys: upcoming,
+      completedJourneys: completed,
+      verifiedRevenuePaise: paidAgg.data().sum ?? 0,
+      demoRevenuePaise: demoPaidAgg.data().sum ?? 0,
+    },
+    utilization: { activeBusTrips: trips, bookedSeats },
+    daily: Object.values(days),
+    note: "Revenue counts only payments verified server-side. Demo payments are reported separately and involve no money.",
+  };
+}

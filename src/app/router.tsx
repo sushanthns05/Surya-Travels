@@ -1,0 +1,65 @@
+import { lazy, Suspense, type ReactNode } from "react";
+import { createBrowserRouter, Navigate } from "react-router";
+import { Layout } from "./Layout";
+import { RequireAdmin, RequireAuth } from "@/routes/guards";
+import { Spinner } from "@/components/common/ui";
+import { HomePage } from "@/pages/home/HomePage";
+import { TrainSearchPage } from "@/pages/trains/TrainSearchPage";
+import { TrainDetailsPage } from "@/pages/trains/TrainDetailsPage";
+import { BusStatusLookupPage, TrainRunningPage, TrainStatusLookupPage } from "@/pages/trains/TrainStatusPages";
+import { BusSearchPage } from "@/pages/buses/BusSearchPage";
+import { BusSeatsPage } from "@/pages/buses/BusSeatsPage";
+import { CheckoutPage } from "@/pages/checkout/CheckoutPage";
+import { PaymentPage } from "@/pages/checkout/PaymentPage";
+import { ConfirmationPage } from "@/pages/checkout/ConfirmationPage";
+import { AccountPage } from "@/pages/account/AccountPage";
+import { ForgotPasswordPage, LoginPage, RegisterPage } from "@/pages/auth/AuthPages";
+import { HelpPage, ModeLandingPage, NotFoundPage, PnrStatusPage, PolicyPage } from "@/pages/info/InfoPages";
+
+// The admin console is code-split so customers never download it.
+const AdminApp = lazy(() => import("@/pages/admin/AdminApp"));
+const AdminAccessPage = lazy(() => import("@/pages/admin/AdminAccessPage"));
+const lazyEl = (node: ReactNode) => <Suspense fallback={<Spinner className="py-24" />}>{node}</Suspense>;
+
+export const router = createBrowserRouter([
+  {
+    element: <Layout />,
+    children: [
+      { path: "/", element: <HomePage /> },
+      { path: "/trains", element: <ModeLandingPage mode="train" /> },
+      { path: "/trains/search", element: <TrainSearchPage /> },
+      { path: "/trains/:trainId", element: <TrainDetailsPage /> },
+      { path: "/trains/:trainId/running", element: <TrainRunningPage mode="train" key="train" /> },
+      { path: "/train-status", element: <TrainStatusLookupPage /> },
+      { path: "/bus-status", element: <BusStatusLookupPage /> },
+      { path: "/buses/:busId/running", element: <TrainRunningPage mode="bus" key="bus" /> },
+      { path: "/buses", element: <ModeLandingPage mode="bus" /> },
+      { path: "/buses/search", element: <BusSearchPage /> },
+      { path: "/buses/:busId/seats", element: <BusSeatsPage /> },
+      { path: "/pnr-status", element: <PnrStatusPage /> },
+      { path: "/help", element: <HelpPage /> },
+      { path: "/policies/:policy", element: <PolicyPage /> },
+      { path: "/login", element: <LoginPage /> },
+      { path: "/register", element: <RegisterPage /> },
+      { path: "/forgot-password", element: <ForgotPasswordPage /> },
+      {
+        element: <RequireAuth />,
+        children: [
+          { path: "/checkout/:bookingType", element: <CheckoutPage /> },
+          { path: "/payment/:bookingId", element: <PaymentPage /> },
+          { path: "/booking/confirmation/:bookingId", element: <ConfirmationPage /> },
+          { path: "/account", element: <AccountPage /> },
+          { path: "/account/:tab", element: <AccountPage /> },
+          { path: "/admin/access", element: lazyEl(<AdminAccessPage />) },
+        ],
+      },
+      { path: "/my-bookings", element: <Navigate to="/account/bookings" replace /> },
+      { path: "*", element: <NotFoundPage /> },
+    ],
+  },
+  {
+    path: "/admin",
+    element: <RequireAdmin />,
+    children: [{ path: "*", element: lazyEl(<AdminApp />) }, { index: true, element: lazyEl(<AdminApp />) }],
+  },
+]);

@@ -1,0 +1,52 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-navy-950: #0c1a2e;
+  --color-navy-900: #142b4a;
+  --color-navy-800: #1c3a61;
+  --color-navy-700: #26497a;
+  --color-navy-50: #eef2f8;
+  --color-royal-700: #1d4ed8;
+  --color-royal-600: #2563eb;
+  --color-royal-500: #3b82f6;
+  --color-royal-50: #eff4ff;
+  --color-sun-600: #d97706;
+  --color-sun-500: #f59e0b;
+  --color-sun-400: #fbbf24;
+  --color-sun-50: #fff8eb;
+  --color-canvas: #f7f8fa;
+  --color-ink: #202938;
+  --color-muted: #667085;
+  --color-line: #e4e7ec;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.06);
+  --shadow-raised: 0 4px 16px rgba(16, 24, 40, 0.08), 0 2px 4px rgba(16, 24, 40, 0.04);
+}
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-canvas text-ink font-sans antialiased; }
+  :focus-visible { outline: 2px solid var(--color-royal-600); outline-offset: 2px; }
+  h1, h2, h3 { @apply text-ink tracking-tight; }
+}
+
+@layer components {
+  .container-page { @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8; }
+  .card { @apply rounded-xl border border-line bg-white shadow-[var(--shadow-card)]; }
+  .label { @apply mb-1 block text-sm font-medium text-ink; }
+  .input {
+    @apply block w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm text-ink placeholder:text-muted/70
+      focus:border-royal-600 focus:ring-2 focus:ring-royal-600/20 focus:outline-none disabled:bg-canvas disabled:text-muted;
+  }
+  .input-error { @apply border-red-500 focus:border-red-500 focus:ring-red-500/20; }
+  .table-base { @apply w-full text-left text-sm; }
+  .table-base th { @apply bg-canvas px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted; }
+  .table-base td { @apply border-t border-line px-3 py-3 align-top; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
+  .print-area { box-shadow: none !important; border: none !important; }
+}

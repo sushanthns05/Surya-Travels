@@ -1,0 +1,170 @@
+import { useEffect, useState } from "react";
+import { collection, doc, getDoc, orderBy, query, where, type QueryConstraint } from "firebase/firestore";
+import { Download, Eye, Search } from "lucide-react";
+import { Alert, Button, DemoBadge, Modal, Money, PageHeader, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
+import { db } from "@/firebase/config";
+import { adminApi, errorMessage } from "@/services/api";
+import type { Booking } from "@/services/bookings";
+import { bookingTitle, downloadText, GENDER_LABEL, toCsv } from "@/utils/bookingText";
+import { formatDateIST, formatDateTimeIST, formatINR } from "@shared";
+import { useCanEdit } from "./AdminApp";
+import { AdminSection, LoadMore, TableWrap, tsToMillis, usePagedQuery } from "./adminCommon";
+
+const STATUSES = ["", "PENDING_PAYMENT", "CONFIRMED", "CANCELLED", "EXPIRED", "FAILED"];
+
+export function AdminBookings() {
+  const [mode, setMode] = useState("");
+  const [status, setStatus] = useState("");
+  const [search, setSearch] = useState("");
+  const [ref, setRef] = useState("");
+  const [sortAsc, setSortAsc] = useState(false);
+  const [viewing, setViewing] = useState<string | null>(null);
+
+  const list = usePagedQuery<Omit<Booking, "id">>(
+    () => {
+      const c: QueryConstraint[] = [];
+      if (ref) return query(collection(db, "bookings"), where("reference", "==", ref));
+      if (mode) c.push(where("mode", "==", mode));
+      if (status) c.push(where("status", "==", status));
+      c.push(orderBy("createdAt", sortAsc ? "asc" : "desc"));
+      return query(collection(db, "bookings"), ...c);
+    },
+    [mode, status, ref, sortAsc],
+    25,
+  );
+
+  const exportCsv = () => {
+    const rows = list.items.map((b) => ({
+      reference: b.reference,
+      createdAt: tsToMillis(b.createdAt) ? new Date(tsToMillis(b.createdAt)!).toISOString() : "",
+      customerEmail: b.contact.email,
+      mode: b.mode,
+      journey: bookingTitle(b),
+      journeyDate: b.journey.journeyDate,
+      passengers: b.passengers.length,
+      status: b.status,
+      paymentStatus: b.paymentStatus,
+      amountINR: (b.fare.totalPaise / 100).toFixed(2),
+      demo: b.isDemo ? "yes" : "no",
+    }));
+    downloadText(`surya-bookings-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(rows));
+  };
+
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Bookings" subtitle="All customer bookings. Test-payment and demo bookings are marked and never involve real money." actions={<Button variant="outline" icon={<Download className="size-4" />} onClick={exportCsv} disabled={!list.items.length}>Export CSV ({list.items.length})</Button>} />
+      <div className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_10rem_12rem_10rem]">
+        <form onSubmit={(e) => { e.preventDefault(); setRef(search.trim().toUpperCase()); }} className="flex items-end gap-2">
+          <TextInput label="Booking reference" placeholder="STB-XXXXXXXX" value={search} onChange={(e) => { setSearch(e.target.value); if (!e.target.value) setRef(""); }} />
+          <Button type="submit" variant="outline" icon={<Search className="size-4" />} aria-label="Search by reference" />
+        </form>
+        <label className="text-sm"><span className="label">Transport</span><select className="input" value={mode} onChange={(e) => setMode(e.target.value)} disabled={!!ref}><option value="">All</option><option value="train">Train</option><option value="bus">Bus</option></select></label>
+        <label className="text-sm"><span className="label">Status</span><select className="input" value={status} onChange={(e) => setStatus(e.target.value)} disabled={!!ref}>{STATUSES.map((s) => <option key={s} value={s}>{s ? s.replace(/_/g, " ") : "All"}</option>)}</select></label>
+        <label className="text-sm"><span className="label">Sort</span><select className="input" value={sortAsc ? "asc" : "desc"} onChange={(e) => setSortAsc(e.target.value === "asc")} disabled={!!ref}><option value="desc">Newest first</option><option value="asc">Oldest first</option></select></label>
+      </div>
+      <AdminSection title="Results">
+        {list.error ? <div className="p-4"><Alert kind="error">{list.error}</Alert></div> : list.loading && !list.items.length ? <Spinner /> : !list.items.length ? <p className="p-6 text-center text-sm text-muted">No bookings match these filters.</p> : (
+          <>
+            <TableWrap>
+              <table className="table-base min-w-[64rem]">
+                <thead><tr><th>Reference</th><th>Customer</th><th>Type</th><th>Journey</th><th>Booked on</th><th>Payment</th><th>Status</th><th className="text-right">Amount</th><th /></tr></thead>
+                <tbody>
+                  {list.items.map((b) => (
+                    <tr key={b.id}>
+                      <td className="font-mono text-xs font-semibold">{b.reference} {b.isDemo && <DemoBadge />}</td>
+                      <td className="max-w-[12rem] truncate text-xs">{b.contact.email}</td>
+                      <td className="capitalize">{b.mode}</td>
+                      <td className="max-w-[16rem] text-xs"><p className="truncate">{bookingTitle(b)}</p><p className="text-muted">{formatDateIST(b.journey.journeyDate)}</p></td>
+                      <td className="whitespace-nowrap text-xs">{tsToMillis(b.createdAt) ? formatDateTimeIST(tsToMillis(b.createdAt)!) : "—"}</td>
+                      <td><StatusBadge status={b.paymentStatus} /></td>
+                      <td><StatusBadge status={b.status} /></td>
+                      <td className="text-right"><Money paise={b.fare.totalPaise} /></td>
+                      <td><Button size="sm" variant="ghost" icon={<Eye className="size-4" />} onClick={() => setViewing(b.id)}>View</Button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
+            <LoadMore hasMore={list.hasMore} loading={list.loading} onClick={() => void list.loadMore()} />
+          </>
+        )}
+      </AdminSection>
+      {viewing && <BookingDetails id={viewing} onClose={() => setViewing(null)} onChanged={() => void list.reload()} />}
+    </div>
+  );
+}
+
+interface Quote { allowed: boolean; reason?: string; refundPaise: number; refundPercent?: number; totalPaidPaise?: number }
+
+export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+  const canEdit = useCanEdit();
+  const [b, setB] = useState<Booking | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+
+  const load = () =>
+    getDoc(doc(db, "bookings", id))
+      .then((s) => setB(s.exists() ? ({ id: s.id, ...(s.data() as Omit<Booking, "id">) }) : null))
+      .catch((e) => setError(errorMessage(e)));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(); }, [id]);
+
+  const review = async () => {
+    setError(null);
+    try { setQuote(await adminApi<Quote>("adminQuoteCancellation", { bookingId: id })); } catch (e) { setError(errorMessage(e)); }
+  };
+  const cancel = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await adminApi<{ refundPaise: number }>("adminCancelBooking", { bookingId: id, reason });
+      setDone(`Booking cancelled. Refund of ${formatINR(r.refundPaise)} recorded as PENDING — process it under Refunds.`);
+      setQuote(null);
+      await load();
+      onChanged();
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal open size="lg" onClose={onClose} title={b ? `Booking ${b.reference}` : "Booking"}>
+      {!b ? (error ? <Alert kind="error">{error}</Alert> : <Spinner />) : (
+        <div className="space-y-4 text-sm">
+          <div className="flex flex-wrap gap-2"><StatusBadge status={b.status} /><StatusBadge status={b.paymentStatus} />{b.isDemo && <DemoBadge label="Demo booking" />}{b.refund && <StatusBadge status={b.refund.status} label={`Refund ${b.refund.status}`} />}</div>
+          <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
+            <div><dt className="text-xs text-muted">Journey</dt><dd>{bookingTitle(b)}</dd></div>
+            <div><dt className="text-xs text-muted">Date</dt><dd>{formatDateIST(b.journey.journeyDate)} · departs {b.journey.departure}</dd></div>
+            <div><dt className="text-xs text-muted">Customer contact</dt><dd>{b.contact.email} · {b.contact.phone}</dd></div>
+            <div><dt className="text-xs text-muted">Customer UID</dt><dd className="truncate font-mono text-xs">{b.uid}</dd></div>
+            <div><dt className="text-xs text-muted">Provider reference</dt><dd className="font-mono text-xs">{b.providerRef ?? "—"}</dd></div>
+            <div><dt className="text-xs text-muted">Payment</dt><dd>{b.payment ? `${b.payment.provider} · ${b.payment.paymentId}` : "—"}</dd></div>
+          </dl>
+          <table className="table-base">
+            <thead><tr><th>#</th><th>Name</th><th>Age</th><th>Gender</th><th>{b.mode === "bus" ? "Seat" : "Allocation"}</th></tr></thead>
+            <tbody>{b.passengers.map((p, i) => <tr key={i}><td>{i + 1}</td><td>{p.name}</td><td>{p.age}</td><td>{GENDER_LABEL[p.gender]}</td><td>{b.mode === "bus" ? p.seatId : p.allocation?.label ?? "—"}</td></tr>)}</tbody>
+          </table>
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-canvas p-3 text-xs sm:grid-cols-4">
+            <span>Base <Money paise={b.fare.basePaise} /></span><span>Fees <Money paise={b.fare.convenienceFeePaise + b.fare.taxPaise} /></span><span>Discount −<Money paise={b.fare.discountPaise} /></span><b>Total <Money paise={b.fare.totalPaise} /></b>
+          </div>
+          {b.cancellation && <Alert kind="info" title="Cancellation">{formatDateTimeIST(b.cancellation.at)} by {b.cancellation.byRole}: {b.cancellation.reason}. Refund {formatINR(b.cancellation.refundPaise)} ({b.cancellation.refundPercent}%).</Alert>}
+          {done && <Alert kind="success">{done}</Alert>}
+          {error && <Alert kind="error">{error}</Alert>}
+          {canEdit && (b.status === "CONFIRMED" || b.status === "PENDING_PAYMENT") && (
+            <div className="rounded-lg border border-line p-3">
+              <h3 className="font-semibold">Cancellation review</h3>
+              {!quote ? <Button className="mt-2" size="sm" variant="outline" onClick={review}>Review cancellation</Button> : (
+                <div className="mt-2 space-y-2">
+                  <p>{quote.allowed ? <>Refund per policy: <b>{formatINR(quote.refundPaise)}</b> ({quote.refundPercent}% of fare). Convenience fee and taxes are non-refundable.</> : <>Policy: {quote.reason}</>}</p>
+                  <TextInput label="Reason (shared with customer and audited)" value={reason} onChange={(e) => setReason(e.target.value)} />
+                  <Button size="sm" variant="danger" loading={busy} disabled={reason.trim().length < 3} onClick={cancel}>Cancel booking</Button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}

@@ -1,0 +1,208 @@
+import { Link } from "react-router";
+import { ArrowRight, BadgeCheck, Bus, CircleHelp, Clock, CreditCard, Headphones, LockKeyhole, MapPinned, Search, ShieldCheck, Ticket, Train, Armchair, Smartphone } from "lucide-react";
+import { SearchWidget } from "@/components/booking/SearchWidget";
+import { useAsync } from "@/hooks/useAsync";
+import { getFaqs, getPublicSettings } from "@/services/content";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { addDays, getCity, getStation, todayIST } from "@shared";
+import { Spinner } from "@/components/common/ui";
+
+const POPULAR_TRAINS = [
+  ["SBC", "MYS"],
+  ["SBC", "MAS"],
+  ["SBC", "KCG"],
+  ["CSMT", "PUNE"],
+  ["SC", "BZA"],
+  ["MAS", "CBE"],
+  ["SBC", "ERS"],
+  ["NDLS", "CSMT"],
+] as const;
+
+const POPULAR_BUSES = [
+  ["bengaluru", "mysuru"],
+  ["bengaluru", "chennai"],
+  ["bengaluru", "hyderabad"],
+  ["bengaluru", "mangaluru"],
+  ["mumbai", "pune"],
+  ["hyderabad", "vijayawada"],
+  ["bengaluru", "kochi"],
+  ["delhi", "jaipur"],
+] as const;
+
+export function HomePage() {
+  useDocumentTitle("");
+  const tomorrow = addDays(todayIST(), 1);
+  return (
+    <>
+      <section className="relative bg-navy-900">
+        <div className="absolute inset-x-0 bottom-0 h-24 bg-canvas" aria-hidden />
+        <div className="container-page relative pb-6 pt-10 sm:pt-14">
+          <div className="max-w-2xl text-white">
+            <p className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/90">
+              <span className="size-1.5 rounded-full bg-sun-400" aria-hidden /> Trains and buses across India, in one place
+            </p>
+            <h1 className="text-3xl font-bold leading-tight text-white sm:text-[2.6rem]">Where would you like to travel?</h1>
+            <p className="mt-3 text-base text-white/75 sm:text-lg">Discover, compare and book your next journey with Surya Travels.</p>
+          </div>
+          <div className="mt-8">
+            <SearchWidget />
+          </div>
+        </div>
+      </section>
+
+      <section className="container-page mt-10 grid gap-6 lg:grid-cols-2">
+        <RouteList title="Popular train routes" icon={<Train className="size-5" />}>
+          {POPULAR_TRAINS.map(([f, t]) => (
+            <RouteLink key={f + t} href={`/trains/search?from=${f}&to=${t}&date=${tomorrow}`} from={getStation(f)?.city ?? f} to={getStation(t)?.city ?? t} sub={`${f} → ${t}`} />
+          ))}
+        </RouteList>
+        <RouteList title="Popular bus routes" icon={<Bus className="size-5" />}>
+          {POPULAR_BUSES.map(([f, t]) => (
+            <RouteLink key={f + t} href={`/buses/search?from=${f}&to=${t}&date=${tomorrow}&pax=1`} from={getCity(f)?.name ?? f} to={getCity(t)?.name ?? t} sub="AC & non-AC · sleeper & seater" />
+          ))}
+        </RouteList>
+      </section>
+
+      <section className="container-page mt-16">
+        <SectionTitle eyebrow="Why Surya Travels" title="Built around a booking you can trust" />
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Feature icon={<Search />} title="Trains and buses together">Compare rail and road options for the same journey without switching sites.</Feature>
+          <Feature icon={<Armchair />} title="Pick your exact seat">Interactive bus seat maps with live holds so the seat you pick is the seat you get.</Feature>
+          <Feature icon={<LockKeyhole />} title="Fares checked on our servers">Every amount is recalculated server-side before payment — no surprises at checkout.</Feature>
+          <Feature icon={<BadgeCheck />} title="Clear, honest status">Booking, payment and refund states are shown exactly as recorded — never assumed.</Feature>
+        </div>
+      </section>
+
+      <section className="container-page mt-16">
+        <SectionTitle eyebrow="How it works" title="Book in four simple steps" />
+        <ol className="mt-8 grid gap-4 md:grid-cols-4">
+          {[
+            { icon: <MapPinned />, t: "Search", d: "Enter where you're going and when." },
+            { icon: <Ticket />, t: "Choose", d: "Pick a train class or your bus seats." },
+            { icon: <CreditCard />, t: "Pay securely", d: "UPI, cards and net banking via our payment partner." },
+            { icon: <Smartphone />, t: "Travel", d: "Download your e-ticket or show it on your phone." },
+          ].map((s, i) => (
+            <li key={s.t} className="card relative p-5">
+              <span className="absolute right-4 top-4 text-3xl font-black text-line" aria-hidden>{i + 1}</span>
+              <span className="grid size-10 place-items-center rounded-lg bg-royal-50 text-royal-700 [&>svg]:size-5">{s.icon}</span>
+              <h3 className="mt-3 font-semibold">{s.t}</h3>
+              <p className="mt-1 text-sm text-muted">{s.d}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="container-page mt-16 grid gap-6 lg:grid-cols-2">
+        <div className="card p-6">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-lg bg-green-50 text-green-700"><ShieldCheck className="size-5" /></span>
+            <h2 className="text-lg font-semibold">Travel safety</h2>
+          </div>
+          <ul className="mt-4 space-y-2.5 text-sm text-ink">
+            {[
+              "Carry a valid government photo ID matching the passenger name on your ticket.",
+              "Reach the boarding point at least 15 minutes (bus) or 30 minutes (train) before departure.",
+              "Ladies-reserved bus seats are marked on the seat map and can be booked only for women passengers.",
+              "Keep your booking reference private; Surya Travels will never ask for your OTP or password.",
+              "In an emergency dial 112 (national emergency) or 139 (railway helpline).",
+            ].map((t) => (
+              <li key={t} className="flex gap-2"><BadgeCheck className="mt-0.5 size-4 shrink-0 text-green-600" aria-hidden />{t}</li>
+            ))}
+          </ul>
+        </div>
+        <SupportCard />
+      </section>
+
+      <section className="container-page mt-16">
+        <SectionTitle eyebrow="FAQs" title="Frequently asked questions" />
+        <FaqList limit={5} />
+        <div className="mt-4 text-center">
+          <Link to="/help" className="inline-flex items-center gap-1 text-sm font-semibold text-royal-700 hover:underline">
+            All help topics <ArrowRight className="size-4" />
+          </Link>
+        </div>
+      </section>
+    </>
+  );
+}
+
+function SectionTitle({ eyebrow, title }: { eyebrow: string; title: string }) {
+  return (
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-wider text-sun-600">{eyebrow}</p>
+      <h2 className="mt-1 text-2xl font-bold">{title}</h2>
+    </div>
+  );
+}
+
+function RouteList({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="card p-5">
+      <h2 className="flex items-center gap-2 text-base font-semibold"><span className="text-navy-900">{icon}</span>{title}</h2>
+      <div className="mt-4 grid gap-2 sm:grid-cols-2">{children}</div>
+    </div>
+  );
+}
+
+function RouteLink({ href, from, to, sub }: { href: string; from: string; to: string; sub: string }) {
+  return (
+    <Link to={href} className="group flex items-center justify-between rounded-lg border border-line px-3 py-2.5 hover:border-royal-600/40 hover:bg-royal-50/50">
+      <span className="min-w-0">
+        <span className="block truncate text-sm font-semibold">{from} → {to}</span>
+        <span className="block truncate text-xs text-muted">{sub}</span>
+      </span>
+      <ArrowRight className="size-4 shrink-0 text-muted group-hover:text-royal-700" aria-hidden />
+    </Link>
+  );
+}
+
+function Feature({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+  return (
+    <div className="card p-5">
+      <span className="grid size-10 place-items-center rounded-lg bg-sun-50 text-sun-600 [&>svg]:size-5">{icon}</span>
+      <h3 className="mt-3 font-semibold">{title}</h3>
+      <p className="mt-1 text-sm text-muted">{children}</p>
+    </div>
+  );
+}
+
+function SupportCard() {
+  const { data } = useAsync(getPublicSettings, []);
+  return (
+    <div className="card p-6">
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 place-items-center rounded-lg bg-royal-50 text-royal-700"><Headphones className="size-5" /></span>
+        <h2 className="text-lg font-semibold">Customer support</h2>
+      </div>
+      <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+        <div><dt className="text-muted">Email</dt><dd className="font-medium">{data?.support.email ?? "—"}</dd></div>
+        <div><dt className="text-muted">Phone</dt><dd className="font-medium">{data?.support.phone ?? "—"}</dd></div>
+        <div className="sm:col-span-2"><dt className="flex items-center gap-1 text-muted"><Clock className="size-3.5" /> Hours</dt><dd className="font-medium">{data?.support.hours ?? "—"}</dd></div>
+      </dl>
+      <div className="mt-5 flex flex-wrap gap-2">
+        <Link to="/help#contact" className="inline-flex h-10 items-center gap-2 rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white hover:bg-navy-800"><CircleHelp className="size-4" /> Raise a request</Link>
+        <Link to="/pnr-status" className="inline-flex h-10 items-center rounded-lg border border-line px-4 text-sm font-semibold hover:bg-canvas">Check booking status</Link>
+      </div>
+    </div>
+  );
+}
+
+export function FaqList({ limit }: { limit?: number }) {
+  const { data, loading } = useAsync(getFaqs, []);
+  if (loading) return <Spinner label="Loading FAQs" />;
+  const items = (data ?? []).slice(0, limit ?? 100);
+  if (!items.length) return <p className="mt-6 text-sm text-muted">FAQs will appear here once published by the Surya Travels team.</p>;
+  return (
+    <div className="mt-6 divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">
+      {items.map((f) => (
+        <details key={f.id} className="group px-5 py-4 [&_summary::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-medium">
+            {f.question}
+            <span className="text-xl leading-none text-muted transition-transform group-open:rotate-45" aria-hidden>+</span>
+          </summary>
+          <p className="mt-2 whitespace-pre-line text-sm text-muted">{f.answer}</p>
+        </details>
+      ))}
+    </div>
+  );
+}
