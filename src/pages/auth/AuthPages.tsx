@@ -27,7 +27,7 @@ function AuthShell({ title, subtitle, children, footer }: { title: string; subti
   );
 }
 
-function GoogleButton({ onError }: { onError: (m: string) => void }) {
+function GoogleButton({ onError, onSuccess }: { onError: (m: string) => void; onSuccess?: () => void }) {
   const { loginWithGoogle } = useAuth();
   const [busy, setBusy] = useState(false);
   if (isNativeApp()) {
@@ -41,6 +41,7 @@ function GoogleButton({ onError }: { onError: (m: string) => void }) {
   }
   return (
     <Button
+      type="button"
       variant="outline"
       block
       loading={busy}
@@ -48,6 +49,7 @@ function GoogleButton({ onError }: { onError: (m: string) => void }) {
         setBusy(true);
         try {
           await loginWithGoogle();
+          onSuccess?.();
         } catch (e) {
           onError(authErrorMessage(e));
         } finally {
@@ -112,7 +114,7 @@ export function LoginPage() {
         <Button type="submit" block size="lg" loading={busy}>Sign in</Button>
       </form>
       <Divider />
-      <GoogleButton onError={setError} />
+      <GoogleButton onError={setError} onSuccess={() => navigate(state?.from ? `${state.from.pathname}${state.from.search ?? ""}` : "/account", { replace: true })} />
     </AuthShell>
   );
 }
@@ -161,7 +163,7 @@ export function RegisterPage() {
         <p className="text-xs text-muted">By creating an account you agree to our <Link to="/policies/terms" className="text-royal-700">terms</Link> and <Link to="/policies/privacy" className="text-royal-700">privacy policy</Link>.</p>
       </form>
       <Divider />
-      <GoogleButton onError={setError} />
+      <GoogleButton onError={setError} onSuccess={() => navigate(state?.from ? `${state.from.pathname}${state.from.search ?? ""}` : "/account", { replace: true })} />
     </AuthShell>
   );
 }

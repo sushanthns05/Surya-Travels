@@ -7,6 +7,8 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   updateProfile,
   type User,
@@ -39,6 +41,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [initializing, setInitializing] = useState(true);
 
   useEffect(() => {
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) return ensureProfile();
+        return undefined;
+      })
+      .catch(() => undefined);
     return onIdTokenChanged(auth, async (u) => {
       setUser(u);
       if (u) {
@@ -78,8 +86,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await ensureProfile();
       },
       async loginWithGoogle() {
-        await signInWithPopup(auth, new GoogleAuthProvider());
-        await ensureProfile();
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
+        try {
+          await signInWithPopup(auth, provider);
+          await ensureProfile();
+        } catch (e) {
+          const code = (e as { code?: string })?.code ?? "";
+          if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+            await signInWithRedirect(auth, provider);
+            return;
+          }
+          throw e;
+        }
       },
       async logout() {
         sessionStorage.clear();
