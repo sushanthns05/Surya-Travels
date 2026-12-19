@@ -33,6 +33,14 @@ export const STATIONS: Station[] = [
     ["KUDA", "Kundapura", "Kundapura"], ["BYNR", "Byndoor Mookambika Road", "Byndoor"], ["BTJL", "Bhatkal", "Bhatkal"],
     ["MRDW", "Murdeshwar", "Murdeshwar"], ["HNA", "Honnavar", "Honnavar"], ["KT", "Kumta", "Kumta"], ["GOK", "Gokarna Road", "Gokarna"],
     ["ANKL", "Ankola", "Ankola"], ["KAWR", "Karwar", "Karwar"],
+    // Surya Travels network: North Karnataka, Malnad and Kalyana-Karnataka stations
+    ["SRSI", "Sirsi", "Sirsi"], ["SDPR", "Siddapur", "Siddapur"], ["SAGR", "Sagar", "Sagar"], ["YLP", "Yellapur", "Yellapur"],
+    ["HVR", "Haveri", "Haveri"], ["KBL", "Koppal", "Koppal"], ["GVT", "Gangavathi", "Gangavathi"], ["SNDR", "Sindhanur", "Sindhanur"],
+    ["LSGR", "Lingasugur", "Lingasugur"], ["RC", "Raichur", "Raichur"], ["YG", "Yadgir", "Yadgir"], ["SRPR", "Shorapur", "Shorapur"],
+    ["SDB", "Shahabad", "Shahabad"], ["HMBD", "Humnabad", "Humnabad"], ["BSKL", "Basavakalyan", "Basavakalyan"],
+    ["GKK", "Gokak", "Gokak"], ["MUDL", "Mudhol", "Mudhol"], ["JKD", "Jamkhandi", "Jamkhandi"], ["BGK", "Bagalkot", "Bagalkot"],
+    ["BDM", "Badami", "Badami"], ["ILKL", "Ilkal", "Ilkal"], ["KSTG", "Kushtagi", "Kushtagi"], ["SNDG", "Sindagi", "Sindagi"],
+    ["INDI", "Indi", "Indi"], ["ATHN", "Athani", "Athani"],
   ]),
   ...S("Tamil Nadu", [
     ["MAS", "MGR Chennai Central", "Chennai"], ["MS", "Chennai Egmore", "Chennai"], ["TBM", "Tambaram", "Chennai"],

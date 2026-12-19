@@ -18,6 +18,16 @@ export const STATION_COORDS: Record<string, GeoPoint> = {
   GDG: { lat: 15.4319, lng: 75.6350 }, BIDR: { lat: 17.9104, lng: 77.5199 }, RNR: { lat: 14.6184, lng: 75.6227 },
   CTA: { lat: 14.2251, lng: 76.3980 }, SL: { lat: 13.0085, lng: 74.7945 }, KUDA: { lat: 13.6316, lng: 74.6900 },
   KAWR: { lat: 14.8124, lng: 74.1297 },
+  // Surya network: North Karnataka / Malnad (town-centre approximations)
+  SRSI: { lat: 14.6195, lng: 74.8354 }, SDPR: { lat: 14.3436, lng: 74.8939 }, SAGR: { lat: 14.1667, lng: 75.0333 },
+  YLP: { lat: 14.9618, lng: 74.7110 }, HVR: { lat: 14.7957, lng: 75.3991 }, KBL: { lat: 15.3510, lng: 76.1547 },
+  GVT: { lat: 15.4319, lng: 76.5315 }, SNDR: { lat: 15.7690, lng: 76.7550 }, LSGR: { lat: 16.1572, lng: 76.5207 },
+  RC: { lat: 16.2076, lng: 77.3463 }, YG: { lat: 16.7700, lng: 77.1376 }, SRPR: { lat: 16.5210, lng: 76.7578 },
+  SDB: { lat: 17.1307, lng: 76.9437 }, HMBD: { lat: 17.7700, lng: 77.1300 }, BSKL: { lat: 17.8726, lng: 76.9497 },
+  GKK: { lat: 16.1667, lng: 74.8333 }, MUDL: { lat: 16.3333, lng: 75.2833 }, JKD: { lat: 16.5046, lng: 75.2910 },
+  BGK: { lat: 16.1691, lng: 75.6615 }, BDM: { lat: 15.9149, lng: 75.6768 }, ILKL: { lat: 15.9590, lng: 76.1136 },
+  KSTG: { lat: 15.7562, lng: 76.1920 }, SNDG: { lat: 16.9196, lng: 76.2337 }, INDI: { lat: 17.1773, lng: 75.9526 },
+  ATHN: { lat: 16.7275, lng: 75.0647 },
   // Tamil Nadu
   MAS: { lat: 13.0827, lng: 80.2750 }, MS: { lat: 13.0732, lng: 80.2609 }, TBM: { lat: 12.9249, lng: 80.1275 },
   KPD: { lat: 12.9718, lng: 79.1378 }, AJJ: { lat: 13.0846, lng: 79.6704 }, JTJ: { lat: 12.5675, lng: 78.5742 },

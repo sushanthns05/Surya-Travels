@@ -216,12 +216,49 @@ const CORRIDORS: Corridor[] = [
   { cc: 28, stops: [["SBC", 0, 0], ["HAS", 183, 225], ["MAJN", 359, 525], ["UD", 419, 590], ["KUDA", 447, 618], ["BYNR", 474, 645], ["BTJL", 494, 666], ["MRDW", 509, 682]], services: [
     ["Surya Murdeshwar Direct Express", "Surya Murdeshwar Bengaluru Express", "Express", "21:00", "20:00", ["2A", "3A", "SL", "2S"], 1.0],
   ] },
+  // Surya Malnad line: Bengaluru – Shivamogga – Sagar – Siddapur – Sirsi – Yellapur – Hubballi
+  { cc: 29, stops: [["SBC", 0, 0], ["TK", 70, 75], ["ASK", 165, 160], ["SMET", 275, 275], ["SAGR", 345, 350], ["SDPR", 385, 395], ["SRSI", 415, 430], ["YLP", 465, 485], ["UBL", 535, 560]], services: [
+    ["Surya Sirsi Marikamba Express", "Surya Malnad Bengaluru Express", "Express", "22:00", "21:15", ["2A", "3A", "SL", "2S"], 1.0],
+    ["Surya Jog Falls Intercity", "Surya Sahyadri Intercity", "Intercity", "06:15", "06:00", ["CC", "2S"], 0.92],
+    ["Surya Banavasi Mail", "Surya Kadamba Mail", "Mail", "13:30", "12:45", ["3A", "SL", "2S"], 1.1],
+  ] },
+  // Surya Sirsi coast link: Kumta – Sirsi – Haveri – Ranibennur – Davangere
+  { cc: 30, stops: [["KT", 0, 0], ["SRSI", 65, 80], ["HVR", 145, 165], ["RNR", 175, 200], ["DVG", 215, 245]], services: [
+    ["Surya Kumta Sirsi Intercity", "Surya Davangere Coast Intercity", "Intercity", "07:00", "15:30", ["CC", "2S"], 1.0],
+  ] },
+  // Surya Kalyana-Karnataka line: Bengaluru – Ballari – Sindhanur – Raichur – Yadgir – Kalaburagi – Humnabad – Bidar
+  { cc: 31, stops: [["SBC", 0, 0], ["TK", 70, 75], ["CTA", 200, 200], ["BAY", 305, 320], ["SNDR", 385, 405], ["RC", 440, 465], ["YG", 510, 540], ["SDB", 565, 600], ["KLBG", 590, 630], ["HMBD", 645, 690], ["BSKL", 680, 725], ["BIDR", 715, 765]], services: [
+    ["Surya Kalyana Karnataka Express", "Surya Bidar Bengaluru Express", "Express", "20:30", "18:45", ["1A", "2A", "3A", "SL"], 1.0],
+    ["Surya Raichur Superfast", "Surya Krishna Valley Superfast", "Superfast", "06:00", "05:30", ["CC", "3A", "SL", "2S"], 0.88],
+    ["Surya Sharana Basaveshwara Mail", "Surya Bahmani Fort Mail", "Mail", "14:15", "13:00", ["3A", "SL", "2S"], 1.1],
+  ] },
+  // Surya Tungabhadra line: Hubballi – Gadag – Koppal – Gangavathi – Sindhanur – Lingasugur – Raichur
+  { cc: 32, stops: [["UBL", 0, 0], ["GDG", 60, 65], ["KBL", 115, 125], ["GVT", 145, 160], ["SNDR", 185, 205], ["LSGR", 220, 245], ["RC", 270, 300]], services: [
+    ["Surya Tungabhadra Express", "Surya Raichur Hubballi Express", "Express", "08:00", "15:00", ["CC", "SL", "2S"], 1.0],
+  ] },
+  // Surya Krishna line: Belagavi – Gokak – Mudhol – Jamkhandi – Bagalkot – Vijayapura – Sindagi – Kalaburagi
+  { cc: 33, stops: [["BGM", 0, 0], ["GKK", 60, 70], ["MUDL", 115, 130], ["JKD", 135, 155], ["BGK", 185, 205], ["BJP", 265, 290], ["SNDG", 330, 360], ["KLBG", 415, 450]], services: [
+    ["Surya Krishna Basin Express", "Surya Kalaburagi Belagavi Express", "Express", "06:45", "14:20", ["CC", "3A", "SL", "2S"], 1.0],
+    ["Surya Gol Gumbaz Night Mail", "Surya Kittur Rani Night Mail", "Mail", "21:45", "21:30", ["2A", "3A", "SL"], 1.1],
+  ] },
+  // Surya Chalukya line: Hubballi – Gadag – Badami – Bagalkot – Ilkal – Kushtagi – Koppal
+  { cc: 34, stops: [["UBL", 0, 0], ["GDG", 60, 65], ["BDM", 125, 140], ["BGK", 160, 180], ["ILKL", 215, 240], ["KSTG", 245, 275], ["KBL", 290, 325]], services: [
+    ["Surya Chalukya Heritage Express", "Surya Pattadakal Express", "Express", "07:30", "14:45", ["CC", "2S"], 1.0],
+  ] },
+  // Surya Bhima line: Vijayapura – Indi – Kalaburagi – Shahabad – Yadgir – Shorapur
+  { cc: 35, stops: [["BJP", 0, 0], ["INDI", 55, 65], ["KLBG", 165, 190], ["SDB", 190, 220], ["YG", 245, 285], ["SRPR", 290, 340]], services: [
+    ["Surya Bhima River Intercity", "Surya Shorapur Intercity", "Intercity", "07:15", "15:15", ["CC", "2S"], 1.0],
+  ] },
+  // Surya Athani link: Belagavi – Athani – Vijayapura
+  { cc: 36, stops: [["BGM", 0, 0], ["ATHN", 140, 160], ["BJP", 230, 265]], services: [
+    ["Surya Athani Link Express", "Surya Vijayapura Belagavi Link", "Express", "10:00", "17:30", ["CC", "2S"], 1.0],
+  ] },
 ];
 
 
 // ───────────── timetable expansion: 5+ services per corridor, 10+ on busy corridors ─────────────
 
-const BUSY_CORRIDORS = new Set([1, 2, 3, 4, 5, 8, 12, 13, 15, 18, 26]);
+const BUSY_CORRIDORS = new Set([1, 2, 3, 4, 5, 8, 12, 13, 15, 18, 26, 31]);
 /** Dedicated single-train services: not expanded to the usual 5 per corridor. */
 const SINGLE_SERVICE_CORRIDORS = new Set([27, 28]);
 
