@@ -25,6 +25,12 @@ export function toHttpsError(err: unknown, op: string): HttpsError {
     for (const i of err.issues) fields[i.path.join(".") || "_form"] ??= i.message;
     return new HttpsError("invalid-argument", "Some details are invalid. Please check and try again.", { fields });
   }
+  // Firestore FAILED_PRECONDITION about a missing/building index: say so instead of a generic error.
+  const fe = err as { code?: unknown; message?: unknown };
+  if ((fe.code === 9 || fe.code === "failed-precondition") && typeof fe.message === "string" && /index/i.test(fe.message)) {
+    logger.error("Missing Firestore index", { op, message: fe.message });
+    return new HttpsError("failed-precondition", "This view needs a database index that is still being built. Please try again in a few minutes.");
+  }
   // Never leak internals: log server-side (without payloads) and return a generic message.
   logger.error("Unhandled error", { op, message: err instanceof Error ? err.message : String(err) });
   return new HttpsError("internal", "Something went wrong on our side. Please try again.");

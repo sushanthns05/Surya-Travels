@@ -1,4 +1,4 @@
-import { AggregateField, FieldValue, type DocumentData } from "firebase-admin/firestore";
+import { FieldValue, type DocumentData } from "firebase-admin/firestore";
 import type { z } from "zod";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
@@ -209,7 +209,7 @@ export async function getAnalytics(now: number) {
   const bookings = db().collection("bookings");
   const today = todayIST(now);
   const since = now - 30 * 86400000;
-  const [users, total, train, bus, confirmed, cancelled, pending, refundsPending, recent, paidAgg, demoPaidAgg] = await Promise.all([
+  const [users, total, train, bus, confirmed, cancelled, pending, refundsPending, recent, captured] = await Promise.all([
     db().collection("users").count().get(),
     bookings.count().get(),
     bookings.where("mode", "==", "train").count().get(),
@@ -219,9 +219,16 @@ export async function getAnalytics(now: number) {
     bookings.where("status", "==", "PENDING_PAYMENT").count().get(),
     db().collection("refunds").where("status", "in", ["PENDING", "PROCESSING"]).count().get(),
     bookings.where("expiresAt", ">=", since).select("mode", "status", "paymentStatus", "fare.totalPaise", "isDemo", "expiresAt", "journey.departureEpoch", "journey.arrivalEpoch").get(),
-    db().collection("payments").where("status", "==", "CAPTURED").where("isDemo", "==", false).aggregate({ sum: AggregateField.sum("amountPaise") }).get(),
-    db().collection("payments").where("status", "==", "CAPTURED").where("isDemo", "==", true).aggregate({ sum: AggregateField.sum("amountPaise") }).get(),
+    // Single-field query (no composite index needed); split verified vs test payments in memory.
+    db().collection("payments").where("status", "==", "CAPTURED").select("amountPaise", "isDemo").get(),
   ]);
+  let verifiedRevenuePaise = 0;
+  let testRevenuePaise = 0;
+  for (const p of captured.docs) {
+    const amt = Number(p.get("amountPaise")) || 0;
+    if (p.get("isDemo") === true) testRevenuePaise += amt;
+    else verifiedRevenuePaise += amt;
+  }
 
   const days: Record<string, { date: string; train: number; bus: number; revenuePaise: number; demoRevenuePaise: number }> = {};
   for (let i = 29; i >= 0; i--) {
@@ -240,7 +247,7 @@ export async function getAnalytics(now: number) {
       if ((b.journey?.departureEpoch ?? 0) > now) upcoming++;
       else if ((b.journey?.arrivalEpoch ?? 0) < now) completed++;
     }
-    if (!days[d]) continue;
+    if (!days[d] || (b.mode !== "train" && b.mode !== "bus")) continue;
     days[d][b.mode as "train" | "bus"]++;
     if (b.paymentStatus === "PAID" || b.paymentStatus === "REFUND_PENDING" || b.paymentStatus === "PARTIALLY_REFUNDED" || b.status === "CONFIRMED") {
       if (b.isDemo) days[d].demoRevenuePaise += b.fare?.totalPaise ?? 0;
@@ -268,8 +275,8 @@ export async function getAnalytics(now: number) {
       todaysBookings: todays,
       upcomingJourneys: upcoming,
       completedJourneys: completed,
-      verifiedRevenuePaise: paidAgg.data().sum ?? 0,
-      demoRevenuePaise: demoPaidAgg.data().sum ?? 0,
+      verifiedRevenuePaise,
+      demoRevenuePaise: testRevenuePaise,
     },
     utilization: { activeBusTrips: trips, bookedSeats },
     daily: Object.values(days),
