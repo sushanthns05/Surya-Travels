@@ -27,7 +27,7 @@ export function TrainSearchPage() {
     [from, to, date, valid],
   );
   // Seats are sold continuously: keep availability current without a page reload.
-  const updatedAt = useLiveRefresh(refresh, 30_000, valid && !loading && !error);
+  const updatedAt = useLiveRefresh(refresh, 60_000, valid && !loading && !error);
   const [filters, setFilters] = useState(() => ({ ...emptyTrainFilters(), classes: cls ? [cls] : [] }));
   const [sort, setSort] = useState<TrainSort>("departure");
   const results = useMemo(() => filterTrains(data?.results ?? [], filters, sort), [data, filters, sort]);

@@ -33,6 +33,7 @@ import * as S from "./admin/schemas";
 import { seedDemoCatalog } from "./admin/seed";
 import { writeAuditAsync } from "./lib/audit";
 import { getLiveActivity } from "./stats/activity";
+import { catalogChanged } from "./lib/catalogCache";
 import { findTrainByNumber, getTrainChart, updateTrainPassenger } from "./trains/chart";
 import { setBlockedBerths } from "./trains/blocking";
 import { deleteStation, listAllStations, listCustomStations, stationInputSchema, upsertStation } from "./stations/service";
@@ -43,6 +44,15 @@ const docId = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
 
 const ALL_ADMINS: AdminRole[] = ["super_admin", "ops_admin", "support"];
 const OPS: AdminRole[] = ["super_admin", "ops_admin"];
+
+/** Runs an admin write, then refreshes the cached train/bus catalogue it changed (even if the write failed half-way). */
+async function changes<T>(kinds: ("trains" | "buses")[], work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } finally {
+    if (kinds.length) await catalogChanged(...kinds).catch(() => undefined);
+  }
+}
 const SUPER: AdminRole[] = ["super_admin"];
 
 // ───────────── Public (no sign-in required) ─────────────
@@ -255,8 +265,8 @@ export const paymentOps: OpMap = {
 export const adminOps: OpMap = {
   getAdminAnalytics: op({ schema: z.object({}), access: ALL_ADMINS, handler: (ctx) => admin.getAnalytics(ctx.now) }),
 
-  upsertTrain: op({ schema: S.trainSchema, access: OPS, handler: (ctx, i) => admin.upsertTrain(ctx, i) }),
-  upsertBus: op({ schema: S.busSchema, access: OPS, handler: (ctx, i) => admin.upsertBus(ctx, i) }),
+  upsertTrain: op({ schema: S.trainSchema, access: OPS, handler: (ctx, i) => changes(["trains"], admin.upsertTrain(ctx, i)) }),
+  upsertBus: op({ schema: S.busSchema, access: OPS, handler: (ctx, i) => changes(["buses"], admin.upsertBus(ctx, i)) }),
   upsertOperator: op({ schema: S.operatorSchema, access: OPS, handler: (ctx, i) => admin.upsertOperator(ctx, i) }),
   upsertRoute: op({ schema: S.routeSchema, access: OPS, handler: (ctx, i) => admin.upsertRoute(ctx, i) }),
   listStations: op({ schema: z.object({}), access: ALL_ADMINS, handler: async () => ({ stations: listAllStations() }) }),
@@ -273,12 +283,12 @@ export const adminOps: OpMap = {
   setEntityActive: op({
     schema: z.object({ collection: z.enum(["trains", "buses", "operators", "routes", "coupons", "announcements", "faqs"]), id: docId, active: z.boolean() }),
     access: OPS,
-    handler: (ctx, i) => admin.setEntityActive(ctx, i),
+    handler: (ctx, i) => changes(i.collection === "trains" || i.collection === "buses" ? [i.collection] : [], admin.setEntityActive(ctx, i)),
   }),
   deleteEntity: op({
     schema: z.object({ collection: z.enum(["trains", "buses", "routes", "operators", "announcements", "faqs"]), id: docId }),
     access: OPS,
-    handler: (ctx, i) => admin.deleteEntity(ctx, i),
+    handler: (ctx, i) => changes(i.collection === "trains" || i.collection === "buses" ? [i.collection] : [], admin.deleteEntity(ctx, i)),
   }),
   manageSchedule: op({ schema: S.scheduleSchema, access: OPS, handler: (ctx, i) => admin.updateSchedule(ctx, i) }),
   reportTrainDelay: op({
@@ -400,7 +410,7 @@ export const adminOps: OpMap = {
     access: SUPER,
     handler: async (ctx) => {
       if (process.env.ALLOW_DEMO_SEED === "false") fail("failed-precondition", "Loading the timetable is turned off on this server (ALLOW_DEMO_SEED=false). Remove that setting or set it to true, then try again.");
-      const counts = await seedDemoCatalog(db());
+      const counts = await changes(["trains", "buses"], seedDemoCatalog(db()));
       await writeAuditAsync(ctx, { action: "demo.seed", entityType: "catalog", entityId: "demo", after: counts });
       return { inserted: counts };
     },

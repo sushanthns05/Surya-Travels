@@ -55,7 +55,7 @@ export function TrainDetailsPage() {
   const maxPassengers = quota === "TQ" ? TATKAL_MAX_PASSENGERS : MAX_PASSENGERS;
 
   const { data, loading, error, refresh } = useAsync(() => publicApi<TrainDetails>("getTrainDetails", { trainId, from: from || undefined, to: to || undefined, date }), [trainId, from, to, date]);
-  useLiveRefresh(refresh, 30_000, !loading && !error && !!data);
+  useLiveRefresh(refresh, 60_000, !loading && !error && !!data);
   useDocumentTitle(data ? `${data.number} ${data.name}` : "Train details");
 
   const existing = loadDraft("train");

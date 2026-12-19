@@ -4,10 +4,12 @@
  */
 process.env.GCLOUD_PROJECT ||= "demo-surya-travels";
 process.env.DISABLE_RATE_LIMIT = "true";
+process.env.SEARCH_CACHE_MS = "0"; // tests check availability right after changing it
 process.env.PAYMENT_MODE = "demo";
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "../lib/firebase";
+import { catalogChanged } from "../lib/catalogCache";
 import { dispatch } from "../lib/dispatcher";
 import type { CallContext } from "../lib/context";
 import { adminOps, customerOps, paymentOps, publicOps } from "../api";
@@ -122,6 +124,7 @@ describe("Service start date", () => {
     const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: DATE });
     const t = s.results[0];
     await db().collection("trains").doc(t.trainId).update({ serviceStartDate: addDays(DATE, 1) });
+    await catalogChanged("trains"); // direct write in the test; admin ops refresh the catalogue themselves
     const again = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: DATE });
     expect(again.results.some((x) => x.trainId === t.trainId)).toBe(false);
     await expectCode(
@@ -129,6 +132,7 @@ describe("Service start date", () => {
       "failed-precondition",
     );
     await db().collection("trains").doc(t.trainId).update({ serviceStartDate: null });
+    await catalogChanged("trains");
   });
 
   it("starts Surya services with empty inventory (no simulated occupancy)", async () => {
@@ -581,5 +585,22 @@ describe("Blocked berths and counter bookings", () => {
     expect(await label(racBooking)).toMatch(/^CNF/);
     inv = (await db().collection("trainInventory").doc(invId).get()).data()!;
     expect(inv).toMatchObject({ booked: 3, blocked: 0, rac: 0 });
+  });
+});
+
+describe("Loading the timetable again", () => {
+  it("refreshes untouched trains and replaces placeholder content without failing", async () => {
+    const trains = await db().collection("trains").where("provider", "==", "surya").limit(3).get();
+    const [a, b] = trains.docs;
+    await a.ref.update({ stops: a.data().stops.slice(0, 2) }); // stale timetable
+    await b.ref.update({ stops: b.data().stops.slice(0, 2), updatedBy: "admin-1" }); // edited by an admin: kept
+    await db().collection("appSettings").doc("public").set({ contact: { email: "To be configured by admin", phone: "" }, policies: { terms: "These terms are a placeholder" } }, { merge: true });
+    await db().collection("faqs").doc("default-6").set({ answer: "Payments are in test mode" }, { merge: true });
+    const r = await call<{ inserted: Record<string, number> }>(adminOps, ctx("root", "super_admin"), "seedDemoCatalog", { confirm: "LOAD_TIMETABLE" });
+    expect(r.inserted.trainsUpdated).toBeGreaterThanOrEqual(1);
+    expect((await a.ref.get()).data()!.stops.length).toBeGreaterThan(2);
+    expect((await b.ref.get()).data()!.stops.length).toBe(2);
+    const pub = (await db().collection("appSettings").doc("public").get()).data()!;
+    expect(pub.contact.email).toBe("suryatravels26@gmail.com");
   });
 });

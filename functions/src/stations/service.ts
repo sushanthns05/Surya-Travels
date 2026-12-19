@@ -13,7 +13,7 @@ import { STATIONS, getStation, isBuiltInStation, setCustomStations, type Station
 import { STATION_COORDS } from "../tracking/geo";
 
 const COLLECTION = "stations";
-const TTL_MS = 60_000;
+const TTL_MS = 5 * 60_000;
 let loadedAt = 0;
 let loading: Promise<void> | null = null;
 

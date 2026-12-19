@@ -1,4 +1,5 @@
 import { db } from "../lib/firebase";
+import { catalog } from "../lib/catalogCache";
 import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, runsOn, todayIST, type Train } from "../shared";
 import { findTrains, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
@@ -33,15 +34,9 @@ export interface TrainTrackingProvider {
 async function resolveTrainByNumber(trainNumber: string): Promise<Train | null> {
   const clean = trainNumber.trim();
   try {
-    const snap = await db().collection("trains").where("number", "==", clean).limit(1).get();
-    if (!snap.empty) {
-      const d = snap.docs[0]!;
-      return { id: d.id, ...(d.data() as Omit<Train, "id">) };
-    }
-    const byId = await db().collection("trains").doc(clean).get();
-    if (byId.exists) {
-      return { id: byId.id, ...(byId.data() as Omit<Train, "id">) };
-    }
+    const all = (await catalog<Omit<Train, "id">>("trains")) as Train[];
+    const hit = all.find((t) => t.number === clean) ?? all.find((t) => t.id === clean);
+    if (hit) return hit;
   } catch {
     // Firestore unavailable
   }

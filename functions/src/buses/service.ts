@@ -1,4 +1,5 @@
 import type { DocumentSnapshot, Transaction } from "firebase-admin/firestore";
+import { catalog } from "../lib/catalogCache";
 import { FieldValue } from "firebase-admin/firestore";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
@@ -85,10 +86,8 @@ async function schedulesOpen(busIds: string[], date: string): Promise<Map<string
 }
 
 export async function searchBuses(q: { fromCityId: string; toCityId: string; date: string }, now: number, bookingWindowDays: number): Promise<BusSearchResult[]> {
-  const snap = await db().collection("buses").where("fromCityId", "==", q.fromCityId).where("toCityId", "==", q.toCityId).get();
-  const buses = snap.docs
-    .map((d) => ({ id: d.id, ...(d.data() as Omit<Bus, "id">) }))
-    .filter((b) => b.active && runsOn(b, q.date) && getLayout(b.layoutKey));
+  const all = (await catalog<Omit<Bus, "id">>("buses", now)) as Bus[];
+  const buses = all.filter((b) => b.fromCityId === q.fromCityId && b.toCityId === q.toCityId && b.active && runsOn(b, q.date) && getLayout(b.layoutKey));
   const invSnaps = buses.length ? await db().getAll(...buses.map((b) => db().collection("busInventory").doc(busInventoryId(b.id, q.date)))) : [];
   const open = await schedulesOpen(buses.map((b) => b.id), q.date);
   const lastBookable = addDays(todayIST(now), bookingWindowDays);

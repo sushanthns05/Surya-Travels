@@ -230,7 +230,7 @@ initSocketServer(server, configuredOrigins);
 
 // Background upkeep while the server is awake: release unpaid bookings (moving RAC/WL passengers up) and prepare
 // charts that are due. Both are idempotent, so overlapping runs or the /internal endpoint are harmless.
-const UPKEEP_MS = 2 * 60_000;
+const UPKEEP_MS = 5 * 60_000;
 let upkeepRunning = false;
 setInterval(() => {
   if (upkeepRunning) return;

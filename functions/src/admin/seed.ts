@@ -52,25 +52,37 @@ async function replacePlaceholderContent(db: Firestore): Promise<number> {
 }
 
 /** Updates stop times and fares of untouched catalogue trains to match the current timetable. Returns how many changed. */
-async function retimeCatalogTrains(db: Firestore, trains: ReturnType<typeof buildDemoTrains>): Promise<number> {
-  let n = 0;
+/**
+ * One pass over the catalogue trains (each document read once): inserts missing trains and brings stop times and
+ * fares of untouched Surya trains up to date. Trains an admin has edited (updatedBy set) are never changed.
+ */
+async function syncCatalogTrains(db: Firestore, trains: ReturnType<typeof buildDemoTrains>): Promise<{ inserted: number; updated: number }> {
+  let inserted = 0;
+  let updated = 0;
   for (let i = 0; i < trains.length; i += 100) {
     const chunk = trains.slice(i, i + 100);
     const snaps = await db.getAll(...chunk.map((t) => db.collection("trains").doc(t.id)));
     const batch = db.batch();
     let writes = 0;
     snaps.forEach((s, j) => {
-      const d = s.data();
-      if (!s.exists || !d || d.provider !== "surya" || d.updatedBy) return; // missing, not Surya's, or edited by an admin
       const t = chunk[j]!;
+      if (!s.exists) {
+        const { id, ...data } = t as unknown as { id: string } & Record<string, unknown>;
+        batch.set(db.collection("trains").doc(id), { ...data, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+        inserted++;
+        writes++;
+        return;
+      }
+      const d = s.data();
+      if (!d || d.provider !== "surya" || d.updatedBy) return; // not Surya's, or edited by an admin
       if (JSON.stringify(d.stops) === JSON.stringify(t.stops) && JSON.stringify(d.classes) === JSON.stringify(t.classes)) return;
       batch.update(s.ref, { stops: t.stops, stationCodes: t.stationCodes, classes: t.classes, updatedAt: FieldValue.serverTimestamp() });
+      updated++;
       writes++;
     });
     if (writes) await batch.commit();
-    n += writes;
   }
-  return n;
+  return { inserted, updated };
 }
 
 /** First day of service for a fresh catalogue: SERVICE_START_DATE, or tomorrow in IST. */
@@ -107,8 +119,9 @@ export async function seedDemoCatalog(db: Firestore): Promise<Record<string, num
 
   const start = defaultServiceStartDate();
   const trains = buildDemoTrains(start);
-  await insertMissing("trains", trains);
-  counts.trainsUpdated = await retimeCatalogTrains(db, trains);
+  const synced = await syncCatalogTrains(db, trains);
+  counts.trains = synced.inserted;
+  counts.trainsUpdated = synced.updated;
   await insertMissing("buses", buildDemoBuses(start));
   await insertMissing("operators", DEMO_OPERATORS.map((o) => ({ ...o, active: true })));
   await insertMissing("routes", buildDemoRoutes() as unknown as { id: string }[]);

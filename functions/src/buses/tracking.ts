@@ -1,4 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
+import { catalog } from "../lib/catalogCache";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { writeAudit } from "../lib/audit";
@@ -82,9 +83,9 @@ export async function getBusRunningStatus(busId: string, date: string | undefine
 
 export async function findBuses(q: string) {
   const term = q.trim().toLowerCase();
-  const snap = await db().collection("buses").where("active", "==", true).get();
-  return snap.docs
-    .map((d) => ({ id: d.id, ...(d.data() as Omit<Bus, "id">) }))
+  const all = (await catalog<Omit<Bus, "id">>("buses")) as Bus[];
+  return all
+    .filter((b) => b.active)
     .filter((b) => {
       const from = getCity(b.fromCityId)?.name.toLowerCase() ?? "";
       const to = getCity(b.toCityId)?.name.toLowerCase() ?? "";

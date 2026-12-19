@@ -16,7 +16,7 @@ const ago = (at: number) => {
 /** Real, anonymous booking activity (route, service, travellers). Hidden until there is some. */
 export function LiveActivity() {
   const { data, refresh } = useAsync(() => publicApi<LiveActivityData>("liveActivity"), []);
-  useLiveRefresh(refresh, 45_000);
+  useLiveRefresh(refresh, 120_000);
   if (!data || (data.today.bookings === 0 && data.recent.length === 0)) return null;
   return (
     <section className="container-page mt-8" aria-label="Live bookings">

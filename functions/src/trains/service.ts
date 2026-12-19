@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { catalog, memo } from "../lib/catalogCache";
 import type { Transaction, DocumentSnapshot } from "firebase-admin/firestore";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
@@ -261,14 +262,21 @@ export async function buildResults(
   });
 }
 
-export async function searchTrains(q: { from: string; to: string; date: string; classCode?: TrainClass }, now: number, bookingWindowDays: number) {
+// Search results are shared for 20 s: availability refreshes often enough while keeping Firestore reads low.
+const searchMemo = memo<TrainSearchResult[]>(20_000);
+
+export function searchTrains(q: { from: string; to: string; date: string; classCode?: TrainClass }, now: number, bookingWindowDays: number) {
+  return searchMemo(`${q.from}|${q.to}|${q.date}|${q.classCode ?? ""}|${bookingWindowDays}`, () => searchTrainsNow(q, now, bookingWindowDays), now);
+}
+
+async function searchTrainsNow(q: { from: string; to: string; date: string; classCode?: TrainClass }, now: number, bookingWindowDays: number) {
   // Searching nearby stations is only useful between cities: inside one city (Bengaluru -> Whitefield) widening
   // both ends would match unrelated trips such as Yesvantpur -> KSR Bengaluru, so match the exact stations.
   const sameCity = getStation(q.from) && getStation(q.from)?.city === getStation(q.to)?.city;
   const fromCodes = sameCity ? [q.from] : sameCityCodes(q.from);
   const toCodes = new Set(sameCity ? [q.to] : sameCityCodes(q.to));
-  const snap = await db().collection("trains").where("stationCodes", "array-contains-any", fromCodes.slice(0, 30)).get();
-  const trains = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Train, "id">) })).filter((t) => t.active);
+  const all = await catalog<Omit<Train, "id">>("trains", now);
+  const trains = (all as Train[]).filter((t) => t.active && t.stationCodes?.some((c) => fromCodes.includes(c)));
   const matches: { train: Train; from: string; to: string }[] = [];
   for (const train of trains) {
     const fromStop = train.stops.find((s) => fromCodes.includes(s.code) && s.departure);

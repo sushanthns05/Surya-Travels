@@ -1,4 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
+import { catalog } from "../lib/catalogCache";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { writeAudit } from "../lib/audit";
@@ -68,9 +69,9 @@ export async function getRunningStatus(trainId: string, startDate: string | unde
 /** Light-weight train lookup by number or name for the running-status page. */
 export async function findTrains(q: string) {
   const term = q.trim().toLowerCase();
-  const snap = await db().collection("trains").where("active", "==", true).get();
-  return snap.docs
-    .map((d) => ({ id: d.id, ...(d.data() as Omit<Train, "id">) }))
+  const all = (await catalog<Omit<Train, "id">>("trains")) as Train[];
+  return all
+    .filter((t) => t.active)
     .filter((t) => t.number.startsWith(term) || t.name.toLowerCase().includes(term))
     .sort((a, b) => a.number.localeCompare(b.number))
     .slice(0, 12)
