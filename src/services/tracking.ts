@@ -5,7 +5,7 @@ export const TRACKING_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ||
   "https://surya-travels.onrender.com";
 
-export type DataMode = "LIVE" | "DEMO" | "UNAVAILABLE";
+export type DataMode = "LIVE" | "SCHEDULE" | "UNAVAILABLE";
 export type TrackingFreshness = "FRESH" | "DELAYED" | "STALE" | "OFFLINE";
 export type BusTrackingStatus = "ACTIVE" | "PAUSED" | "COMPLETED" | "OFFLINE";
 

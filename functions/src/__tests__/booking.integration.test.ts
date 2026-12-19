@@ -60,7 +60,7 @@ async function bookBus(uid: string, seats?: string[]) {
 beforeAll(async () => {
   const host = process.env.FIRESTORE_EMULATOR_HOST;
   if (!host) throw new Error("FIRESTORE_EMULATOR_HOST not set — run via `npm run test:emulators`.");
-  await fetch(`http://${host}/emulator/v1/projects/${PROJECT}/databases/suryatravels/documents`, { method: "DELETE" });
+  await fetch(`http://${host}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: "DELETE" });
   await seedDemoCatalog(db());
 });
 

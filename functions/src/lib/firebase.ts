@@ -6,7 +6,7 @@ import { getAuth } from "firebase-admin/auth";
  * Surya Travels stores its data in a dedicated named Firestore database so it never touches
  * other applications that share the same Firebase project.
  */
-export const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || "suryatravels";
+export const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || "(default)";
 export const REGION = "asia-south1";
 
 if (!getApps().length) {

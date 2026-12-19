@@ -50,7 +50,40 @@ export function HomePage() {
         </div>
       </section>
 
-      <section className="container-page mt-10 grid gap-6 lg:grid-cols-2">
+      <section className="container-page mt-8 grid gap-4 sm:grid-cols-2">
+        <Link
+          to="/tracking/trains"
+          className="card flex items-center justify-between gap-4 border-line bg-white p-5 transition hover:border-navy-900"
+        >
+          <div className="flex items-center gap-3">
+            <span className="grid size-11 place-items-center rounded-xl bg-navy-900 text-white">
+              <Train className="size-5" aria-hidden />
+            </span>
+            <div>
+              <h2 className="font-semibold text-navy-900">Track Your Train</h2>
+              <p className="text-xs text-muted">Check running status, station timeline &amp; delays</p>
+            </div>
+          </div>
+          <ArrowRight className="size-4 shrink-0 text-navy-900" aria-hidden />
+        </Link>
+        <Link
+          to="/tracking/buses"
+          className="card flex items-center justify-between gap-4 border-line bg-white p-5 transition hover:border-emerald-600"
+        >
+          <div className="flex items-center gap-3">
+            <span className="grid size-11 place-items-center rounded-xl bg-emerald-600 text-white">
+              <Bus className="size-5" aria-hidden />
+            </span>
+            <div>
+              <h2 className="font-semibold text-navy-900">Track Your Bus</h2>
+              <p className="text-xs text-muted">View live GPS location, ETA &amp; next stop</p>
+            </div>
+          </div>
+          <ArrowRight className="size-4 shrink-0 text-emerald-700" aria-hidden />
+        </Link>
+      </section>
+
+      <section className="container-page mt-8 grid gap-6 lg:grid-cols-2">
         <RouteList title="Popular train routes" icon={<Train className="size-5" />}>
           {POPULAR_TRAINS.map(([f, t]) => (
             <RouteLink key={f + t} href={`/trains/search?from=${f}&to=${t}&date=${tomorrow}`} from={getStation(f)?.city ?? f} to={getStation(t)?.city ?? t} sub={`${f} → ${t}`} />

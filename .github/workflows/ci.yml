@@ -53,4 +53,4 @@ jobs:
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-      - run: npx firebase-tools@15 deploy --only firestore:suryatravels,functions:surya-travels,hosting:suryatravels --project surya-4f39a --non-interactive
+      - run: npx firebase-tools@15 deploy --only firestore,functions:surya-travels,hosting:suryatravels --project surya-4f39a --non-interactive

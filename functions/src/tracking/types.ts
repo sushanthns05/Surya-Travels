@@ -1,4 +1,4 @@
-export type DataMode = "LIVE" | "DEMO" | "UNAVAILABLE";
+export type DataMode = "LIVE" | "SCHEDULE" | "UNAVAILABLE";
 
 export type TrackingFreshness = "FRESH" | "DELAYED" | "STALE" | "OFFLINE";
 
@@ -102,7 +102,7 @@ export interface BusLiveLocation {
   lastUpdatedAt: number | null;
   trackingStatus: BusTrackingStatus;
   freshness: TrackingFreshness;
-  dataSource: "DRIVER_GPS" | "GPS_DEVICE" | "PROVIDER_API" | "SIMULATED_DEMO";
+  dataSource: "DRIVER_GPS" | "GPS_DEVICE" | "PROVIDER_API" | "SIMULATED";
   dataMode: DataMode;
   distanceTravelledKm: number | null;
   distanceRemainingKm: number | null;

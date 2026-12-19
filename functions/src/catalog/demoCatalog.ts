@@ -202,12 +202,18 @@ const CORRIDORS: Corridor[] = [
     ["Surya Udupi Krishna Superfast", "Surya Konkan Gateway Superfast", "Superfast", "06:30", "23:05", ["3A", "3E", "SL", "2S"], 0.9],
     ["Surya Yakshagana Night Mail", "Surya Arabian Night Mail", "Mail", "19:45", "17:20", ["1A", "2A", "3A", "SL"], 1.08],
   ] },
+  // Bengaluru – Hassan – Mangaluru – Udupi – Kundapura – Byndoor – Bhatkal – Murdeshwar – Karwar
+  { cc: 26, stops: [["SBC", 0, 0], ["YPR", 6, 15], ["HAS", 183, 240], ["SKLR", 225, 300], ["MAJN", 359, 570], ["SL", 381, 600], ["UD", 419, 640], ["KUDA", 447, 672], ["BYNR", 474, 700], ["BTJL", 494, 722], ["MRDW", 509, 738], ["HNA", 529, 760], ["KT", 546, 778], ["ANKL", 574, 808], ["KAWR", 599, 835]], services: [
+    ["Surya Panchaganga Express", "Surya Karwar Bengaluru Express", "Express", "19:00", "18:15", ["2A", "3A", "SL", "2S"], 1.0],
+    ["Surya Kollur Superfast", "Surya Sahyadri Ghat Superfast", "Superfast", "07:10", "06:40", ["CC", "3A", "SL", "2S"], 0.9],
+    ["Surya Kodachadri Night Mail", "Surya Netravati Night Mail", "Mail", "21:30", "20:45", ["1A", "2A", "3A", "SL"], 1.08],
+  ] },
 ];
 
 
 // ───────────── timetable expansion: 5+ services per corridor, 10+ on busy corridors ─────────────
 
-const BUSY_CORRIDORS = new Set([1, 2, 3, 4, 5, 8, 12, 13, 15, 18]);
+const BUSY_CORRIDORS = new Set([1, 2, 3, 4, 5, 8, 12, 13, 15, 18, 26]);
 
 const NAME_POOL = (
   "Peacock Hornbill Myna Bulbul Sarus Flamingo Koel Oriole Hoopoe Drongo Barbet Egret Heron Ibis Kite Falcon Eagle Swift Swallow Sparrow " +

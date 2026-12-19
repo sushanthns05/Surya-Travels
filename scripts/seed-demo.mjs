@@ -28,7 +28,7 @@ if (!existsSync(new URL("../functions/lib/admin/seed.js", import.meta.url))) {
   process.exit(1);
 }
 
-process.env.FIRESTORE_DATABASE_ID ??= "suryatravels";
+process.env.FIRESTORE_DATABASE_ID ??= "(default)";
 const { initializeApp, getApps } = require("../functions/node_modules/firebase-admin/lib/app/index.js");
 if (!getApps().length) initializeApp({ projectId: process.env.GCLOUD_PROJECT });
 const { db } = require("../functions/lib/lib/firebase.js");

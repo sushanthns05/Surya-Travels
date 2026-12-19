@@ -82,7 +82,7 @@ export function BusTrackingSearchPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded bg-emerald-700 px-2 py-0.5 text-xs font-bold text-white">{b.fleetNo}</span>
                     <span className="font-semibold text-navy-900">{b.name}</span>
-                    <Badge tone={b.dataMode === "LIVE" ? "green" : b.dataMode === "DEMO" ? "amber" : "neutral"}>{b.dataMode}</Badge>
+                    <Badge tone={b.dataMode === "LIVE" ? "green" : b.dataMode === "SCHEDULE" ? "amber" : "neutral"}>{b.dataMode}</Badge>
                   </div>
                   <p className="mt-1 text-xs text-muted">{b.operatorName} · {b.routeLabel} · Dep {b.departureTime}</p>
                 </div>
@@ -211,7 +211,7 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
               <span className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-1 text-xs font-bold text-white">
                 <Bus className="size-3.5" /> {loc.fleetNo}
               </span>
-              <Badge tone={loc.dataMode === "LIVE" ? "green" : loc.dataMode === "DEMO" ? "amber" : "neutral"}>{loc.dataMode}</Badge>
+              <Badge tone={loc.dataMode === "LIVE" ? "green" : loc.dataMode === "SCHEDULE" ? "amber" : "neutral"}>{loc.dataMode}</Badge>
               <Badge tone={freshnessTone(loc.freshness)}>{loc.freshness}</Badge>
               <Badge tone="blue">{loc.trackingStatus}</Badge>
             </div>

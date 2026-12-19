@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { CheckCircle2, Clock, CreditCard, FlaskConical, Lock, RotateCcw, XCircle } from "lucide-react";
-import { Alert, Button, DemoBadge, EmptyState, Money, Spinner } from "@/components/common/ui";
+import { Clock, CreditCard, Lock, XCircle } from "lucide-react";
+import { Alert, Button, EmptyState, Money, Spinner } from "@/components/common/ui";
 import { FareSummary } from "@/components/booking/FareSummary";
 import { useCountdown, formatCountdown } from "@/hooks/useCountdown";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -9,6 +9,7 @@ import { errorMessage, paymentApi } from "@/services/api";
 import { watchBooking, type Booking } from "@/services/bookings";
 import { loadRazorpay } from "@/utils/razorpay";
 import { bookingTitle } from "@/utils/bookingText";
+import { TestGateway } from "@/components/payments/TestGateway";
 
 type Order =
   | { mode: "demo"; bookingId: string; reference: string; amountPaise: number; expiresAt: number; isDemo: true }
@@ -129,20 +130,7 @@ export function PaymentPage() {
           {!order ? (
             <Spinner label="Preparing payment" />
           ) : order.mode === "demo" ? (
-            <div>
-              <div className="flex items-center gap-2"><FlaskConical className="size-5 text-sun-600" /><h2 className="font-semibold">Test payment</h2><DemoBadge label="Nothing is charged" /></div>
-              <p className="mt-2 text-sm text-muted">
-                Online payments are in test mode until Surya Travels switches on live payments. Confirm the booking with a test payment below — nothing is charged and the ticket is marked TEST PAYMENT.
-              </p>
-              <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                <Button size="lg" variant="primary" onClick={() => demoPay("success")} loading={busy === "success"} disabled={!!busy} icon={<CheckCircle2 className="size-4" />}>
-                  Confirm with test payment
-                </Button>
-                <Button size="lg" variant="outline" onClick={() => demoPay("failure")} loading={busy === "failure"} disabled={!!busy} icon={<RotateCcw className="size-4" />}>
-                  Test a failed payment
-                </Button>
-              </div>
-            </div>
+            <TestGateway amountPaise={order.amountPaise} reference={order.reference} onPay={demoPay} />
           ) : order.mode === "razorpay" ? (
             <div>
               <div className="flex items-center gap-2"><CreditCard className="size-5 text-royal-600" /><h2 className="font-semibold">Pay securely with Razorpay</h2></div>

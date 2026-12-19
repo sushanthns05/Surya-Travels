@@ -1,6 +1,6 @@
 # Database schema
 
-Firestore named database **`suryatravels`** (asia-south1). Times are epoch milliseconds or server timestamps;
+Firestore **`(default)`** database of project `surya-4f39a`. Times are epoch milliseconds or server timestamps;
 dates are `YYYY-MM-DD` in IST; amounts are integer **paise**.
 
 | Collection | Key | Contents | Client access |

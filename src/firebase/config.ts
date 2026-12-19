@@ -15,7 +15,7 @@ export const firebaseConfig = {
   appId: env.VITE_FIREBASE_APP_ID,
 };
 
-export const DATABASE_ID: string = env.VITE_FIRESTORE_DATABASE_ID || "suryatravels";
+export const DATABASE_ID: string = env.VITE_FIRESTORE_DATABASE_ID || "(default)";
 export const FUNCTIONS_REGION: string = env.VITE_FUNCTIONS_REGION || "asia-south1";
 export const USE_EMULATORS = env.VITE_USE_EMULATORS === "true";
 

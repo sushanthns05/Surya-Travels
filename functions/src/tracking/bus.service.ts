@@ -21,112 +21,7 @@ import type {
   GeoPoint,
 } from "./types";
 
-/** Built-in demo buses so search & tracking work clearly in DEMO mode even before Firestore seeding. */
-const BUILTIN_DEMO_BUSES: Array<{
-  id: string;
-  fleetNo: string;
-  name: string;
-  operatorName: string;
-  fromCityId: string;
-  toCityId: string;
-  departureTime: string;
-  arrivalTime: string;
-  stops: Array<{
-    id: string;
-    name: string;
-    kind: "BOARDING" | "DROPPING" | "STOP";
-    lat: number;
-    lng: number;
-  }>;
-}> = [
-  {
-    id: "demo-bus-ka01",
-    fleetNo: "KA-01-ST-4012",
-    name: "Surya Volvo Multi-Axle (Demo)",
-    operatorName: "Surya Travels Express",
-    fromCityId: "bengaluru",
-    toCityId: "mysuru",
-    departureTime: "07:00",
-    arrivalTime: "10:15",
-    stops: [
-      {
-        id: "b1",
-        name: "Majestic Bus Stand, Bengaluru",
-        kind: "BOARDING",
-        lat: 12.9776,
-        lng: 77.5713,
-      },
-      {
-        id: "b2",
-        name: "Kengeri Satellite Town",
-        kind: "BOARDING",
-        lat: 12.9078,
-        lng: 77.4765,
-      },
-      {
-        id: "s1",
-        name: "Ramanagara Bypass",
-        kind: "STOP",
-        lat: 12.715,
-        lng: 77.2813,
-      },
-      {
-        id: "s2",
-        name: "Mandya Highway Stop",
-        kind: "STOP",
-        lat: 12.5269,
-        lng: 76.8981,
-      },
-      {
-        id: "d1",
-        name: "Mysuru Suburban Bus Stand",
-        kind: "DROPPING",
-        lat: 12.3106,
-        lng: 76.6529,
-      },
-    ],
-  },
-  {
-    id: "demo-bus-ka19",
-    fleetNo: "KA-19-ST-8820",
-    name: "Coastal Sleeper (Demo)",
-    operatorName: "Surya Travels Coastal",
-    fromCityId: "bengaluru",
-    toCityId: "mangaluru",
-    departureTime: "21:30",
-    arrivalTime: "06:30",
-    stops: [
-      {
-        id: "b1",
-        name: "Yesvantpur, Bengaluru",
-        kind: "BOARDING",
-        lat: 13.0238,
-        lng: 77.5504,
-      },
-      {
-        id: "s1",
-        name: "Hassan Bypass",
-        kind: "STOP",
-        lat: 13.0068,
-        lng: 76.1023,
-      },
-      {
-        id: "s2",
-        name: "Sakleshpur Ghat",
-        kind: "STOP",
-        lat: 12.9442,
-        lng: 75.7866,
-      },
-      {
-        id: "d1",
-        name: "Mangaluru KSRTC Stand",
-        kind: "DROPPING",
-        lat: 12.8855,
-        lng: 74.8419,
-      },
-    ],
-  },
-];
+
 
 interface BusTrackingDoc {
   busId: string;
@@ -140,7 +35,7 @@ interface BusTrackingDoc {
   lastUpdatedAt: number;
   trackingStatus: BusTrackingStatus;
   source: "DRIVER_GPS" | "GPS_DEVICE" | "PROVIDER_API";
-  dataMode: "LIVE" | "DEMO";
+  dataMode: "LIVE" | "SCHEDULE";
 }
 
 function defaultStopsForBus(
@@ -197,15 +92,6 @@ function defaultStopsForBus(
 }
 
 async function resolveBusMeta(busId: string) {
-  const builtin = BUILTIN_DEMO_BUSES.find(
-    (b) => b.id === busId || b.fleetNo.toLowerCase() === busId.toLowerCase(),
-  );
-  if (builtin) {
-    return {
-      ...builtin,
-      isDemo: true,
-    };
-  }
   try {
     const snap = await db().collection("buses").doc(busId).get();
     if (snap.exists) {
@@ -350,7 +236,7 @@ function formatBusLocation(
     lastUpdatedAt,
     trackingStatus,
     freshness,
-    dataSource: doc?.source ?? (meta.isDemo ? "SIMULATED_DEMO" : "DRIVER_GPS"),
+    dataSource: doc?.source ?? (meta.isDemo ? "SIMULATED" : "DRIVER_GPS"),
     dataMode: doc ? doc.dataMode : "UNAVAILABLE",
     distanceTravelledKm: hasLiveDoc ? travelledKm : null,
     distanceRemainingKm: totalKm > 0 ? remainingKm : null,
@@ -386,7 +272,7 @@ export async function searchTrackedBuses(query: string) {
     operatorName: string;
     routeLabel: string;
     departureTime: string;
-    dataMode: "LIVE" | "DEMO" | "UNAVAILABLE";
+    dataMode: "LIVE" | "SCHEDULE" | "UNAVAILABLE";
     trackingStatus: BusTrackingStatus;
   }> = [];
 
@@ -414,7 +300,7 @@ export async function searchTrackedBuses(query: string) {
               operatorName: meta.operatorName,
               routeLabel: `${getCity(meta.fromCityId)?.name ?? meta.fromCityId} → ${getCity(meta.toCityId)?.name ?? meta.toCityId}`,
               departureTime: meta.departureTime,
-              dataMode: meta.isDemo ? "DEMO" : "LIVE",
+              dataMode: meta.isDemo ? "SCHEDULE" : "LIVE",
               trackingStatus: "OFFLINE",
             });
           }
@@ -442,33 +328,13 @@ export async function searchTrackedBuses(query: string) {
           operatorName: b.name,
           routeLabel: `${from} → ${to}`,
           departureTime: b.departureTime,
-          dataMode: b.isDemo ? "DEMO" : "UNAVAILABLE",
+          dataMode: b.isDemo ? "SCHEDULE" : "UNAVAILABLE",
           trackingStatus: "OFFLINE",
         });
       }
     }
   } catch {
-    // Firestore unavailable; fall through to builtin demo catalog
-  }
-
-  for (const b of BUILTIN_DEMO_BUSES) {
-    if (seen.has(b.id)) continue;
-    const from = getCity(b.fromCityId)?.name ?? b.fromCityId;
-    const to = getCity(b.toCityId)?.name ?? b.toCityId;
-    const hay =
-      `${b.fleetNo} ${b.name} ${b.operatorName} ${from} ${to}`.toLowerCase();
-    if (!term || hay.includes(term)) {
-      results.push({
-        busId: b.id,
-        fleetNo: b.fleetNo,
-        name: b.name,
-        operatorName: b.operatorName,
-        routeLabel: `${from} → ${to}`,
-        departureTime: b.departureTime,
-        dataMode: "DEMO",
-        trackingStatus: "OFFLINE",
-      });
-    }
+    // Firestore unavailable
   }
 
   return results.slice(0, 25);
@@ -567,7 +433,7 @@ export async function startTrackingSession(
   const id = `${input.busId}_${input.tripId}`;
   const sessionRef = db().collection("trackingSessions").doc(id);
   const trackRef = db().collection("busTracking").doc(id);
-  const dataMode = input.demo ? "DEMO" : "LIVE";
+  const dataMode = "LIVE";
 
   await sessionRef.set(
     {
@@ -661,7 +527,7 @@ export async function ingestBusLocation(
   const id = `${input.busId}_${input.tripId}`;
   const sessionSnap = await db().collection("trackingSessions").doc(id).get();
   const sessionData = sessionSnap.data() as
-    | { status?: string; dataMode?: "LIVE" | "DEMO"; driverId?: string }
+    | { status?: string; dataMode?: "LIVE" | "SCHEDULE"; driverId?: string }
     | undefined;
   if (sessionData?.status === "COMPLETED") {
     fail("failed-precondition", "This tracking session has already ended.");
@@ -679,7 +545,7 @@ export async function ingestBusLocation(
     lastUpdatedAt: tsCheck.epoch,
     trackingStatus: "ACTIVE",
     source: "DRIVER_GPS",
-    dataMode: sessionData?.dataMode === "DEMO" ? "DEMO" : "LIVE",
+    dataMode: sessionData?.dataMode === "SCHEDULE" ? "SCHEDULE" : "LIVE",
   };
 
   await db().collection("busTracking").doc(id).set(doc, { merge: true });

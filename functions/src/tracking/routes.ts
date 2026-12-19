@@ -63,7 +63,7 @@ export async function handleTrackingRequest(
       service: "surya-travels-api",
       version: "2.0.0",
       tracking: {
-        trainProvider: (process.env.TRAIN_TRACKING_PROVIDER ?? "demo").toLowerCase(),
+        trainProvider: (process.env.TRAIN_TRACKING_PROVIDER ?? "timetable").toLowerCase(),
         realtime: "socket.io",
       },
       timestamp: Date.now(),

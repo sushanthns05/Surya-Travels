@@ -137,7 +137,17 @@ function BookingRow({ b }: { b: Booking }) {
         <p className="mt-1 truncate text-sm font-medium">{bookingTitle(b)}</p>
         <p className="text-xs text-muted">Departs {b.journey.departure} · {b.passengers.length} passenger(s) · <Money paise={b.fare.totalPaise} /></p>
       </div>
-      <div className="flex shrink-0 gap-2">
+      <div className="flex shrink-0 flex-wrap gap-2">
+        {b.status === "CONFIRMED" && b.mode === "bus" && b.journey.busId && (
+          <Link to={`/tracking/buses/${encodeURIComponent(String(b.journey.busId))}/${encodeURIComponent(b.journey.journeyDate)}`}>
+            <Button size="sm" variant="outline">Track Bus</Button>
+          </Link>
+        )}
+        {b.status === "CONFIRMED" && b.mode === "train" && b.journey.trainNumber && (
+          <Link to={`/tracking/trains/${encodeURIComponent(String(b.journey.trainNumber))}/${encodeURIComponent(b.journey.journeyDate)}`}>
+            <Button size="sm" variant="outline">Track Train</Button>
+          </Link>
+        )}
         {b.status === "PENDING_PAYMENT" && <Link to={`/payment/${b.id}`}><Button size="sm">Pay now</Button></Link>}
         {b.status === "CONFIRMED" && (
           <Button size="sm" variant="outline" loading={busy} icon={<Download className="size-4" />} onClick={async () => { setBusy(true); try { await downloadTicketPdf(b, settings ? { email: settings.support.email, phone: settings.support.phone } : null); } finally { setBusy(false); } }}>

@@ -87,7 +87,7 @@ export function TrackingMap({
     const bounds: [number, number][] = [];
 
     if (polyline.length >= 2) {
-      L.polyline(polyline, { color: "#0f2744", weight: 4, opacity: 0.85, dashArray: dataMode === "DEMO" ? "8 6" : undefined }).addTo(layer);
+      L.polyline(polyline, { color: "#0f2744", weight: 4, opacity: 0.85, dashArray: dataMode === "SCHEDULE" ? "8 6" : undefined }).addTo(layer);
       bounds.push(...polyline);
     }
 
@@ -138,12 +138,12 @@ export function TrackingMap({
             className={`rounded-full px-3 py-1 text-xs font-bold tracking-wide shadow ${
               dataMode === "LIVE"
                 ? "bg-emerald-600 text-white"
-                : dataMode === "DEMO"
+                : dataMode === "SCHEDULE"
                 ? "bg-amber-500 text-navy-950"
                 : "bg-slate-700 text-white"
             }`}
           >
-            {dataMode === "LIVE" ? "● LIVE" : dataMode === "DEMO" ? "DEMO MODE" : "UNAVAILABLE"}
+            {dataMode === "LIVE" ? "● LIVE" : dataMode === "SCHEDULE" ? "TIMETABLE" : "UNAVAILABLE"}
           </span>
         )}
         {estimatedLabel && (

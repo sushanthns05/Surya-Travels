@@ -59,7 +59,7 @@ export function AdminRefunds() {
                           r.isDemo ? (
                             <div className="flex justify-end gap-1">
                               {r.status === "PENDING" && <Button size="sm" variant="outline" loading={busyId === r.id + "initiate"} onClick={() => act(r, "initiate")}>Start</Button>}
-                              <Button size="sm" variant="outline" loading={busyId === r.id + "mark_successful"} onClick={() => act(r, "mark_successful")}>Simulate success</Button>
+                              <Button size="sm" variant="outline" loading={busyId === r.id + "mark_successful"} onClick={() => act(r, "mark_successful")}>Mark refunded (test payment)</Button>
                               <Button size="sm" variant="ghost" loading={busyId === r.id + "mark_failed"} onClick={() => act(r, "mark_failed")}>Fail</Button>
                             </div>
                           ) : (

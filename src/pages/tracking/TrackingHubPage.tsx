@@ -98,11 +98,11 @@ export function TrackingHubPage() {
               </Button>
             </form>
             <div className="mt-4 flex flex-wrap gap-2 text-xs">
-              <Link to={`/tracking/buses/demo-bus-ka01/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                KA-01-ST-4012 (BLR→MYS)
+              <Link to={`/tracking/buses/st-bus-bengaluru-mysuru-0530/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
+                ST-B0001 (Bengaluru → Mysuru)
               </Link>
-              <Link to={`/tracking/buses/demo-bus-ka19/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                KA-19-ST-8820 (BLR→MLR)
+              <Link to="/bus-status" className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
+                Find your bus
               </Link>
             </div>
           </div>

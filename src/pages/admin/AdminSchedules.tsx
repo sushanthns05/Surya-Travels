@@ -194,7 +194,7 @@ function InventoryViewer({ mode, entity, date, onClose }: { mode: "bus" | "train
         )
       ) : !train ? <Spinner /> : (
         <div className="space-y-2">
-          <p className="text-xs text-muted">Full-route availability (train start date). Demo trains show simulated baseline occupancy plus real Surya Travels bookings.</p>
+          <p className="text-xs text-muted">Full-route availability (train start date). Counts are live Surya Travels bookings.</p>
           <table className="table-base">
             <thead><tr><th>Class</th><th>Status</th><th>Count</th><th>Fare (full route)</th></tr></thead>
             <tbody>{train.map((c) => <tr key={c.classCode}><td><Badge>{c.classCode as TrainClass}</Badge></td><td><StatusBadge status={c.status} /></td><td>{c.count}</td><td>₹{(c.farePaise / 100).toLocaleString("en-IN")}</td></tr>)}</tbody>

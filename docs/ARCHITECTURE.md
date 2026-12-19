@@ -8,7 +8,7 @@
 └──────────────┬───────────────────────────────────────────────────────────────┬────────────────────────────────┘
                │ httpsCallable {op, data}                                      │ Firestore reads (rules-checked)
                ▼                                                               ▼
-┌──────── Cloud Functions v2 · asia-south1 · codebase "surya-travels" ────────┐   ┌── Firestore DB "suryatravels" ──┐
+┌──────── Cloud Functions v2 · asia-south1 · codebase "surya-travels" ────────┐   ┌── Firestore DB "(default)" ─────┐
 │ publicApi   customerApi   paymentApi   adminApi        (dispatcher)          │──▶│ trains, buses, bookings, ...   │
 │ razorpayWebhook (HTTPS)   releaseExpiredSeatHolds (every 5 min)              │   └────────────────────────────────┘
 │ lib/: auth context · zod validation · roles · rate limit · audit · errors    │

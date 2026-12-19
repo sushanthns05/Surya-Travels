@@ -28,80 +28,7 @@ export interface TrainTrackingProvider {
   getEstimatedArrival(trainNumber: string, journeyDate: string, now: number): Promise<{ eta: number | null; delayMinutes: number | null; label: string }>;
 }
 
-/** Static, deterministic demo trains so the tracking experience works even before Firestore catalog seeding. */
-const BUILTIN_DEMO_TRAINS: Train[] = [
-  {
-    id: "demo-12007",
-    number: "12007",
-    name: "Shatabdi Express (Demo)",
-    type: "SHATABDI",
-    active: true,
-    isDemo: true,
-    runningDays: [0, 1, 2, 3, 4, 5, 6],
-    classes: ["CC", "EC"],
-    stops: [
-      { code: "MAS", arrival: null, departure: "06:00", dayOffset: 0, distanceKm: 0, haltMin: 0 },
-      { code: "KPD", arrival: "07:43", departure: "07:45", dayOffset: 0, distanceKm: 130, haltMin: 2 },
-      { code: "BWT", arrival: "09:48", departure: "09:50", dayOffset: 0, distanceKm: 292, haltMin: 2 },
-      { code: "SBC", arrival: "10:45", departure: "10:50", dayOffset: 0, distanceKm: 362, haltMin: 5 },
-      { code: "MYA", arrival: "12:08", departure: "12:10", dayOffset: 0, distanceKm: 455, haltMin: 2 },
-      { code: "MYS", arrival: "13:00", departure: null, dayOffset: 0, distanceKm: 500, haltMin: 0 },
-    ],
-  } as unknown as Train,
-  {
-    id: "demo-16515",
-    number: "16515",
-    name: "Karwar Express (Demo)",
-    type: "EXPRESS",
-    active: true,
-    isDemo: true,
-    runningDays: [0, 1, 2, 3, 4, 5, 6],
-    classes: ["SL", "3A", "2A"],
-    stops: [
-      { code: "YPR", arrival: null, departure: "07:10", dayOffset: 0, distanceKm: 0, haltMin: 0 },
-      { code: "HAS", arrival: "09:50", departure: "09:55", dayOffset: 0, distanceKm: 185, haltMin: 5 },
-      { code: "SKLR", arrival: "11:00", departure: "11:10", dayOffset: 0, distanceKm: 227, haltMin: 10 },
-      { code: "MAJN", arrival: "16:30", departure: "16:40", dayOffset: 0, distanceKm: 357, haltMin: 10 },
-      { code: "UD", arrival: "18:05", departure: "18:07", dayOffset: 0, distanceKm: 432, haltMin: 2 },
-      { code: "KAWR", arrival: "21:45", departure: null, dayOffset: 0, distanceKm: 615, haltMin: 0 },
-    ],
-  } as unknown as Train,
-  {
-    id: "demo-12951",
-    number: "12951",
-    name: "Mumbai Rajdhani (Demo)",
-    type: "RAJDHANI",
-    active: true,
-    isDemo: true,
-    runningDays: [0, 1, 2, 3, 4, 5, 6],
-    classes: ["3A", "2A", "1A"],
-    stops: [
-      { code: "MMCT", arrival: null, departure: "17:00", dayOffset: 0, distanceKm: 0, haltMin: 0 },
-      { code: "ST", arrival: "19:43", departure: "19:48", dayOffset: 0, distanceKm: 263, haltMin: 5 },
-      { code: "BRC", arrival: "21:14", departure: "21:24", dayOffset: 0, distanceKm: 393, haltMin: 10 },
-      { code: "NDLS", arrival: "08:32", departure: null, dayOffset: 1, distanceKm: 1384, haltMin: 0 },
-    ],
-  } as unknown as Train,
-];
 
-function matchBuiltinTrains(q: string): Train[] {
-  const term = q.trim().toLowerCase();
-  if (!term) return BUILTIN_DEMO_TRAINS;
-  return BUILTIN_DEMO_TRAINS.filter((t) => {
-    const src = getStation(t.stops[0]!.code);
-    const dst = getStation(t.stops[t.stops.length - 1]!.code);
-    return (
-      t.number.toLowerCase().includes(term) ||
-      t.name.toLowerCase().includes(term) ||
-      (src?.code.toLowerCase().includes(term) ?? false) ||
-      (src?.name.toLowerCase().includes(term) ?? false) ||
-      (src?.city.toLowerCase().includes(term) ?? false) ||
-      (dst?.code.toLowerCase().includes(term) ?? false) ||
-      (dst?.name.toLowerCase().includes(term) ?? false) ||
-      (dst?.city.toLowerCase().includes(term) ?? false)
-    );
-  });
-}
 
 async function resolveTrainByNumber(trainNumber: string): Promise<Train | null> {
   const clean = trainNumber.trim();
@@ -116,9 +43,9 @@ async function resolveTrainByNumber(trainNumber: string): Promise<Train | null> 
       return { id: byId.id, ...(byId.data() as Omit<Train, "id">) };
     }
   } catch {
-    // Firestore unavailable; fall through to builtin demo catalog
+    // Firestore unavailable
   }
-  return BUILTIN_DEMO_TRAINS.find((t) => t.number === clean || t.id === clean) ?? null;
+  return null;
 }
 
 function buildPolyline(train: Train): [number, number][] {
@@ -134,9 +61,9 @@ function buildPolyline(train: Train): [number, number][] {
 const statusCache = new Map<string, { at: number; value: TrainLiveStatus }>();
 const CACHE_TTL_MS = 25_000;
 
-export class DemoTrainTrackingProvider implements TrainTrackingProvider {
-  readonly id = "demo_timetable";
-  readonly dataMode: DataMode = "DEMO";
+export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
+  readonly id = "surya_timetable";
+  readonly dataMode: DataMode = "SCHEDULE";
 
   async searchTrains(query: string): Promise<TrainSearchSuggestion[]> {
     const seen = new Set<string>();
@@ -159,30 +86,12 @@ export class DemoTrainTrackingProvider implements TrainTrackingProvider {
             destinationCode: m.to,
             destinationName: dst?.name ?? m.to,
             scheduledDeparture: "See schedule",
-            dataMode: "DEMO",
+            dataMode: "SCHEDULE",
           });
         }
       } catch {
-        // Fallback to builtin demo trains if Firestore isn't ready
+        // Firestore not reachable: return what we have
       }
-    }
-
-    for (const t of matchBuiltinTrains(term)) {
-      if (seen.has(t.number)) continue;
-      seen.add(t.number);
-      const s0 = t.stops[0]!;
-      const sLast = t.stops[t.stops.length - 1]!;
-      results.push({
-        trainNumber: t.number,
-        trainId: t.id,
-        trainName: t.name,
-        sourceCode: s0.code,
-        sourceName: getStation(s0.code)?.name ?? s0.code,
-        destinationCode: sLast.code,
-        destinationName: getStation(sLast.code)?.name ?? sLast.code,
-        scheduledDeparture: s0.departure ?? "--:--",
-        dataMode: "DEMO",
-      });
     }
 
     return results.slice(0, 15);
@@ -393,10 +302,10 @@ export class DemoTrainTrackingProvider implements TrainTrackingProvider {
       estimatedLatitude: estLat,
       estimatedLongitude: estLng,
       positionType,
-      dataMode: "DEMO",
+      dataMode: "SCHEDULE",
       provider: this.id,
       providerMessage:
-        "DEMO MODE: Estimated position computed from timetable and operations updates. Configure TRAIN_TRACKING_PROVIDER=authorized with licensed API credentials for live railway enquiry data.",
+        "Estimated position computed live from the Surya Travels timetable and delays reported by Surya operations.",
       lastUpdatedAt: now,
       stale: false,
       stops,
@@ -417,7 +326,7 @@ export class DemoTrainTrackingProvider implements TrainTrackingProvider {
     return {
       eta: status.expectedArrival,
       delayMinutes: status.delayMinutes,
-      label: status.dataMode === "DEMO" ? "Estimated from timetable (DEMO)" : "Provider ETA",
+      label: status.dataMode === "SCHEDULE" ? "Estimated from timetable (DEMO)" : "Provider ETA",
     };
   }
 }
@@ -535,9 +444,9 @@ export class AuthorizedTrainTrackingProvider implements TrainTrackingProvider {
 }
 
 export function getTrainTrackingProvider(): TrainTrackingProvider {
-  const mode = (process.env.TRAIN_TRACKING_PROVIDER ?? "demo").toLowerCase();
-  if (mode === "authorized") {
-    return new AuthorizedTrainTrackingProvider();
+  const mode = (process.env.TRAIN_TRACKING_PROVIDER ?? "authorized").toLowerCase();
+  if (mode === "timetable" && process.env.ALLOW_TIMETABLE_ESTIMATES === "true") {
+    return new TimetableTrainTrackingProvider();
   }
-  return new DemoTrainTrackingProvider();
+  return new AuthorizedTrainTrackingProvider();
 }

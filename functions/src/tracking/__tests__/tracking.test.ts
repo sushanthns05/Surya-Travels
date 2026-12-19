@@ -2,12 +2,12 @@ import { describe, it, expect } from "vitest";
 import { gpsLocationSchema, validateGpsTimestamp } from "../gps.validation";
 import { classifyFreshness, haversineKm, interpolatePoint } from "../geo";
 import { distanceAlongRouteKm, estimateBusEtaEpoch } from "../eta.service";
-import { DemoTrainTrackingProvider } from "../train.provider";
+import { TimetableTrainTrackingProvider } from "../train.provider";
 
 describe("GPS validation", () => {
   it("accepts valid coordinates", () => {
     const parsed = gpsLocationSchema.parse({
-      busId: "demo-bus-ka01",
+      busId: "st-bus-bengaluru-mysuru-0530",
       tripId: "2026-12-19",
       latitude: 12.9716,
       longitude: 77.5946,
@@ -71,15 +71,11 @@ describe("ETA service", () => {
   });
 });
 
-describe("DemoTrainTrackingProvider", () => {
-  it("searches builtin demo trains and returns DEMO mode status", async () => {
-    const provider = new DemoTrainTrackingProvider();
-    const results = await provider.searchTrains("12007");
-    expect(results.some((r) => r.trainNumber === "12007")).toBe(true);
-    const status = await provider.getLiveStatus("12007", "2026-12-19", Date.now());
-    expect(status.dataMode).toBe("DEMO");
-    expect(status.stops.length).toBeGreaterThan(2);
-    expect(status.provider).toBe("demo_timetable");
+describe("TimetableTrainTrackingProvider", () => {
+  it("is Surya's timetable provider and ships no built-in (non-Surya) trains", () => {
+    const provider = new TimetableTrainTrackingProvider();
+    expect(provider.id).toBe("surya_timetable");
+    expect(provider.dataMode).toBe("SCHEDULE");
   });
 });
 

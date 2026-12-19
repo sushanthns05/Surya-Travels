@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 import { Bus, TriangleAlert } from "lucide-react";
 import { SearchWidget } from "@/components/booking/SearchWidget";
 import { BusCard } from "@/components/buses/BusCard";
-import { Alert, EmptyState, Skeleton } from "@/components/common/ui";
+import { EmptyState, Skeleton } from "@/components/common/ui";
 import { Chip, FilterGroup, FilterPanel, SortBar } from "@/components/common/FilterPanel";
 import { useAsync } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -88,11 +88,6 @@ export function BusSearchPage() {
                 ]}
               />
             </div>
-            {data?.simulated && (
-              <Alert kind="warning" className="mb-4" title="Demo inventory">
-                Operators, buses, fares and seat availability shown here are simulated. Seat holds are real and expire automatically. Ratings are shown only where genuine review data exists.
-              </Alert>
-            )}
             {loading ? (
               <div className="space-y-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-40 w-full rounded-xl" />)}</div>
             ) : error ? (

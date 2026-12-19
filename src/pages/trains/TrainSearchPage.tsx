@@ -78,11 +78,6 @@ export function TrainSearchPage() {
               </div>
               <SortBar value={sort} onChange={setSort} options={[{ value: "departure", label: "Departure time" }, { value: "arrival", label: "Arrival time" }, { value: "fare", label: "Lowest fare" }, { value: "duration", label: "Shortest duration" }]} />
             </div>
-            {data?.simulated && (
-              <Alert kind="warning" className="mb-4" title="Demo inventory">
-                These trains, fares and availability are simulated for demonstration. Bookings are not valid railway tickets and no railway PNR is issued.
-              </Alert>
-            )}
             {quota === "TQ" && (
               <Alert kind="info" className="mb-4" title="Tatkal quota">
                 Tatkal booking opens one day before the journey (from the train's starting station) at 10:00 IST for AC classes and 11:00 IST for Sleeper and Second Sitting. Fares include the Tatkal charge, a maximum of 4 passengers is allowed, and confirmed Tatkal tickets are not refundable.

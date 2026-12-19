@@ -8,9 +8,8 @@ import { formatTimeIST, todayDateInput, trackingApi } from "@/services/tracking"
 export function DriverTrackingPage() {
   useDocumentTitle("Driver Live GPS Tracking");
   const { user } = useAuth();
-  const [busId, setBusId] = useState("demo-bus-ka01");
+  const [busId, setBusId] = useState("");
   const [tripId, setTripId] = useState(todayDateInput());
-  const [demoMode, setDemoMode] = useState(true);
   const [status, setStatus] = useState<"IDLE" | "ACTIVE" | "PAUSED" | "COMPLETED">("IDLE");
   const [permission, setPermission] = useState<string>("prompt");
   const [accuracy, setAccuracy] = useState<number | null>(null);
@@ -90,7 +89,7 @@ export function DriverTrackingPage() {
   const handleStart = async () => {
     setError(null);
     try {
-      await trackingApi.startBusSession(busId, tripId, demoMode);
+      await trackingApi.startBusSession(busId, tripId);
       setStatus("ACTIVE");
       startGpsWatcher();
     } catch (e) {
@@ -166,10 +165,6 @@ export function DriverTrackingPage() {
                 onChange={(e) => setTripId(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-line px-3 py-2.5 text-sm text-navy-900 outline-none focus:border-navy-900"
               />
-            </label>
-            <label className="flex items-center gap-2 text-xs text-muted">
-              <input type="checkbox" checked={demoMode} disabled={status === "ACTIVE"} onChange={(e) => setDemoMode(e.target.checked)} />
-              Mark session as DEMO (uncheck for authorized LIVE fleet trip)
             </label>
           </div>
 

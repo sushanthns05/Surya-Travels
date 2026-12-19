@@ -88,7 +88,7 @@ Detailed documents: [Architecture](docs/ARCHITECTURE.md) · [Database schema](do
 Browser (React SPA) ──callable──▶ Cloud Functions (publicApi · customerApi · paymentApi · adminApi)
       │                                   │  zod validation · auth/role checks · rate limits · audit log
       │ read-only (rules)                 ▼
-      └──────────────────────────▶ Firestore "suryatravels"  ◀── razorpayWebhook · releaseExpiredSeatHolds (5 min)
+      └──────────────────────────▶ Firestore "(default)"  ◀── razorpayWebhook · releaseExpiredSeatHolds (5 min)
 ```
 
 All writes that matter (bookings, inventory, payments, refunds, coupons, roles) go through Cloud Functions and
@@ -125,8 +125,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 - Project: **`surya-4f39a`** (shared with other apps; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 - Hosting target `suryatravels` → site `suryatravels` (`https://suryatravels.web.app`).
-- Firestore: named database **`suryatravels`** in `asia-south1`, so Surya Travels never touches the project's
-  `(default)` database used by other apps.
+- Firestore: the project's **`(default)`** database (the project is on the Spark plan, which allows no named
+  databases). Surya's collections and security rules live there; see the note in docs/DEPLOYMENT.md before deploying rules.
 - Functions codebase `surya-travels`, region `asia-south1`.
 - Because Authentication is shared across the project, roles live in namespaced custom claims (`stRole`, `stBlocked`)
   that are merged into existing claims, never replacing them.
@@ -139,7 +139,7 @@ Anything prefixed `VITE_` is bundled into public JavaScript, so it must never ho
 | Variable | Purpose |
 | --- | --- |
 | `VITE_FIREBASE_*` | Firebase web app config |
-| `VITE_FIRESTORE_DATABASE_ID` | `suryatravels` |
+| `VITE_FIRESTORE_DATABASE_ID` | `(default)` |
 | `VITE_FUNCTIONS_REGION` | `asia-south1` |
 | `VITE_APPCHECK_SITE_KEY` | reCAPTCHA Enterprise site key for App Check (optional) |
 | `VITE_USE_EMULATORS` | `true` to use local emulators |
@@ -148,7 +148,7 @@ Anything prefixed `VITE_` is bundled into public JavaScript, so it must never ho
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `FIRESTORE_DATABASE_ID` | `suryatravels` | Named database |
+| `FIRESTORE_DATABASE_ID` | `(default)` | Firestore database (a named DB needs the Blaze plan) |
 | `PAYMENT_MODE` | `demo` | `demo` = test payments; `razorpay` = Razorpay (disables test payments) |
 | `DEMO_PAYMENTS_ENABLED` | `true` | Kill switch for test payments |
 | `RAZORPAY_KEY_ID` | – | Public key id (`rzp_test_…`) |
@@ -172,9 +172,10 @@ for Firebase to restore the session before redirecting.
 ## Firestore setup
 
 ```bash
-firebase firestore:databases:create suryatravels --location=asia-south1 --project surya-4f39a
-firebase deploy --only firestore:suryatravels --project surya-4f39a   # rules + indexes for the named DB only
+firebase deploy --only firestore --project surya-4f39a   # rules + indexes for the (default) database
 ```
+
+Deploying rules replaces the `(default)` database's existing rules. Check that no other app relies on them first.
 
 Schema: [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md).
 
@@ -247,7 +248,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for prerequisites, order and verifi
 
 ```bash
 npm run build
-firebase deploy --only firestore:suryatravels,functions:surya-travels,hosting:suryatravels --project surya-4f39a
+firebase deploy --only firestore,functions:surya-travels,hosting:suryatravels --project surya-4f39a
 ```
 
 ## Security considerations

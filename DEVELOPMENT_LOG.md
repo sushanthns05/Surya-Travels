@@ -7,7 +7,7 @@
 | 1 Repository inspection and architecture | Done. Project `surya-4f39a` (shared), hosting site `suryatravels`, empty Git repo |
 | 2 Project initialisation and design system | Done. Vite + React 19 + Tailwind v4, Surya brand, logo, UI kit |
 | 3 Customer frontend | Done. Home, search, details, seats, checkout, payment, confirmation, account, info pages |
-| 4 Auth and Firestore | Done. Email/Google auth, profile, named DB `suryatravels` |
+| 4 Auth and Firestore | Done. Email/Google auth, profile, Firestore `(default)` DB (Spark plan) |
 | 5 Train search and booking | Done. 350 Surya trains, General + Tatkal quotas, berth allocation, RAC/WL |
 | 6 Bus search, seat map, inventory | Done. 220 Surya buses, transactional holds, ladies seats, expiry job |
 | 7 Checkout and payments | Done. Server pricing, coupons, Razorpay test architecture, labelled test payment |
@@ -39,7 +39,7 @@
 
 ## Configuration still required (owner)
 
-- Blaze plan; create Firestore DB `suryatravels` (asia-south1).
+- Render env: `FIRESTORE_DATABASE_ID=(default)`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `BOOTSTRAP_ADMIN_EMAILS`.
 - Enable Email/Password and Google sign-in; authorised domain.
 - `functions/.env.surya-4f39a` with `BOOTSTRAP_ADMIN_EMAILS`.
 - Razorpay test keys (optional), App Check key (optional), email provider (optional).

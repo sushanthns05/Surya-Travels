@@ -198,8 +198,8 @@ export async function setRefundStatus(refundId: string, status: RefundStatus, ex
   const label = { PENDING: "pending", PROCESSING: "being processed", SUCCESSFUL: "completed", FAILED: "failed" }[status];
   await createNotification(r.uid, {
     type: "REFUND_UPDATE",
-    title: `Refund ${label}${r.isDemo ? " (simulated)" : ""}`,
-    body: `Your refund of ${formatINR(r.amountPaise)} for ${r.reference} is ${label}.${r.isDemo ? " This is a demo booking — no real money is involved." : ""}`,
+    title: `Refund ${label}`,
+    body: `Your refund of ${formatINR(r.amountPaise)} for ${r.reference} is ${label}.${r.isDemo ? " This booking was paid with a test payment, so no money was charged or returned." : ""}`,
     bookingId: r.bookingId,
   });
   return { refundId, status };

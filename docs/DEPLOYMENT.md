@@ -9,8 +9,8 @@ The project is shared with other apps. Deploy **only** the Surya Travels resourc
 ## One-time prerequisites (project owner)
 
 1. **Blaze plan** on `surya-4f39a` (required for Cloud Functions, Secret Manager and the named database).
-2. **Firestore database**:
-   `firebase firestore:databases:create suryatravels --location=asia-south1 --project surya-4f39a`
+2. **Firestore database**: Surya uses the project's `(default)` database (no Blaze plan needed for it). Deploying
+   `firestore.rules` **replaces** that database's rules: confirm no other app in the project relies on them first.
 3. **Authentication** → Sign-in method: enable *Email/Password* and *Google*. Settings → Authorized domains: confirm
    `suryatravels.web.app` (and any custom domain).
 4. **Admin bootstrap email**: create `functions/.env.surya-4f39a` (git-ignored) with
@@ -36,7 +36,7 @@ npm run build
 ## Deploy (in this order)
 
 ```bash
-firebase deploy --only firestore:suryatravels --project surya-4f39a          # rules + indexes
+firebase deploy --only firestore --project surya-4f39a                       # rules + indexes ((default) DB)
 firebase deploy --only functions:surya-travels --project surya-4f39a         # backend
 firebase deploy --only hosting:suryatravels --project surya-4f39a            # web app
 ```

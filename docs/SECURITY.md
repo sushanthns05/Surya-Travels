@@ -6,7 +6,8 @@
   are decided only inside Cloud Functions. The client never sends an authoritative amount.
 - **Least privilege rules.** `firestore.rules` denies all client writes except profile fields, saved passengers,
   notification read flags and support-ticket creation. Each is limited to the owner and to whitelisted keys.
-- **Separate database.** Surya Travels uses the named database `suryatravels`, isolated from other apps in the shared project.
+- **Database.** Surya Travels uses the project's `(default)` Firestore database. Its rules deny every path they do not
+  name, so any other app sharing that database needs its own `match` blocks added to `firestore.rules`.
 
 ## Threats and controls
 

@@ -32,7 +32,7 @@
   },
   "firestore": [
     {
-      "database": "suryatravels",
+      "database": "(default)",
       "rules": "firestore.rules",
       "indexes": "firestore.indexes.json"
     }
