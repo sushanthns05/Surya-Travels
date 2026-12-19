@@ -507,3 +507,26 @@ describe("Admin passenger chart", () => {
     expect((await pax(g))[0].allocation.label).toBe("RAC 1");
   });
 });
+
+describe("UPI payments awaiting admin approval", () => {
+  it("holds the booking past the payment window until an admin approves it", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: addDays(DATE, 2) });
+    const t = s.results[0];
+    const cls = t.classes.find((c) => c.status === "AVAILABLE")!;
+    const created = await call<{ bookingId: string; expiresAt: number }>(customerOps, ctx("u-upi"), "createBooking", {
+      mode: "train", trainId: t.trainId, date: t.journeyDate, from: t.from, to: t.to, classCode: cls.classCode,
+      passengers: [{ name: "Upi Payer", age: 40, gender: "M" }], contact, idempotencyKey: key(),
+    });
+    const utr = String(Date.now()).slice(-12).padStart(12, "4");
+    await call(paymentOps, ctx("u-upi"), "submitUpiPayment", { bookingId: created.bookingId, utr });
+    // The 15-minute window passes: the booking must not be released.
+    expect(await expireBooking(created.bookingId, created.expiresAt + 60_000)).toBe(false);
+    const ops = ctx("ops", "ops_admin");
+    await expectCode(call(adminOps, ctx("sup", "support"), "reviewUpiPayment", { bookingId: created.bookingId, decision: "approve" }), "permission-denied");
+    const r = await call<{ status: string }>(adminOps, ops, "reviewUpiPayment", { bookingId: created.bookingId, decision: "approve" });
+    expect(r.status).toBe("CONFIRMED");
+    const b = (await db().collection("bookings").doc(created.bookingId).get()).data()!;
+    expect(b).toMatchObject({ status: "CONFIRMED", paymentStatus: "PAID" });
+    expect(b.passengers[0].allocation.status).toBe("CNF");
+  });
+});

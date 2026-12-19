@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router";
 import { clsx } from "clsx";
-import { BarChart3, Building2, MapPinned, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Radio, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink, ClipboardList } from "lucide-react";
+import { BarChart3, Building2, MapPinned, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Radio, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink, ClipboardList, BadgeCheck } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { Badge } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
@@ -15,6 +15,7 @@ import { AdminStations } from "./AdminStations";
 import { AdminSchedules } from "./AdminSchedules";
 import { AdminBookings } from "./AdminBookings";
 import { AdminTrainChart } from "./AdminTrainChart";
+import { AdminPaymentApprovals } from "./AdminPaymentApprovals";
 import { AdminRefunds } from "./AdminRefunds";
 import { AdminUsers } from "./AdminUsers";
 import { AdminCoupons } from "./AdminCoupons";
@@ -31,6 +32,7 @@ const OPS: AdminRole[] = ["super_admin", "ops_admin"];
 const NAV: { to: string; label: string; icon: typeof BarChart3; roles: AdminRole[] }[] = [
   { to: "", label: "Overview", icon: BarChart3, roles: ALL },
   { to: "live-tracking", label: "Live tracking", icon: Radio, roles: ALL },
+  { to: "payment-approvals", label: "Payment approvals", icon: BadgeCheck, roles: ALL },
   { to: "bookings", label: "Bookings", icon: Ticket, roles: ALL },
   { to: "charts", label: "Passenger charts", icon: ClipboardList, roles: ALL },
   { to: "refunds", label: "Refunds", icon: Wallet, roles: ALL },
@@ -97,6 +99,7 @@ export default function AdminApp() {
           <Routes>
             <Route index element={<AdminOverview />} />
             <Route path="live-tracking" element={<AdminLiveTracking />} />
+            <Route path="payment-approvals" element={<AdminPaymentApprovals />} />
             <Route path="bookings" element={<AdminBookings />} />
             <Route path="charts" element={<AdminTrainChart />} />
             <Route path="refunds" element={<AdminRefunds />} />

@@ -96,6 +96,49 @@ export function AdminBookings() {
 
 interface Quote { allowed: boolean; reason?: string; refundPaise: number; refundPercent?: number; totalPaidPaise?: number }
 
+/** Approve or reject a customer's UPI payment (UTR) so the ticket is confirmed or released. */
+export function UpiReview({ b, onDone, compact }: { b: Booking; onDone: (msg: string) => void | Promise<void>; compact?: boolean }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const utr = (b as Booking & { upiUtr?: string }).upiUtr;
+  if (!utr || b.status === "CONFIRMED" || b.status === "CANCELLED" || (b.paymentStatus as string) !== "AWAITING_VERIFICATION") return null;
+  const act = async (decision: "approve" | "reject") => {
+    if (decision === "approve" && !confirm(`Approve ${formatINR(b.fare.totalPaise)} with UTR ${utr} for ${b.reference}? Only approve after the money shows in Surya Travels' account.`)) return;
+    if (decision === "reject" && note.trim().length < 3) return setError("Enter why the payment is rejected (the customer sees this).");
+    setBusy(decision);
+    setError(null);
+    try {
+      const r = await adminApi<{ status: string }>("reviewUpiPayment", { bookingId: b.id, decision, ...(note.trim() ? { note: note.trim() } : {}) });
+      await onDone(
+        decision === "approve"
+          ? r.status === "CONFIRMED"
+            ? `Payment approved. ${b.reference} is confirmed and the customer has been notified.`
+            : `Payment approved, but ${b.reference} is ${r.status}: berths were no longer available, so a full refund is pending under Refunds.`
+          : `Payment rejected for ${b.reference}. The customer has 15 minutes to send a correct UTR.`,
+      );
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className={compact ? "space-y-2" : "space-y-2 rounded-lg border border-sun-500/40 bg-sun-50/60 p-3"}>
+      {!compact && <h3 className="font-semibold">UPI payment awaiting verification</h3>}
+      <p className="text-sm">
+        UTR <b className="font-mono">{utr}</b> · amount <b>{formatINR(b.fare.totalPaise)}</b>. Check Surya Travels' bank or UPI app for this credit before approving.
+      </p>
+      <TextInput label="Note (required to reject; shown to the customer)" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. No credit found for this UTR" />
+      <div className="flex gap-2">
+        <Button size="sm" loading={busy === "approve"} disabled={!!busy} onClick={() => act("approve")}>Approve and confirm ticket</Button>
+        <Button size="sm" variant="outline" loading={busy === "reject"} disabled={!!busy} onClick={() => act("reject")}>Reject</Button>
+      </div>
+      {error && <Alert kind="error">{error}</Alert>}
+    </div>
+  );
+}
+
 export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const canEdit = useCanEdit();
   const [b, setB] = useState<Booking | null>(null);
@@ -148,6 +191,7 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-canvas p-3 text-xs sm:grid-cols-4">
             <span>Base <Money paise={b.fare.basePaise} /></span><span>Fees <Money paise={b.fare.convenienceFeePaise + b.fare.taxPaise} /></span><span>Discount −<Money paise={b.fare.discountPaise} /></span><b>Total <Money paise={b.fare.totalPaise} /></b>
           </div>
+          {canEdit && <UpiReview b={b} onDone={async (text) => { setDone(text); await load(); onChanged(); }} />}
           {b.cancellation && <Alert kind="info" title="Cancellation">{formatDateTimeIST(b.cancellation.at)} by {b.cancellation.byRole}: {b.cancellation.reason}. Refund {formatINR(b.cancellation.refundPaise)} ({b.cancellation.refundPercent}%).</Alert>}
           {done && <Alert kind="success">{done}</Alert>}
           {error && <Alert kind="error">{error}</Alert>}
