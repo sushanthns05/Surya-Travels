@@ -6,6 +6,7 @@ import { db } from "@/firebase/config";
 import { adminApi, ApiError, errorMessage } from "@/services/api";
 import { formatDuration } from "@shared";
 import { useCanEdit } from "./AdminApp";
+import { StopsPicker, allKnown, stopLabel } from "@/components/admin/StopsPicker";
 import { AdminSection, FieldErrors, TableWrap, usePagedQuery } from "./adminCommon";
 
 interface RouteDoc { id: string; mode: "train" | "bus"; name: string; source: string; destination: string; stops: string[]; distanceKm: number; durationMin: number; active: boolean; isDemo?: boolean }
@@ -35,7 +36,7 @@ export function AdminRoutes() {
                   <tr key={r.id}>
                     <td className="font-medium">{r.name} {r.isDemo && <DemoBadge />}</td>
                     <td className="capitalize">{r.mode === "train" ? "Railway" : "Bus"}</td>
-                    <td className="max-w-xs truncate text-xs" title={r.stops.join(" → ")}>{r.stops.join(" → ")}</td>
+                    <td className="max-w-xs truncate text-xs" title={r.stops.map((s) => stopLabel(r.mode === "train" ? "station" : "city", s)).join(" → ")}>{r.stops.join(" → ")}</td>
                     <td>{r.distanceKm} km</td>
                     <td>{formatDuration(r.durationMin)}</td>
                     <td><StatusBadge status={r.active ? "AVAILABLE" : "CLOSED"} label={r.active ? "Active" : "Inactive"} /></td>
@@ -62,7 +63,7 @@ function RouteEditor({ initial, onClose, onSaved }: { initial: RouteDoc | null; 
   const [f, setF] = useState({
     mode: initial?.mode ?? "bus",
     name: initial?.name ?? "",
-    stops: (initial?.stops ?? []).join("\n"),
+    stops: initial?.stops ?? [],
     distanceKm: String(initial?.distanceKm ?? ""),
     durationMin: String(initial?.durationMin ?? ""),
     active: initial?.active ?? true,
@@ -71,7 +72,10 @@ function RouteEditor({ initial, onClose, onSaved }: { initial: RouteDoc | null; 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const save = async () => {
-    const stops = f.stops.split(/\n|,/).map((s) => s.trim()).filter(Boolean);
+    const stops = f.stops;
+    const kind = f.mode === "train" ? "station" : "city";
+    if (stops.length < 2) { setError("Add at least two stops: source and destination."); return; }
+    if (!allKnown(kind, stops)) { setError(`Some stops are not on Surya's ${kind} list (shown in red). Remove them and pick from the list.`); return; }
     setBusy(true); setErrors({}); setError(null);
     try {
       await adminApi("upsertRoute", { id: initial?.id, mode: f.mode, name: f.name, source: stops[0] ?? "", destination: stops.at(-1) ?? "", stops, distanceKm: Number(f.distanceKm), durationMin: Number(f.durationMin), active: f.active });
@@ -81,11 +85,10 @@ function RouteEditor({ initial, onClose, onSaved }: { initial: RouteDoc | null; 
   return (
     <Modal open size="lg" onClose={onClose} title={initial ? "Edit route" : "Add route"} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={save}>Save route</Button></>}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <SelectInput label="Mode" value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value as "train" | "bus" })} options={[{ value: "bus", label: "Bus" }, { value: "train", label: "Railway" }]} />
+        <SelectInput label="Mode" value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value as "train" | "bus", stops: e.target.value === f.mode ? f.stops : [] })} options={[{ value: "bus", label: "Bus" }, { value: "train", label: "Railway" }]} />
         <TextInput label="Route name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} error={errors.name} placeholder="e.g. Bengaluru – Mysuru corridor" />
         <div className="sm:col-span-2">
-          <label htmlFor="stops" className="label">Stops in order (source first, destination last — one per line)</label>
-          <textarea id="stops" className="input min-h-32" value={f.stops} onChange={(e) => setF({ ...f, stops: e.target.value })} placeholder={"Bengaluru\nMandya\nMysuru"} />
+          <StopsPicker kind={f.mode === "train" ? "station" : "city"} label={f.mode === "train" ? "Stations in order" : "Cities in order"} value={f.stops} onChange={(stops) => setF({ ...f, stops })} />
         </div>
         <TextInput label="Distance (km)" type="number" value={f.distanceKm} onChange={(e) => setF({ ...f, distanceKm: e.target.value })} error={errors.distanceKm} />
         <TextInput label="Typical duration (min)" type="number" value={f.durationMin} onChange={(e) => setF({ ...f, durationMin: e.target.value })} error={errors.durationMin} />

@@ -5,7 +5,7 @@ import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";
 import { writeAudit, writeAuditAsync } from "../lib/audit";
 import { clearSettingsCache } from "../lib/settings";
-import { todayIST, addDays, type Train } from "../shared";
+import { todayIST, addDays, getCity, getStation, type Train } from "../shared";
 import { scheduleId } from "../trains/service";
 import { busInventoryId } from "../buses/service";
 import type {
@@ -121,6 +121,10 @@ export async function upsertOperator(ctx: CallContext, input: z.infer<typeof ope
 }
 
 export async function upsertRoute(ctx: CallContext, input: z.infer<typeof routeSchema>) {
+  // Every stop must be a known Surya station (railway) or city (bus); no free text.
+  const unknown = input.stops.filter((s) => (input.mode === "train" ? !getStation(s) : !getCity(s)));
+  if (unknown.length) fail("invalid-argument", `Unknown ${input.mode === "train" ? "station" : "city"}: ${unknown.join(", ")}. Pick stops from the list.`);
+  if (new Set(input.stops).size !== input.stops.length) fail("invalid-argument", "A stop appears more than once.");
   const id = input.id ?? `route-${input.mode}-${slugify(input.source)}-${slugify(input.destination)}`;
   const existing = await db().collection("routes").doc(id).get();
   return { id: await auditedUpsert(ctx, "routes", id, { ...input, id: undefined, isDemo: existing.exists ? Boolean(existing.data()?.isDemo) : false }, "route") };

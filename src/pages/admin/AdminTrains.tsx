@@ -4,8 +4,9 @@ import { Plus, Pencil, Power, Trash2, Search } from "lucide-react";
 import { Alert, Badge, Button, DemoBadge, Modal, PageHeader, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { db } from "@/firebase/config";
 import { adminApi, ApiError, errorMessage } from "@/services/api";
-import { STATIONS, TRAIN_CLASSES, TRAIN_CLASS_NAMES, runningDaysLabel, type Train, type TrainClass, type TrainStop } from "@shared";
+import { TRAIN_CLASSES, TRAIN_CLASS_NAMES, runningDaysLabel, type Train, type TrainClass, type TrainStop } from "@shared";
 import { useCanEdit } from "./AdminApp";
+import { StationInput } from "@/components/admin/StopsPicker";
 import { AdminSection, DayPicker, FieldErrors, TableWrap, usePagedQuery } from "./adminCommon";
 
 export function AdminTrains() {
@@ -143,7 +144,6 @@ function TrainEditor({ initial, onClose, onSaved }: { initial: Train | null; onC
 
         <fieldset>
           <legend className="label">Route and stops (origin first, destination last)</legend>
-          <datalist id="station-codes">{STATIONS.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}</datalist>
           <div className="overflow-x-auto">
             <table className="table-base min-w-[40rem]">
               <thead><tr><th>#</th><th>Station code</th><th>Arrival</th><th>Departure</th><th>Day +</th><th>Km</th><th /></tr></thead>
@@ -151,7 +151,7 @@ function TrainEditor({ initial, onClose, onSaved }: { initial: Train | null; onC
                 {stops.map((s, i) => (
                   <tr key={i}>
                     <td>{i + 1}</td>
-                    <td><input aria-label={`Stop ${i + 1} station`} className="input h-9 w-28 uppercase" list="station-codes" value={s.code} onChange={(e) => setStop(i, { code: e.target.value.toUpperCase() })} /></td>
+                    <td><StationInput ariaLabel={`Stop ${i + 1} station`} value={s.code} onChange={(code) => setStop(i, { code })} /></td>
                     <td><input aria-label={`Stop ${i + 1} arrival`} type="time" className="input h-9" disabled={i === 0} value={s.arrival} onChange={(e) => setStop(i, { arrival: e.target.value })} /></td>
                     <td><input aria-label={`Stop ${i + 1} departure`} type="time" className="input h-9" disabled={i === stops.length - 1} value={s.departure} onChange={(e) => setStop(i, { departure: e.target.value })} /></td>
                     <td><input aria-label={`Stop ${i + 1} day offset`} type="number" min={0} max={4} className="input h-9 w-16" value={s.dayOffset} onChange={(e) => setStop(i, { dayOffset: e.target.value })} /></td>
