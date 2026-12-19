@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { CallContext } from "../lib/context";
 import { fail, toHttpsError } from "../lib/errors";
 import { todayIST } from "../shared";
+import { db, DATABASE_ID } from "../lib/firebase";
 import { gpsLocationSchema } from "./gps.validation";
 import { getTrainTrackingProvider } from "./train.provider";
 import {
@@ -58,7 +59,26 @@ export async function handleTrackingRequest(
   const method = req.method ?? "GET";
 
   if (method === "GET" && path === "/api/health") {
+    // Non-secret diagnostics: which database is used, whether credentials are present, and whether Firestore answers.
+    let firestore: { ok: boolean; error?: string } = { ok: true };
+    try {
+      await Promise.race([
+        db().collection("appSettings").doc("public").get(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("timeout after 8s")), 8000)),
+      ]);
+    } catch (e) {
+      const err = e as { code?: unknown; message?: string };
+      firestore = { ok: false, error: `${err.code ?? ""} ${String(err.message ?? e).slice(0, 300)}`.trim() };
+    }
+    let projectId: string | null = null;
+    try {
+      const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      projectId = raw ? ((JSON.parse(raw) as { project_id?: string }).project_id ?? null) : null;
+    } catch {
+      projectId = "unparseable FIREBASE_SERVICE_ACCOUNT_JSON";
+    }
     sendJson(res, 200, {
+      database: { id: DATABASE_ID, serviceAccountSet: Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON), projectId, bootstrapConfigured: Boolean(process.env.BOOTSTRAP_ADMIN_EMAILS), firestore },
       ok: true,
       service: "surya-travels-api",
       version: "2.0.0",
