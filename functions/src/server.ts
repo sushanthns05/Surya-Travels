@@ -32,13 +32,19 @@ const HTTP_STATUS_BY_CODE: Record<string, number> = {
   "unavailable": 503,
 };
 
-const configuredOrigins = (process.env.CORS_ORIGINS ?? "https://suryatravels.web.app")
+const normalizeOrigin = (s: string) => s.trim().replace(/\/+$/, "");
+
+const configuredOrigins = (process.env.CORS_ORIGINS || "https://suryatravels.web.app")
   .split(",")
-  .map((s) => s.trim())
+  .map(normalizeOrigin)
   .filter(Boolean);
 
+if (!configuredOrigins.includes("https://suryatravels.web.app")) {
+  configuredOrigins.push("https://suryatravels.web.app");
+}
+
 function setCorsHeaders(req: http.IncomingMessage, res: http.ServerResponse): void {
-  const origin = req.headers.origin;
+  const origin = req.headers.origin ? normalizeOrigin(req.headers.origin) : "";
   if (origin && (configuredOrigins.includes("*") || configuredOrigins.includes(origin))) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
