@@ -53,12 +53,12 @@ export default function AdminApp() {
 
   return (
     <div className="min-h-dvh bg-canvas lg:grid lg:grid-cols-[16rem_1fr]">
-      <aside className={clsx("fixed inset-y-0 left-0 z-40 w-64 -translate-x-full bg-navy-900 text-white transition-transform lg:static lg:translate-x-0", open && "translate-x-0")} aria-label="Admin navigation">
+      <aside className={clsx("fixed inset-y-0 left-0 z-40 flex w-64 -translate-x-full flex-col bg-navy-900 text-white transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0", open && "translate-x-0")} aria-label="Admin navigation">
         <div className="flex h-16 items-center justify-between px-4">
           <Logo light />
           <button className="lg:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><X className="size-5" /></button>
         </div>
-        <nav className="space-y-0.5 px-2 py-2">
+        <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
           {nav.map((n) => (
             <NavLink
               key={n.to}
@@ -71,7 +71,7 @@ export default function AdminApp() {
             </NavLink>
           ))}
         </nav>
-        <div className="absolute inset-x-0 bottom-0 border-t border-white/10 p-4 text-xs text-white/70">
+        <div className="shrink-0 border-t border-white/10 p-4 text-xs text-white/70">
           <p className="truncate">{user?.email}</p>
           <p className="mt-0.5 font-semibold text-sun-400">{role ? ROLE_LABEL[role] : ""}</p>
           <div className="mt-3 flex gap-3">
