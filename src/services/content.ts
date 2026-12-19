@@ -20,7 +20,34 @@ export async function getFaqs(): Promise<Faq[]> {
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Faq, "id">) })).sort((a, b) => a.order - b.order);
 }
 
+export const DEFAULT_CONTACT = {
+  email: "suryatravels26@gmail.com",
+  phone: "+91 8123465790",
+  address: "Bengaluru, Karnataka (Main Office)",
+};
+
 export async function getPublicSettings(): Promise<PublicSettings | null> {
   const s = await getDoc(doc(db, "appSettings", "public"));
-  return s.exists() ? (s.data() as PublicSettings) : null;
+  if (!s.exists()) {
+    return {
+      companyName: "Surya Travels",
+      contact: DEFAULT_CONTACT,
+      support: { hours: "24×7", email: DEFAULT_CONTACT.email, phone: DEFAULT_CONTACT.phone },
+      policies: { terms: "", cancellation: "", privacy: "" },
+    };
+  }
+  const data = s.data() as PublicSettings;
+  return {
+    ...data,
+    contact: {
+      email: data.contact?.email || DEFAULT_CONTACT.email,
+      phone: data.contact?.phone || DEFAULT_CONTACT.phone,
+      address: data.contact?.address || DEFAULT_CONTACT.address,
+    },
+    support: {
+      hours: data.support?.hours || "24×7",
+      email: data.support?.email || DEFAULT_CONTACT.email,
+      phone: data.support?.phone || DEFAULT_CONTACT.phone,
+    },
+  };
 }

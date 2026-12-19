@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { Mail, MapPin, Phone } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { useAsync } from "@/hooks/useAsync";
-import { getPublicSettings } from "@/services/content";
+import { DEFAULT_CONTACT, getPublicSettings } from "@/services/content";
 
 export function Footer() {
   const { data: settings } = useAsync(getPublicSettings, []);
@@ -34,9 +34,9 @@ export function Footer() {
         <div>
           <h3 className="text-sm font-semibold text-white">Contact</h3>
           <ul className="mt-3 space-y-2 text-sm">
-            <li className="flex gap-2"><Mail className="mt-0.5 size-4 shrink-0" aria-hidden />{contact?.email ?? "—"}</li>
-            <li className="flex gap-2"><Phone className="mt-0.5 size-4 shrink-0" aria-hidden />{contact?.phone ?? "—"}</li>
-            <li className="flex gap-2"><MapPin className="mt-0.5 size-4 shrink-0" aria-hidden />{contact?.address ?? "—"}</li>
+            <li className="flex gap-2"><Mail className="mt-0.5 size-4 shrink-0" aria-hidden />{contact?.email || DEFAULT_CONTACT.email}</li>
+            <li className="flex gap-2"><Phone className="mt-0.5 size-4 shrink-0" aria-hidden />{contact?.phone || DEFAULT_CONTACT.phone}</li>
+            <li className="flex gap-2"><MapPin className="mt-0.5 size-4 shrink-0" aria-hidden />{contact?.address || DEFAULT_CONTACT.address}</li>
           </ul>
         </div>
       </div>
