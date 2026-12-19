@@ -1,8 +1,9 @@
 import { httpsCallable, type HttpsCallable } from "firebase/functions";
-import { functions } from "@/firebase/config";
+import { auth, functions, USE_EMULATORS } from "@/firebase/config";
 
 type Fn = "publicApi" | "customerApi" | "paymentApi" | "adminApi";
 const cache = new Map<Fn, HttpsCallable<unknown, unknown>>();
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") || "";
 
 function callableFor(name: Fn) {
   let c = cache.get(name);
@@ -23,8 +24,50 @@ export class ApiError extends Error {
   }
 }
 
+async function callHttp<T>(fn: Fn, op: string, data: unknown): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const user = auth.currentUser;
+  if (user) {
+    const token = await user.getIdToken();
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/api/${fn}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ op, data }),
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch {
+    throw new ApiError(
+      "We could not reach Surya Travels servers. Please check your connection and try again.",
+      "unavailable",
+    );
+  }
+
+  const json = (await res.json().catch(() => null)) as {
+    data?: T;
+    error?: { code?: string; message?: string; details?: { fields?: Record<string, string> } };
+  } | null;
+
+  if (!res.ok || json?.error) {
+    const code = (json?.error?.code ?? "internal").replace(/^functions\//, "");
+    let message = json?.error?.message || "Something went wrong. Please try again.";
+    if (code === "unavailable" || (code === "internal" && /fetch|network|^internal\b/i.test(message)))
+      message = "We could not reach Surya Travels servers. Please check your connection and try again.";
+    throw new ApiError(message, code, json?.error?.details?.fields ?? {});
+  }
+
+  return json?.data as T;
+}
+
 /** Calls a backend operation and normalises errors into ApiError with a customer-safe message. */
 export async function callApi<T>(fn: Fn, op: string, data: unknown = {}): Promise<T> {
+  if (API_BASE_URL && !USE_EMULATORS) {
+    return callHttp<T>(fn, op, data);
+  }
   try {
     const res = await callableFor(fn)({ op, data });
     return res.data as T;
