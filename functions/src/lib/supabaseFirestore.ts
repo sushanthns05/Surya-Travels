@@ -190,11 +190,18 @@ function client() {
 }
 
 class SbDocSnapshot {
+  public readonly createTime: ReturnType<typeof makeTimestamp>;
+  public readonly updateTime: ReturnType<typeof makeTimestamp>;
   constructor(
     public readonly id: string,
     public readonly ref: SbDocRef,
     private readonly raw: Dict | null,
-  ) {}
+    updatedAtMs: number = Date.now(),
+  ) {
+    const rawCreated = raw && isPlainObject(raw.createdAt) && typeof raw.createdAt.__ts === "number" ? raw.createdAt.__ts : updatedAtMs;
+    this.createTime = makeTimestamp(rawCreated);
+    this.updateTime = makeTimestamp(updatedAtMs);
+  }
   get exists(): boolean {
     return this.raw !== null;
   }
@@ -294,6 +301,13 @@ class SbQuery {
   }
   orderBy(field: string, dir: "asc" | "desc" = "asc"): SbQuery {
     return new SbQuery(this.collectionPath, this.filters, [...this.orders, { field, dir }], this.maxDocs);
+  }
+  select(..._fields: string[]): SbQuery {
+    return this;
+  }
+  offset(n: number): SbQuery {
+    void n;
+    return this;
   }
   limit(n: number): SbQuery {
     return new SbQuery(this.collectionPath, this.filters, this.orders, n);
