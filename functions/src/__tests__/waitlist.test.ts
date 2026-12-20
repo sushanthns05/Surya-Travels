@@ -23,7 +23,7 @@ describe("RAC and waiting list", () => {
     expect(a.map((x) => x.label.split(" /")[0])).toEqual(["CNF", "CNF", "RAC 1", "WL 1", "WL 2"]);
     expect(a.map((x) => x.queueSeq)).toEqual([undefined, undefined, 1, 2, 3]);
     expect(queueFields("inv", a, DEP)).toEqual({ waitKey: "inv", chartAt: DEP - CHART_LEAD_MS });
-    expect(queueFields("inv", a.slice(0, 2), DEP)).toEqual({ waitKey: null, chartAt: null });
+    expect(queueFields("inv", a.slice(0, 2), DEP)).toEqual({ waitKey: null, chartAt: DEP - CHART_LEAD_MS });
   });
 
   it("gives a cancelled berth to RAC and moves the waiting list up", () => {

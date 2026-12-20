@@ -192,6 +192,7 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
             <span>Base <Money paise={b.fare.basePaise} /></span><span>Fees <Money paise={b.fare.convenienceFeePaise + b.fare.taxPaise} /></span><span>Discount −<Money paise={b.fare.discountPaise} /></span><b>Total <Money paise={b.fare.totalPaise} /></b>
           </div>
           {canEdit && <UpiReview b={b} onDone={async (text) => { setDone(text); await load(); onChanged(); }} />}
+          <ResendMessages b={b} onDone={async (text, ok) => { if (ok) { setError(null); setDone(text); } else { setDone(null); setError(text); } await load(); }} />
           {b.cancellation && <Alert kind="info" title="Cancellation">{formatDateTimeIST(b.cancellation.at)} by {b.cancellation.byRole}: {b.cancellation.reason}. Refund {formatINR(b.cancellation.refundPaise)} ({b.cancellation.refundPercent}%).</Alert>}
           {done && <Alert kind="success">{done}</Alert>}
           {error && <Alert kind="error">{error}</Alert>}
@@ -210,5 +211,49 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
         </div>
       )}
     </Modal>
+  );
+}
+
+type Delivery = { email: string; sms: string; error: string | null; at?: number };
+const DELIVERY_TEXT: Record<string, string> = { SENT: "sent", DISABLED: "not set up", FAILED: "failed" };
+export const deliveryText = (r: Delivery) => `Email ${DELIVERY_TEXT[r.email] ?? r.email}, SMS ${DELIVERY_TEXT[r.sms] ?? r.sms}${r.error ? ` (${r.error})` : ""}`;
+
+/** Shows what was emailed/texted for a booking and lets any admin send the ticket or chart status again. */
+function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: boolean) => void | Promise<void> }) {
+  const [busy, setBusy] = useState<"ticket" | "chart" | null>(null);
+  const delivery = (b as Booking & { delivery?: Record<string, Delivery> }).delivery ?? {};
+  if (b.status !== "CONFIRMED" && !Object.keys(delivery).length) return null;
+  const send = async (kind: "ticket" | "chart") => {
+    setBusy(kind);
+    try {
+      const r = await adminApi<Delivery | { skipped: string }>("resendBookingMessage", { bookingId: b.id, kind });
+      if ("skipped" in r) await onDone(r.skipped, false);
+      else await onDone(`${kind === "ticket" ? "Ticket" : "Chart status"} to ${b.contact.email}: ${deliveryText(r)}.`, r.email === "SENT");
+    } catch (e) {
+      await onDone(errorMessage(e), false);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const labels: Record<string, string> = { ticket: "Ticket", chart: "Chart status", notConfirmed: "Not confirmed" };
+  return (
+    <div className="rounded-lg border border-line p-3 text-sm">
+      <h3 className="font-semibold">Emails and SMS</h3>
+      {Object.keys(delivery).length ? (
+        <ul className="mt-1 space-y-0.5 text-xs text-muted">
+          {Object.entries(delivery).map(([k, r]) => (
+            <li key={k}><b className="text-ink">{labels[k] ?? k}:</b> {deliveryText(r)}{r.at ? ` · ${formatDateTimeIST(r.at)}` : ""}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-1 text-xs text-muted">Nothing sent yet.</p>
+      )}
+      {b.status === "CONFIRMED" && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" loading={busy === "ticket"} onClick={() => send("ticket")}>Send ticket email + SMS</Button>
+          {b.mode === "train" && <Button size="sm" variant="outline" loading={busy === "chart"} disabled={!b.chartPrepared} title={b.chartPrepared ? undefined : "Available once the chart is prepared (4 hours before departure)"} onClick={() => send("chart")}>Send chart status</Button>}
+        </div>
+      )}
+    </div>
   );
 }

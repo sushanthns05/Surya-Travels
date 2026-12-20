@@ -34,6 +34,7 @@ import { seedDemoCatalog } from "./admin/seed";
 import { writeAuditAsync } from "./lib/audit";
 import { getLiveActivity } from "./stats/activity";
 import { catalogChanged } from "./lib/catalogCache";
+import { deliverChartStatus, deliverRunChart, deliverTicket, deliverySetup } from "./notifications/messages";
 import { findTrainByNumber, getTrainChart, updateTrainPassenger } from "./trains/chart";
 import { setBlockedBerths } from "./trains/blocking";
 import { deleteStation, listAllStations, listCustomStations, stationInputSchema, upsertStation } from "./stations/service";
@@ -324,6 +325,38 @@ export const adminOps: OpMap = {
   updateOperationsSettings: op({ schema: S.operationsSettingsSchema, access: SUPER, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "operations", i) }),
   getOperationsSettings: op({ schema: z.object({}), access: ALL_ADMINS, handler: () => getSettings() }),
 
+  deliverySetup: op({ schema: z.object({}).optional(), access: ALL_ADMINS, handler: async () => deliverySetup() }),
+  resendBookingMessage: op({
+    schema: z.object({ bookingId: docId, kind: z.enum(["ticket", "chart"]) }),
+    access: ALL_ADMINS,
+    rate: { limit: 30, windowSec: 300 },
+    handler: async (ctx, q) => {
+      const r = q.kind === "ticket" ? await deliverTicket(q.bookingId) : await deliverChartStatus(q.bookingId);
+      await writeAuditAsync(ctx, { action: `booking.message.${q.kind}`, entityType: "booking", entityId: q.bookingId, after: r as unknown as Record<string, unknown> });
+      return r;
+    },
+  }),
+  sendTrainChartEmail: op({
+    schema: z.object({ trainId: docId, startDate: dateSchema, to: z.array(z.string().trim().email()).max(10).optional(), passengers: z.boolean().default(false) }),
+    access: OPS,
+    rate: { limit: 10, windowSec: 600 },
+    handler: async (ctx, q) => {
+      const chart = await deliverRunChart(q.trainId, q.startDate, ctx.now, { force: true, to: q.to });
+      const counts = { sent: 0, failed: 0, skipped: 0 };
+      if (q.passengers) {
+        const snap = await db().collection("bookings").where("journey.trainId", "==", q.trainId).where("journey.startDate", "==", q.startDate).get();
+        for (const d of snap.docs) {
+          if (d.data().status !== "CONFIRMED") continue;
+          const r = d.data().chartPrepared ? await deliverChartStatus(d.id) : await deliverTicket(d.id);
+          if ("skipped" in r) counts.skipped++;
+          else if (r.email === "SENT") counts.sent++;
+          else counts.failed++;
+        }
+      }
+      await writeAuditAsync(ctx, { action: "train.chart.email", entityType: "train", entityId: `${q.trainId}_${q.startDate}`, after: { chart, passengers: q.passengers ? counts : null } });
+      return { chart, passengers: q.passengers ? counts : null };
+    },
+  }),
   getTrainChart: op({
     schema: z
       .object({ trainId: docId.optional(), trainNumber: z.string().trim().regex(/^\d{4,6}$/, "Enter a train number").optional(), startDate: dateSchema, includeCancelled: z.boolean().optional() })

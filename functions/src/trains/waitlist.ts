@@ -7,6 +7,7 @@
  * - The chart is prepared CHART_LEAD_MS before departure: RAC passengers travel on a shared berth, and bookings in
  *   which every passenger is still waitlisted are cancelled automatically with a refund (fare minus clerkage).
  */
+import { deliverChartStatus, deliverNotConfirmed, deliverRunChart } from "../notifications/messages";
 import { FieldValue, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import { db } from "../lib/firebase";
 import { logger } from "firebase-functions";
@@ -144,7 +145,7 @@ export function writeQueue(tx: Transaction, queue: QueueBooking[], moved: Moveme
     const stillQueued = b.passengers.some((p) => isQueued(p.allocation));
     tx.update(b.ref, {
       passengers: b.passengers,
-      ...(stillQueued ? {} : { waitKey: null, chartAt: null }),
+      ...(stillQueued ? {} : { waitKey: null }),
       updatedAt: FieldValue.serverTimestamp(),
     });
   }
@@ -164,8 +165,9 @@ export async function notifyMovements(moved: Movement[]): Promise<void> {
 }
 
 /** Queue fields stored on a booking that has RAC or WL passengers. */
+/** Every train booking gets a chart time (4 hours before departure); only RAC/WL bookings join the queue. */
 export function queueFields(invId: string, allocations: PassengerAllocation[], departureEpoch: number) {
-  return allocations.some(isQueued) ? { waitKey: invId, chartAt: departureEpoch - CHART_LEAD_MS } : { waitKey: null, chartAt: null };
+  return { waitKey: allocations.some(isQueued) ? invId : null, chartAt: departureEpoch - CHART_LEAD_MS };
 }
 
 /**
@@ -176,6 +178,7 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
   const due = await db().collection("bookings").where("chartAt", "<=", now).limit(200).get();
   let charted = 0;
   let dropped = 0;
+  const runs = new Map<string, { trainId: string; startDate: string }>();
   for (const d of due.docs) {
     try {
       const out = await db().runTransaction(async (tx) => {
@@ -229,10 +232,13 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
         return { kind: "dropped" as const, b, refundPaise };
       });
       if (!out) continue;
+      const jj = out.b.journey as { trainId: string; startDate: string };
+      runs.set(`${jj.trainId}_${jj.startDate}`, { trainId: jj.trainId, startDate: jj.startDate });
       if (out.kind === "charted") {
         charted++;
         const finals = ((out.b.passengers ?? []) as QueuedPassenger[]).map((p, i) => `Passenger ${i + 1}: ${p.allocation?.label ?? "-"}`);
         await createNotification(out.b.uid, { type: "BOOKING_STATUS", title: `Chart prepared for ${out.b.reference}`, body: `Final status. ${finals.join(". ")}.`, bookingId: d.id });
+        await deliverChartStatus(d.id);
       } else {
         dropped++;
         await createNotification(out.b.uid, {
@@ -241,10 +247,38 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
           body: `Your waitlisted ticket was not confirmed when the chart was prepared, so it has been cancelled.${out.refundPaise > 0 ? ` A refund of ${formatINR(out.refundPaise)} is pending.` : ""}`,
           bookingId: d.id,
         });
+        await deliverNotConfirmed(d.id, out.refundPaise);
       }
     } catch (e) {
       logger.warn("Chart preparation failed", { bookingId: d.id, err: (e as Error).message });
     }
   }
+  // The full chart of each train run goes to operations once.
+  for (const r of runs.values()) await deliverRunChart(r.trainId, r.startDate, now);
   return { charted, dropped };
+}
+
+/**
+ * One-off: bookings confirmed before every train booking got a chart time are given one, so their passengers
+ * also receive the chart email. Recorded in meta/migrations so it runs once.
+ */
+export async function backfillChartTimes(now = Date.now()): Promise<number> {
+  const flag = db().collection("meta").doc("migrations");
+  if ((await flag.get()).data()?.chartAtAllTrainBookings) return 0;
+  const snap = await db().collection("bookings").where("chartAt", "==", null).limit(2000).get();
+  let n = 0;
+  let batch = db().batch();
+  for (const d of snap.docs) {
+    const b = d.data();
+    const dep = Number(b.journey?.departureEpoch ?? 0);
+    if (b.mode !== "train" || b.status !== "CONFIRMED" || b.chartPrepared || dep <= now) continue;
+    batch.update(d.ref, { chartAt: dep - CHART_LEAD_MS });
+    if (++n % 400 === 0) {
+      await batch.commit();
+      batch = db().batch();
+    }
+  }
+  await batch.commit();
+  await flag.set({ chartAtAllTrainBookings: true, chartAtBackfilled: n, at: now }, { merge: true });
+  return n;
 }

@@ -14,6 +14,8 @@ import { dispatch } from "../lib/dispatcher";
 import type { CallContext } from "../lib/context";
 import { adminOps, customerOps, paymentOps, publicOps } from "../api";
 import { seedDemoCatalog } from "../admin/seed";
+import { setDeliveryFetch } from "../notifications/delivery";
+import { prepareDueCharts } from "../trains/waitlist";
 import { expireBooking, finalizeBooking } from "../bookings/service";
 import { addDays, tatkalOpensAt, todayIST, type AdminRole, type BusSearchResult, type TrainSearchResult } from "../shared";
 
@@ -602,5 +604,46 @@ describe("Loading the timetable again", () => {
     expect((await b.ref.get()).data()!.stops.length).toBe(2);
     const pub = (await db().collection("appSettings").doc("public").get()).data()!;
     expect(pub.contact.email).toBe("suryatravels26@gmail.com");
+  });
+});
+
+describe("Ticket and chart emails", () => {
+  it("emails the e-ticket PDF on booking, then the final status and the operations chart when the chart is prepared", async () => {
+    const sent: { to: string; subject: string; files: string[]; pdf: boolean }[] = [];
+    setDeliveryFetch(async (_url, init) => {
+      const m = JSON.parse(init.body) as { to: { email: string }[]; subject: string; attachment?: { name: string; content: string }[] };
+      sent.push({ to: m.to[0]!.email, subject: m.subject, files: (m.attachment ?? []).map((a) => a.name), pdf: (m.attachment ?? []).some((a) => a.content.startsWith("JVBERi0")) });
+      return { ok: true, status: 201, text: async () => "{}" };
+    });
+    Object.assign(process.env, { EMAIL_PROVIDER: "brevo", EMAIL_FROM: "Surya Travels <tickets@example.com>", BREVO_API_KEY: "k", CHART_EMAIL_TO: "ops@example.com" });
+    try {
+      const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: addDays(DATE, 9) });
+      const t = s.results[0]!;
+      const c = await call<{ bookingId: string; reference: string }>(customerOps, ctx("u-mail"), "createBooking", {
+        mode: "train", trainId: t.trainId, date: t.journeyDate, from: t.from, to: t.to, classCode: t.classes[0]!.classCode,
+        passengers: [{ name: "Mail Rider", age: 40, gender: "F" }], contact: { phone: "9876512345", email: "rider@example.com" }, idempotencyKey: key(),
+      });
+      await call(paymentOps, ctx("u-mail"), "completeDemoPayment", { bookingId: c.bookingId, outcome: "success" });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ to: "rider@example.com", pdf: true, files: [`SuryaTravels-${c.reference}.pdf`] });
+      const ref = db().collection("bookings").doc(c.bookingId);
+      const b = (await ref.get()).data()!;
+      expect(b.chartAt).toBe(b.journey.departureEpoch - 4 * 3600_000);
+      expect(b.delivery.ticket).toMatchObject({ email: "SENT", sms: "DISABLED" });
+
+      await prepareDueCharts(b.chartAt + 1000);
+      // Other tests' bookings are charted in the same sweep; look at this booking's messages only.
+      const mine = () => sent.slice(1).filter((m) => m.subject.includes(c.reference) || (m.to === "ops@example.com" && m.subject.includes(`${t.number} `) && m.files.some((f) => f.includes(t.startDate))));
+      const chart = mine();
+      expect(chart.map((m) => m.to).sort()).toEqual(["ops@example.com", "rider@example.com"]);
+      expect(chart.find((m) => m.to === "rider@example.com")).toMatchObject({ pdf: true });
+      expect(chart.find((m) => m.to === "ops@example.com")!.files).toEqual([`Chart-${t.number}-${t.startDate}.pdf`, `Chart-${t.number}-${t.startDate}.csv`]);
+      expect((await ref.get()).data()).toMatchObject({ chartPrepared: true, chartAt: null });
+      await prepareDueCharts(b.chartAt + 2000); // nothing is sent twice
+      expect(mine()).toHaveLength(2);
+    } finally {
+      setDeliveryFetch(null);
+      for (const k of ["EMAIL_PROVIDER", "EMAIL_FROM", "BREVO_API_KEY", "CHART_EMAIL_TO"]) delete process.env[k];
+    }
   });
 });

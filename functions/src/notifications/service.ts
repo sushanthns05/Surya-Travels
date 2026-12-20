@@ -1,6 +1,7 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { db } from "../lib/firebase";
+import { deliverTicket } from "./messages";
 
 export type NotificationType =
   | "BOOKING_CONFIRMED"
@@ -28,17 +29,7 @@ export async function createNotification(uid: string, n: { type: NotificationTyp
   }
 }
 
-/**
- * Email is delivered by a pluggable provider. When EMAIL_DELIVERY=trigger-email, messages are queued in
- * `mailQueue` in the format consumed by the official "Trigger Email from Firestore" extension; delivery
- * state is written back by that extension. Nothing here claims an email was sent.
- */
-export async function queueEmail(to: string, subject: string, text: string, html?: string): Promise<"QUEUED" | "DISABLED"> {
-  if (process.env.EMAIL_DELIVERY !== "trigger-email") return "DISABLED";
-  await db().collection("mailQueue").add({ to, message: { subject, text, html: html ?? undefined }, createdAt: FieldValue.serverTimestamp() });
-  return "QUEUED";
-}
-
+/** Booking confirmed: in-app notification, then the email (with the e-ticket PDF) and SMS. */
 export async function sendBookingConfirmation(b: { id: string; uid: string; reference: string; mode: string; isDemo: boolean; contact: { email: string }; summary: string }): Promise<void> {
   await createNotification(b.uid, {
     type: "BOOKING_CONFIRMED",
@@ -46,10 +37,5 @@ export async function sendBookingConfirmation(b: { id: string; uid: string; refe
     body: b.summary,
     bookingId: b.id,
   });
-  const status = await queueEmail(
-    b.contact.email,
-    `Surya Travels booking ${b.reference}${b.isDemo ? " [TEST PAYMENT]" : ""}`,
-    `Your ${b.mode} booking ${b.reference} is confirmed.\n${b.summary}\n${b.isDemo ? "\nThis booking was confirmed with a test payment; nothing was charged.\n" : ""}${b.uid.startsWith("counter:") ? `\nCheck its status any time at https://suryatravels.web.app/pnr-status with this reference and your phone number or email.` : `\nView it at https://suryatravels.web.app/booking/confirmation/${b.id}`}`,
-  );
-  await db().collection("bookings").doc(b.id).set({ emailStatus: status }, { merge: true });
+  await deliverTicket(b.id);
 }

@@ -5,7 +5,7 @@ import { toHttpsError } from "./lib/errors";
 import type { CallContext } from "./lib/context";
 import { adminOps, customerOps, paymentOps, publicOps } from "./api";
 import { expireStaleBookings } from "./bookings/service";
-import { prepareDueCharts } from "./trains/waitlist";
+import { backfillChartTimes, prepareDueCharts } from "./trains/waitlist";
 import { handleRazorpayWebhook } from "./payments/service";
 import { ADMIN_ROLES, type AdminRole } from "./shared";
 import { handleTrackingRequest } from "./tracking/routes";
@@ -239,6 +239,10 @@ setInterval(() => {
     .catch((e) => console.error("Upkeep failed", e instanceof Error ? e.message : String(e)))
     .finally(() => (upkeepRunning = false));
 }, UPKEEP_MS).unref();
+
+backfillChartTimes()
+  .then((n) => n && console.log(`Gave ${n} confirmed train bookings a chart time`))
+  .catch((e) => console.error("Chart-time backfill failed", e instanceof Error ? e.message : String(e)));
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Surya Travels API + Socket.IO listening on port ${PORT}`);

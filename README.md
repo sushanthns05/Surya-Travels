@@ -159,6 +159,9 @@ Anything prefixed `VITE_` is bundled into public JavaScript, so it must never ho
 | `ENFORCE_APP_CHECK` | `false` | Require App Check tokens on callables |
 | `EMAIL_DELIVERY` | `disabled` | `trigger-email` to queue mails for the Trigger Email extension |
 | `ALLOW_DEMO_SEED` | `true` | Allows the Super-Admin "Load Surya timetable" action |
+| `EMAIL_PROVIDER`, `EMAIL_FROM`, `BREVO_API_KEY` / `RESEND_API_KEY` / `SMTP_*` | — | Ticket emails with the e-ticket PDF, chart emails 4 hours before departure (see `functions/.env.example`) |
+| `CHART_EMAIL_TO` | — | Operations addresses that receive every train's reservation chart (PDF + CSV) |
+| `SMS_PROVIDER` and its keys, `SMS_TEMPLATE_BOOKING` / `_CHART` / `_NOT_CONFIRMED` | — | Booking and chart SMS (msg91, fast2sms with DLT templates, or twilio) |
 | `SERVICE_START_DATE` | tomorrow (IST) | First day of service written when the timetable is loaded |
 
 **Owner-only (`functions/.env.surya-4f39a`, git-ignored):** `BOOTSTRAP_ADMIN_EMAILS`.

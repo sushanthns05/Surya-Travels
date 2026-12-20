@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Download, Pencil, Search, XCircle } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Download, Mail, Pencil, Search, XCircle } from "lucide-react";
 import { Alert, Badge, Button, EmptyState, Modal, PageHeader, SelectInput, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { adminApi, errorMessage } from "@/services/api";
 import { addDays, formatDateTimeIST, todayIST, TRAIN_CLASS_NAMES, type TrainClass } from "@shared";
@@ -55,6 +55,7 @@ export function AdminTrainChart() {
   const [editing, setEditing] = useState<ChartRow | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
   const [blocking, setBlocking] = useState<TrainClass | null>(null);
+  const [emailing, setEmailing] = useState(false);
   const [info, setInfo] = useState<TrainInfo | null>(null);
 
   const load = async (keepMsg = false) => {
@@ -203,6 +204,7 @@ export function AdminTrainChart() {
               <SelectInput label="Class" value={cls} onChange={(e) => setCls(e.target.value)} options={[{ value: "", label: "All classes" }, ...classes.map((c) => ({ value: c, label: `${c} — ${TRAIN_CLASS_NAMES[c]}` }))]} />
               <TextInput label="Search" placeholder="Name, reference, phone" value={q} onChange={(e) => setQ(e.target.value)} />
               <Button variant="outline" icon={<Download className="size-4" />} onClick={exportCsv} disabled={!rows.length}>CSV</Button>
+              {canEdit && <Button variant="outline" icon={<Mail className="size-4" />} onClick={() => setEmailing(true)}>Email chart</Button>}
             </div>
           </div>
 
@@ -250,6 +252,7 @@ export function AdminTrainChart() {
           }}
         />
       )}
+      {emailing && chart && <EmailChart trainId={chart.train.id} startDate={chart.startDate} onClose={() => setEmailing(false)} onSent={(text) => { setEmailing(false); setMsg(text); }} />}
       {blocking && chart && (
         <BlockBerths
           trainId={chart.train.id}
@@ -392,6 +395,67 @@ function BlockBerths({ trainId, classCode, startDate, current, onClose, onSaved 
           <TextInput label="Until (same number every run)" type="date" min={startDate} max={addDays(startDate, 119)} value={toDate} onChange={(e) => setToDate(e.target.value)} />
         </div>
         <TextInput label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Counter quota for Bengaluru office" />
+        {error && <Alert kind="error">{error}</Alert>}
+      </div>
+    </Modal>
+  );
+}
+
+interface DeliverySetup { email: { provider: string; from: string } | null; sms: { provider: string } | null; chartEmailTo: string[] }
+
+/** Sends the reservation chart (PDF + CSV) to operations now, and optionally each passenger's ticket or final status. */
+function EmailChart({ trainId, startDate, onClose, onSent }: { trainId: string; startDate: string; onClose: () => void; onSent: (msg: string) => void }) {
+  const [setup, setSetup] = useState<DeliverySetup | null>(null);
+  const [to, setTo] = useState("");
+  const [passengers, setPassengers] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    adminApi<DeliverySetup>("deliverySetup", {})
+      .then((s) => {
+        setSetup(s);
+        setTo(s.chartEmailTo.join(", "));
+      })
+      .catch((e) => setError(errorMessage(e)));
+  }, []);
+  const send = async () => {
+    const list = to.split(",").map((s) => s.trim()).filter(Boolean);
+    if (!list.length) return setError("Enter at least one email address for the chart.");
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await adminApi<{ chart: string; passengers: { sent: number; failed: number; skipped: number } | null }>("sendTrainChartEmail", { trainId, startDate, to: list, passengers });
+      const chart = r.chart === "SENT" ? `Chart emailed to ${list.join(", ")}.` : r.chart === "SKIPPED" ? "No passengers are booked on this run, so there is no chart to send." : r.chart === "DISABLED" ? "Email is not set up on the server." : "The chart email failed; check the email settings on the server.";
+      const pax = r.passengers ? ` Passenger emails: ${r.passengers.sent} sent${r.passengers.failed ? `, ${r.passengers.failed} failed` : ""}.` : "";
+      if (r.chart === "FAILED" || r.chart === "DISABLED") setError(chart + pax);
+      else onSent(chart + pax);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Email chart"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <Button loading={busy} disabled={!setup?.email} onClick={send}>Send now</Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <p className="text-muted">The chart is emailed automatically 4 hours before departure. Use this to send it again, or before then (it shows the status at this moment).</p>
+        {setup && !setup.email && <Alert kind="warning">Email is not set up on the server yet: set EMAIL_PROVIDER, EMAIL_FROM and the provider key on Render.</Alert>}
+        {setup?.email && <p className="text-xs text-muted">Sending from {setup.email.from} via {setup.email.provider}{setup.sms ? `; SMS via ${setup.sms.provider}` : "; SMS not set up"}.</p>}
+        <TextInput label="Send the chart (PDF + CSV) to" placeholder="ops@example.com, station@example.com" value={to} onChange={(e) => setTo(e.target.value)} />
+        <label className="flex items-start gap-2">
+          <input type="checkbox" className="mt-1" checked={passengers} onChange={(e) => setPassengers(e.target.checked)} />
+          <span>Also email every passenger: their final status if the chart is prepared, otherwise their ticket with the current status.</span>
+        </label>
         {error && <Alert kind="error">{error}</Alert>}
       </div>
     </Modal>
