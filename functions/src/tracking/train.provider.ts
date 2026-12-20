@@ -297,8 +297,18 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
 
     // Top-level delay reflects only what has ALREADY happened at the current/last station —
     // never inflate current delay with future planned holds or unreached demo delays.
+    // Two exceptions show straight away: a delay measured from live GPS (it is where the train is now), and a
+    // delay reported by Surya operations (a late start shows before the train leaves its first station).
     const lateAt = (x: RunStop | undefined) => (x ? Math.round(((x.expArr ?? x.expDep ?? 0) - (x.schArr ?? x.schDep ?? 0)) / 60_000) : 0);
-    if (runs && !cancelled && state.phase !== "COMPLETED") {
+    const opsReported = reported.at !== null && reported.minutes > 0 && !reported.reason?.startsWith("DEMO_");
+    if (gps) {
+      // delayMinutes already holds the GPS-measured delay.
+    } else if (opsReported && runs && !cancelled && state.phase !== "COMPLETED") {
+      delayMinutes =
+        state.lastIndex >= delayFromIndex
+          ? lateAt(runStops[state.lastIndex])
+          : Math.max(state.lastIndex >= 0 ? lateAt(runStops[state.lastIndex]) : 0, reported.minutes);
+    } else if (runs && !cancelled && state.phase !== "COMPLETED") {
       if (state.lastIndex >= 0 && state.lastIndex >= delayFromIndex) {
         delayMinutes = lateAt(runStops[state.lastIndex]);
       } else if (state.lastIndex < delayFromIndex) {
