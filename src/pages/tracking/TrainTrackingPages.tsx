@@ -832,8 +832,9 @@ function LiveStretch({
   const PAD = 14;
   const y = (x: number) => PAD + x * (H - 2 * PAD);
   const fracOf = (h: (typeof halts)[number]) => Math.min(1, Math.max(0, (h.distanceKm - from.distanceKm) / span));
-  // The train's label goes on the side away from a halt label that would sit right next to it.
-  const crowded = halts.some((h) => Math.abs(y(fracOf(h)) - y(f)) < 22);
+  // When a halt sits right next to the train, its label moves to the far side so the two don't overlap.
+  const nearest = halts.map((h) => y(fracOf(h)) - y(f)).filter((d) => Math.abs(d) < 22).sort((p, q) => Math.abs(p) - Math.abs(q))[0];
+  const labelTop = nearest === undefined ? y(f) : nearest >= 0 ? Math.max(8, y(f) + nearest - 22) : Math.min(H - 8, y(f) + nearest + 22);
   return (
     <div className="flex" style={{ height: H }}>
       <div className="relative w-[78px] shrink-0">
@@ -880,15 +881,14 @@ function LiveStretch({
           );
         })}
         <div
-          className={`absolute inset-x-0 z-10 flex -translate-y-1/2 items-center gap-1.5 pl-2.5 transition-[top] duration-1000 ease-linear ${crowded ? "justify-end" : ""}`}
-          style={{ top: y(f) }}
+          className="absolute inset-x-0 z-10 flex -translate-y-1/2 items-center gap-1.5 pl-2.5 transition-[top] duration-1000 ease-linear"
+          style={{ top: labelTop }}
         >
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-navy-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white shadow">
             <Gauge className="size-2.5 text-amber-400" /> {speed ?? 0} km/h
           </span>
           <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium tabular-nums text-amber-900 ring-1 ring-amber-200">
-            <span className="shrink-0">{remaining} km to</span>
-            <span className="min-w-0 truncate">{next.name}</span>
+            <span className="shrink-0">{remaining} km</span>
             {eta ? <span className="shrink-0 font-semibold">· {formatTimeIST(eta)}</span> : null}
           </span>
         </div>
