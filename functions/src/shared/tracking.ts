@@ -178,9 +178,19 @@ export function sectionMotion(spanKm: number, durationMs: number, elapsedMs: num
   // Ghat: a slow, winding climb — a long section with a low timetable average.
   const ghat = spanKm >= 15 && avg < 50;
   // Time to reach line speed and to stop: ~3 min (4 on a ghat), never more than a quarter of the section each.
-  const ramp = Math.min(T * 0.25, (ghat ? 4 : 3) / 60);
+  let ramp = Math.min(T * 0.25, (ghat ? 4 : 3) / 60);
+  let vc = spanKm / (T - ramp); // cruise speed that makes the distance come out exact
+  // On non-ghat sections of 15+ km, Surya superfast trains can cruise at 170+ km/h (185+ km/h when catching up)
+  // while still covering the exact section distance in the timetabled/adjusted duration.
+  if (spanKm >= 15 && !ghat) {
+    const desiredVc = catchingUp ? 187 : 173;
+    const maxFeasibleVc = avg * 1.9; // keeps 2*ramp < T so cruise > 0
+    if (desiredVc > vc && maxFeasibleVc > vc) {
+      vc = Math.min(desiredVc, maxFeasibleVc);
+      ramp = T - spanKm / vc;
+    }
+  }
   const cruise = T - 2 * ramp;
-  const vc = spanKm / (T - ramp); // cruise speed that makes the distance come out exact
   const amp = ghat ? 0.12 : spanKm > 20 ? 0.05 : 0.02;
   const cycles = Math.max(1, Math.round((cruise * 60) / (ghat ? 4 : 9))); // whole cycles, so the dips and rises cancel out
   const w = (2 * Math.PI * cycles) / Math.max(cruise, 1e-9);
