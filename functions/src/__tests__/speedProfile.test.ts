@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sectionMotion } from "../shared";
+import { naturalRunMs, sectionMotion } from "../shared";
 
 const MIN = 60_000;
 
@@ -48,16 +48,26 @@ describe("train speed profile", () => {
       for (let ms = 0; ms <= T; ms += 10_000) {
         const m = sectionMotion(span, T, ms);
         expect(m.km).toBeGreaterThanOrEqual(prev - 1e-9);
-        expect(m.speedKmh).toBeLessThanOrEqual(175);
+        expect(m.speedKmh).toBeLessThanOrEqual(181);
         prev = m.km;
       }
       expect(sectionMotion(span, T, T).km).toBeCloseTo(span, 6);
     }
   });
 
-  it("can reach 185+ km/h only when catching up", () => {
-    const T = 50 * MIN; // 150 km in 50 min needs a high cruise
-    expect(sectionMotion(150, T, 20 * MIN).speedKmh).toBeLessThanOrEqual(175);
-    expect(sectionMotion(150, T, 20 * MIN, true).speedKmh).toBeLessThanOrEqual(190);
+  it("cruises at 175+ km/h at line speed, 185+ only when catching up", () => {
+    const T = naturalRunMs(90);
+    for (let ms = 3 * MIN; ms < T - 10 * MIN; ms += 30_000) {
+      const m = sectionMotion(90, T, ms);
+      expect(m.phase).toBe("CRUISING");
+      expect(m.speedKmh).toBeGreaterThanOrEqual(174);
+      expect(m.speedKmh).toBeLessThanOrEqual(181);
+    }
+    const Tc = naturalRunMs(90, true);
+    expect(Tc).toBeLessThan(T);
+    expect(sectionMotion(90, Tc, 10 * MIN, true).speedKmh).toBeGreaterThanOrEqual(183);
+    expect(sectionMotion(90, Tc, 10 * MIN, true).speedKmh).toBeLessThanOrEqual(190);
+    // A ghat is run slowly.
+    expect(sectionMotion(46, naturalRunMs(46, false, true), 20 * MIN, false, true).speedKmh).toBeLessThan(75);
   });
 });

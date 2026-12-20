@@ -212,36 +212,45 @@ export function isGhatSection(fromCode: string, toCode: string): boolean {
 }
 
 /**
- * Early running: a Surya train that leaves a station on time (or at most 2 min late) has speed in hand, so on a
- * section of 8 km or more (not a ghat) it runs up to 12% faster than its timetable, never above line speed, and
- * reaches the next station up to 5 min early. It still never leaves a station before its departure time: the
- * minutes it gains become a longer stop. A late train catches up instead (see delay recovery on the server).
- * `fromIndex` is the first stop whose times may change (stops already passed keep theirs).
+ * Running at line speed: a Surya train runs every section at its line speed (about 178 km/h, 187 km/h when it is
+ * late and catching up, 60 km/h on a ghat), so it reaches each station as soon as that speed allows, which is
+ * often before the timetable. It never leaves a station before its departure time, and stops at least its
+ * timetabled halt: the minutes it gains become a longer stop. A late train catches up and, once it has, leaves on
+ * time again. A planned wait for another train (line control) is kept. `fromIndex` is the first stop whose times
+ * may change.
  */
 export function applyEarlyRunning(stops: RunStop[], fromIndex = 0): RunStop[] {
   const out = stops.map((x) => ({ ...x }));
   for (let k = Math.max(1, fromIndex); k < out.length; k++) {
     const prev = out[k - 1]!;
     const cur = out[k]!;
-    if (prev.expDep === null || prev.schDep === null || cur.expArr === null) continue;
-    if (prev.expDep - prev.schDep > 2 * 60_000) continue;
+    if (prev.expDep === null || cur.expArr === null) continue;
     const span = cur.distanceKm - prev.distanceKm;
-    const runMs = cur.expArr - prev.expDep;
-    if (span < 8 || runMs <= 0 || isGhatSection(prev.code, cur.code)) continue;
-    const avg = span / (runMs / 3_600_000);
-    const fast = Math.min(avg * 1.12, NORMAL_TRAIN_SPEED_KMH - 10);
-    if (fast <= avg) continue;
-    const gainMin = Math.min(5, Math.floor((runMs - (span / fast) * 3_600_000) / 60_000));
-    if (gainMin < 1) continue;
-    cur.expArr -= gainMin * 60_000;
-    // A stop is at least a minute long (at the destination there is no departure).
-    if (cur.expDep !== null && cur.expDep < cur.expArr + 60_000) cur.expArr = cur.expDep - 60_000;
+    if (span <= 0) continue;
+    const late = prev.schDep !== null && prev.expDep - prev.schDep > 60_000;
+    const run = naturalRunMs(span, late, isGhatSection(prev.code, cur.code));
+    const arr = prev.expDep + run;
+    if (arr >= cur.expArr) continue;
+    const oldArr = cur.expArr;
+    cur.expArr = arr;
+    if (cur.expDep !== null && cur.schDep !== null) {
+      const halt = cur.schArr !== null ? Math.max(60_000, cur.schDep - cur.schArr) : 60_000;
+      // A planned wait (the train stays longer than its halt) keeps its departure time.
+      const held = cur.expDep - oldArr > halt + 30_000;
+      if (!held) cur.expDep = Math.max(cur.schDep, Math.min(cur.expDep, arr + halt));
+    }
   }
   return out;
 }
 
-/** Pick-up rate after leaving a station: firm but smooth, about 1.5 min from 0 to 175 km/h (≈0.55 m/s²). */
-const ACCEL_KMH_PER_H = 7_000;
+/** Pick-up rate after leaving a station: steady and brisk, about 70 s from 0 to 178 km/h (≈0.7 m/s²). */
+const ACCEL_KMH_PER_H = 9_000;
+/** Line speed: cruising at 175+ km/h (with small rises and dips, 175–181 km/h). */
+const CRUISE_KMH = 178;
+/** Line speed when late and catching up (184–190 km/h). */
+const CATCH_UP_CRUISE_KMH = 187;
+/** Line speed on a ghat. */
+const GHAT_CRUISE_KMH = 60;
 /** Braking rate: Surya trains brake firmly (≈0.9 m/s²). */
 const BRAKE_KMH_PER_H = 11_700;
 /** Distance before a station where a train starts slowing for it. */
@@ -278,6 +287,20 @@ function profileAt(spanKm: number, vc: number): Profile | null {
 }
 const totalH = (p: Profile) => p.t1 + p.tc + p.t2 + p.t3 + p.t4;
 
+/** The fastest profile the section allows at or below cruise speed `target` (short sections never reach it). */
+function fastestProfile(spanKm: number, target: number): Profile | null {
+  let hi = target;
+  while (hi > 5 && !profileAt(spanKm, hi)) hi *= 0.97;
+  return profileAt(spanKm, hi);
+}
+
+/** How long a train takes over a section at line speed: pick-up, cruise, braking from 15 km out (ms). */
+export function naturalRunMs(spanKm: number, catchingUp = false, ghat = false): number {
+  const span = Math.max(0.01, spanKm);
+  const p = fastestProfile(span, ghat ? GHAT_CRUISE_KMH : catchingUp ? CATCH_UP_CRUISE_KMH : CRUISE_KMH);
+  return Math.round((p ? totalH(p) : span / 30) * 3_600_000);
+}
+
 /**
  * How a train moves through one section when no GPS is available. It picks up speed quickly and smoothly after
  * leaving the station, cruises (with gentle rises and dips, larger on a ghat), and from 15 km before the next
@@ -295,14 +318,12 @@ export function sectionMotion(
 ): { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean } {
   const T = Math.max(1, durationMs) / 3_600_000; // hours
   const t = Math.min(Math.max(0, elapsedMs), durationMs) / 3_600_000;
-  const cap = catchingUp ? MAX_TRAIN_SPEED_KMH : NORMAL_TRAIN_SPEED_KMH;
   const span = Math.max(0.01, spanKm);
 
   // The fastest cruise speed this section allows (short sections never reach line speed).
-  let hi = cap;
-  while (hi > 5 && !profileAt(span, hi)) hi *= 0.9;
+  let p = fastestProfile(span, ghat ? GHAT_CRUISE_KMH : catchingUp ? CATCH_UP_CRUISE_KMH : CRUISE_KMH);
+  let hi = p?.vc ?? 5;
   // Find the cruise speed whose run takes exactly T. Slower cruise → longer run, so bisect.
-  let p = profileAt(span, hi);
   let stretch = 1; // > 1 only when even the fastest run is too slow: the profile is then squeezed to fit T.
   if (!p) {
     p = { vc: span / T, va: span / T, t1: 0, tc: T, t2: 0, t3: 0, t4: 0, d1: 0, dc: span, d2: 0, d3: 0, d4: 0 };
@@ -320,7 +341,7 @@ export function sectionMotion(
   }
 
   const tt = t * stretch; // time along the profile
-  const amp = ghat ? 0.12 : span > 20 ? 0.04 : 0.015;
+  const amp = ghat ? 0.12 : 0.017;
   const cycles = Math.max(1, Math.round((p.tc * 60) / (ghat ? 4 : 9))); // whole cycles, so dips and rises cancel out
   const w = (2 * Math.PI * cycles) / Math.max(p.tc, 1e-9);
   let km: number;
@@ -355,5 +376,5 @@ export function sectionMotion(
     phase = "BRAKING";
   }
   v *= stretch;
-  return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.min(catchingUp ? MAX_TRAIN_SPEED_KMH : Math.max(cap, NORMAL_TRAIN_SPEED_KMH), Math.max(0, Math.round(v))), phase, ghat };
+  return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.min(catchingUp ? MAX_TRAIN_SPEED_KMH : CRUISE_KMH + 3, Math.max(0, Math.round(v))), phase, ghat };
 }
