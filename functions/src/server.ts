@@ -1,6 +1,7 @@
 import http from "node:http";
 import { invalidateCaches } from "./lib/catalogCache";
 import { retryFailedEmails } from "./notifications/messages";
+import { migrateTatkalSplit, releaseDueTatkal } from "./trains/tatkal";
 import { adminAuth, ROLE_CLAIM, BLOCK_CLAIM } from "./lib/firebase";
 import { dispatch, type OpMap } from "./lib/dispatcher";
 import { toHttpsError } from "./lib/errors";
@@ -12,6 +13,7 @@ import { handleRazorpayWebhook } from "./payments/service";
 import { ADMIN_ROLES, type AdminRole } from "./shared";
 import { handleTrackingRequest } from "./tracking/routes";
 import { initSocketServer } from "./tracking/socket.server";
+import { registerTatkalSocket } from "./realtime/tatkal";
 
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
@@ -181,7 +183,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const result = { ...(await expireStaleBookings()), ...(await prepareDueCharts()), ...(await retryFailedEmails()) };
+      const result = { ...(await expireStaleBookings()), ...(await releaseDueTatkal()), ...(await prepareDueCharts()), ...(await retryFailedEmails()) };
       invalidateCaches();
       sendJson(res, 200, { data: result });
     } catch (e) {
@@ -227,10 +229,63 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // REST paths for the Tatkal API (docs/TATKAL_API.md). Each maps onto the same checked operation as the RPC API.
+  const rest = tatkalRoute(req.method ?? "GET", pathname, url.searchParams);
+  if (rest) {
+    let body: Record<string, unknown> = {};
+    if (req.method === "POST") {
+      try {
+        const raw = await readRawBody(req);
+        body = raw.length ? (JSON.parse(raw.toString("utf8")) as Record<string, unknown>) : {};
+      } catch {
+        sendJson(res, 400, { error: { code: "invalid-argument", message: "Invalid JSON request body." } });
+        return;
+      }
+    }
+    const { ops: target, op, data } = rest(body);
+    try {
+      const ctx = await buildContext(req);
+      sendJson(res, 200, { data: await dispatch(target, ctx, { op, data }) });
+    } catch (err) {
+      const e = toHttpsError(err, op);
+      sendJson(res, HTTP_STATUS_BY_CODE[e.code] ?? 500, { error: { code: e.code, message: e.message, details: e.details ?? undefined } });
+    }
+    return;
+  }
+
   sendJson(res, 404, { error: { code: "not-found", message: "Endpoint not found." } });
 });
 
-initSocketServer(server, configuredOrigins);
+type RestTarget = (body: Record<string, unknown>) => { ops: OpMap; op: string; data: unknown };
+/** scheduleId = "train_<trainId>_<startDate>" or "bus_<busId>_<date>" (as in the schedules collection). */
+function parseScheduleId(id: string): { mode: "train" | "bus"; id: string; date: string } | null {
+  const m = /^(train|bus)_(.+)_(\d{4}-\d{2}-\d{2})$/.exec(id);
+  return m ? { mode: m[1] as "train" | "bus", id: m[2]!, date: m[3]! } : null;
+}
+function tatkalRoute(method: string, path: string, qs: URLSearchParams): RestTarget | null {
+  const q = Object.fromEntries(qs.entries());
+  let m: RegExpExecArray | null;
+  if (method === "GET" && path === "/api/tatkal/search") return () => ({ ops: publicOps, op: "tatkalSearch", data: q });
+  if (method === "GET" && (m = /^\/api\/tatkal\/availability\/([^/]+)$/.exec(path))) {
+    const r = parseScheduleId(decodeURIComponent(m[1]!));
+    return () => ({ ops: publicOps, op: "tatkalAvailability", data: r ?? {} });
+  }
+  if (method === "GET" && (m = /^\/api\/tatkal\/config\/(train|bus)_([^/]+)$/.exec(path))) return () => ({ ops: publicOps, op: "tatkalConfig", data: { mode: m![1], id: decodeURIComponent(m![2]!) } });
+  if (method === "GET" && (m = /^\/api\/tatkal\/booking\/([^/]+)$/.exec(path))) return () => ({ ops: publicOps, op: "dataGet", data: { path: ["bookings", decodeURIComponent(m![1]!)] } });
+  if (method === "POST" && path === "/api/tatkal/reserve")
+    // Buses: the server picks seats. Trains: a Tatkal booking (berths allocated at once, RAC/WL when full).
+    return (b) => (b.mode === "bus" ? { ops: customerOps, op: "reserveBusTatkal", data: { busId: b.busId, date: b.date, count: b.count } } : { ops: customerOps, op: "createBooking", data: { ...b, mode: "train", quota: "TQ" } });
+  if (method === "POST" && path === "/api/tatkal/waitlist") return (b) => ({ ops: customerOps, op: "createBooking", data: { ...b, mode: "train", quota: "TQ" } });
+  if (method === "POST" && path === "/api/tatkal/confirm") return (b) => ({ ops: paymentOps, op: "verifyPayment", data: b });
+  if (method === "POST" && path === "/api/tatkal/release") return (b) => ({ ops: customerOps, op: "releaseSeatHold", data: { holdId: b.holdId } });
+  if (method === "GET" && path === "/api/admin/tatkal/analytics") return () => ({ ops: adminOps, op: "tatkalAnalytics", data: q });
+  if (method === "GET" && path === "/api/admin/tatkal/monitor") return () => ({ ops: adminOps, op: "tatkalMonitor", data: q });
+  if (method === "POST" && path === "/api/admin/tatkal/configure") return (b) => (b.mode ? { ops: adminOps, op: "setTatkalOverride", data: b } : { ops: adminOps, op: "updateTatkalSettings", data: b });
+  if (method === "POST" && path === "/api/admin/tatkal/inventory") return (b) => ({ ops: adminOps, op: "setTatkalRunQuota", data: b });
+  return null;
+}
+
+registerTatkalSocket(initSocketServer(server, configuredOrigins));
 
 // Background upkeep while the server is awake: release unpaid bookings (moving RAC/WL passengers up) and prepare
 // charts that are due. Both are idempotent, so overlapping runs or the /internal endpoint are harmless.
@@ -239,12 +294,18 @@ let upkeepRunning = false;
 setInterval(() => {
   if (upkeepRunning) return;
   upkeepRunning = true;
-  Promise.all([expireStaleBookings(), prepareDueCharts()])
+  expireStaleBookings()
+    .then(() => releaseDueTatkal())
+    .then(() => prepareDueCharts())
     .then(() => retryFailedEmails())
     .then(() => invalidateCaches())
     .catch((e) => console.error("Upkeep failed", e instanceof Error ? e.message : String(e)))
     .finally(() => (upkeepRunning = false));
 }, UPKEEP_MS).unref();
+
+migrateTatkalSplit()
+  .then((r) => (r.split || r.kept) && console.log(`Tatkal split: ${r.split} runs split, ${r.kept} kept as before`))
+  .catch((e) => console.error("Tatkal split migration failed", e instanceof Error ? e.message : String(e)));
 
 backfillChartTimes()
   .then((n) => n && console.log(`Gave ${n} confirmed train bookings a chart time`))

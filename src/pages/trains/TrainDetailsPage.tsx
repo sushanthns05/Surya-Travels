@@ -6,6 +6,8 @@ import { Alert, Button, DemoBadge, EmptyState, Money, Spinner } from "@/componen
 import { PassengerForm, blankPassenger, validatePassengers, type PassengerRow } from "@/components/booking/PassengerForm";
 import { availabilityColor, availabilityText, DemandHint, isBookableStatus, quotaView } from "@/components/trains/TrainCard";
 import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
+import { useTatkalLive } from "@/services/tatkalLive";
+import { TatkalPanel } from "@/components/booking/TatkalCountdown";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicApi } from "@/services/api";
@@ -52,7 +54,6 @@ export function TrainDetailsPage() {
   const [cls, setCls] = useState<TrainClass | "">((params.get("class") as TrainClass) ?? "");
   const quota: Quota = params.get("quota") === "TQ" ? "TQ" : "GN";
   const setQuota = (q: Quota) => setParams((p) => { if (q === "TQ") p.set("quota", "TQ"); else p.delete("quota"); return p; }, { replace: true });
-  const maxPassengers = quota === "TQ" ? TATKAL_MAX_PASSENGERS : MAX_PASSENGERS;
 
   const { data, loading, error, refresh } = useAsync(() => publicApi<TrainDetails>("getTrainDetails", { trainId, from: from || undefined, to: to || undefined, date }), [trainId, from, to, date]);
   useLiveRefresh(refresh, 60_000, !loading && !error && !!data);
@@ -77,11 +78,15 @@ export function TrainDetailsPage() {
   }, [journey, cls, quota]);
 
   const selectedClass = journey?.classes.find((c) => c.classCode === cls);
+  const tatkalMax = selectedClass?.tatkal?.maxPassengers ?? TATKAL_MAX_PASSENGERS;
+  const maxPassengers = quota === "TQ" ? tatkalMax : MAX_PASSENGERS;
+  // Tatkal availability changes by the second when it opens: follow it live (Socket.IO) while on Tatkal.
+  useTatkalLive(journey ? [{ mode: "train", id: trainId, date: journey.startDate }] : [], (e) => { if (e !== "booking:updated") void refresh(); }, quota === "TQ" && !!journey);
   const view = selectedClass ? quotaView(selectedClass, quota) : null;
   const selected = selectedClass && view ? { classCode: selectedClass.classCode, ...view } : undefined;
   const chargeable = rows.filter((r) => Number(r.age) >= CHILD_FREE_AGE).length;
   const estimate = selected ? selected.farePaise * chargeable : 0;
-  const tooMany = quota === "TQ" && rows.length > TATKAL_MAX_PASSENGERS;
+  const tooMany = quota === "TQ" && rows.length > tatkalMax;
   const bookable = !!selected && isBookableStatus(selected.status) && !tooMany;
 
   const segment = useMemo(() => {
@@ -203,12 +208,25 @@ export function TrainDetailsPage() {
                   );
                 })}
               </div>
-              {quota === "TQ" && (
-                <Alert kind="info" className="mt-4" title="Tatkal rules">
-                  Opens one day before the journey at 10:00 IST (AC) / 11:00 IST (SL, 2S). Fares include a flat Tatkal charge of ₹75 per passenger. Maximum {TATKAL_MAX_PASSENGERS} passengers. Confirmed Tatkal tickets are not refundable; waitlisted Tatkal tickets are refunded as per the cancellation policy.
-                </Alert>
+              {quota === "TQ" && selectedClass?.tatkal && (
+                <>
+                  <TatkalPanel
+                    className="mt-4"
+                    status={selectedClass.tatkal.tatkalStatus ?? "NOT_OPEN"}
+                    opensAtEpoch={selectedClass.tatkal.opensAtEpoch}
+                    closesAtEpoch={selectedClass.tatkal.closesAtEpoch}
+                    free={selectedClass.tatkal.free}
+                    total={selectedClass.tatkal.quota}
+                    chargePaise={selectedClass.tatkal.tatkalChargePaise}
+                    maxPassengers={tatkalMax}
+                    onOpen={() => void refresh()}
+                  />
+                  <p className="mt-2 text-xs text-muted">
+                    Berths are given out by the server in the order requests reach it. Pay within the Tatkal payment time shown at checkout, or the berths go to the next customer. Confirmed Tatkal tickets are not refundable; waitlisted Tatkal tickets are refunded as per the cancellation policy.
+                  </p>
+                </>
               )}
-              {tooMany && <Alert kind="error" className="mt-4">Tatkal bookings allow at most {TATKAL_MAX_PASSENGERS} passengers. Remove a passenger to continue.</Alert>}
+              {tooMany && <Alert kind="error" className="mt-4">Tatkal bookings allow at most {tatkalMax} passengers. Remove a passenger to continue.</Alert>}
               {selected && (selected.status === "RAC" || selected.status === "WAITLIST") && (
                 <Alert kind="warning" className="mt-4">{selected.status === "RAC" ? (
                     <>All berths in this class are booked, so you will get <b>RAC</b> (Reservation Against Cancellation): you can travel sharing a side-lower berth, and you move up to a full confirmed berth automatically as soon as someone cancels.</>

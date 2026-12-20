@@ -6,12 +6,15 @@ import {
   type SmartFareRules,
   type CancellationRules,
   type FeeSettings,
+  type TatkalSettings,
+  mergeTatkalSettings,
 } from "../shared";
 
 export interface ServerSettings {
   fees: FeeSettings;
   cancellation: CancellationRules;
   smartFare: SmartFareRules;
+  tatkal: TatkalSettings;
 }
 
 let cache: { at: number; value: ServerSettings } | null = null;
@@ -20,12 +23,13 @@ let cache: { at: number; value: ServerSettings } | null = null;
 export async function getSettings(): Promise<ServerSettings> {
   if (cache && Date.now() - cache.at < 300_000) return cache.value;
   try {
-    const snap = await db().collection("appSettings").doc("operations").get();
+    const [snap, tk] = await Promise.all([db().collection("appSettings").doc("operations").get(), db().collection("appSettings").doc("tatkal").get()]);
     const d = (snap.data() ?? {}) as Partial<ServerSettings>;
     const value: ServerSettings = {
       fees: { ...DEFAULT_FEE_SETTINGS, ...(d.fees ?? {}) },
       cancellation: { ...DEFAULT_CANCELLATION_RULES, ...(d.cancellation ?? {}) },
       smartFare: { ...DEFAULT_SMART_FARE_RULES, ...(d.smartFare ?? {}) },
+      tatkal: mergeTatkalSettings(tk.data() as Parameters<typeof mergeTatkalSettings>[0]),
     };
     cache = { at: Date.now(), value };
     return value;
@@ -36,6 +40,7 @@ export async function getSettings(): Promise<ServerSettings> {
       fees: { ...DEFAULT_FEE_SETTINGS },
       cancellation: { ...DEFAULT_CANCELLATION_RULES },
       smartFare: { ...DEFAULT_SMART_FARE_RULES },
+      tatkal: mergeTatkalSettings(undefined),
     };
   }
 }
@@ -54,4 +59,16 @@ export function paymentMode(): PaymentMode {
 export function demoPaymentsEnabled(): boolean {
   // Test payments confirm a booking without money, so they exist only on the local Firebase emulators.
   return paymentMode() === "upi" && (!!process.env.FIRESTORE_EMULATOR_HOST || process.env.FUNCTIONS_EMULATOR === "true");
+}
+
+/** The last settings loaded (defaults before the first load), for code that cannot wait. */
+export function cachedSettings(): ServerSettings {
+  return (
+    cache?.value ?? {
+      fees: { ...DEFAULT_FEE_SETTINGS },
+      cancellation: { ...DEFAULT_CANCELLATION_RULES },
+      smartFare: { ...DEFAULT_SMART_FARE_RULES },
+      tatkal: mergeTatkalSettings(undefined),
+    }
+  );
 }

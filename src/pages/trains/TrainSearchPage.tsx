@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { clsx } from "clsx";
 import { Train, TriangleAlert } from "lucide-react";
@@ -7,6 +7,7 @@ import { TrainCard } from "@/components/trains/TrainCard";
 import { Alert, EmptyState, Skeleton } from "@/components/common/ui";
 import { Chip, FilterGroup, FilterPanel, SortBar } from "@/components/common/FilterPanel";
 import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
+import { useTatkalLive } from "@/services/tatkalLive";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicApi } from "@/services/api";
 import { emptyTrainFilters, filterTrains, TIME_BUCKETS, toggle, type TrainSort } from "@/utils/filters";
@@ -28,6 +29,14 @@ export function TrainSearchPage() {
   );
   // Seats are sold continuously: keep availability current without a page reload.
   const updatedAt = useLiveRefresh(refresh, 60_000, valid && !loading && !error);
+  // On Tatkal, availability moves by the second: follow the listed trains live (Socket.IO).
+  const liveRuns = useMemo(() => (data?.results ?? []).filter((t) => t.classes.some((c) => c.tatkal)).slice(0, 40).map((t) => ({ mode: "train" as const, id: t.trainId, date: t.startDate })), [data]);
+  const sinceLive = useRef(0);
+  useTatkalLive(liveRuns, (e) => {
+    if (e === "booking:updated" || Date.now() - sinceLive.current < 3000) return;
+    sinceLive.current = Date.now();
+    void refresh();
+  }, quota === "TQ" && liveRuns.length > 0);
   const [filters, setFilters] = useState(() => ({ ...emptyTrainFilters(), classes: cls ? [cls] : [] }));
   const [sort, setSort] = useState<TrainSort>("departure");
   const results = useMemo(() => filterTrains(data?.results ?? [], filters, sort), [data, filters, sort]);
@@ -82,7 +91,7 @@ export function TrainSearchPage() {
             </div>
             {quota === "TQ" && (
               <Alert kind="info" className="mb-4" title="Tatkal quota">
-                Tatkal booking opens one day before the journey (from the train's starting station) at 10:00 IST for AC classes and 11:00 IST for Sleeper and Second Sitting. Fares include the Tatkal charge, a maximum of 4 passengers is allowed, and confirmed Tatkal tickets are not refundable.
+                About a quarter of each class is kept for Tatkal. Tatkal opens the day before the train leaves its starting station (each class shows its opening time), and closes some hours before departure, when unsold Tatkal berths go to General. Fares include the Tatkal charge. Availability on this page updates live. Confirmed Tatkal tickets are not refundable.
               </Alert>
             )}
             {loading ? (

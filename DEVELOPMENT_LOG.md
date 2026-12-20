@@ -27,13 +27,25 @@
 - Live train and bus status ("where is my train" style) with prominent delay display, plus admin delay reporting.
 - Services converted from "demo" to Surya's own services starting 20 Dec 2026; payments stay in labelled test mode.
 
+## 20 Dec 2026 — Tatkal engine
+
+- Train Tatkal is 25% of every class (admin-configurable). It has its own berth range, opening and closing times,
+  ₹75 charge, 10-minute payment hold and a TQ waitlist. Unsold Tatkal berths go to General when Tatkal closes, and
+  waiting General passengers are confirmed straight away.
+- Bus Tatkal: 20% of seats (rear, not ladies' seats). The server picks group seats together and holds them for
+  5 minutes. ₹50 charge.
+- Admin → Tatkal: rules, per-run quota changes, live bookings, holds, failures, releases, analytics, CSV export.
+- Socket.IO `tatkal:*` events with live countdowns on the train and bus pages; REST aliases under `/api/tatkal`.
+- Docs: TATKAL_BOOKING, SEAT_ALLOCATION, TATKAL_API, TATKAL_SECURITY.
+- Also: emails only (SMS removed) with automatic retries; admin refund controls (amount, UTR, status).
+
 ## Test results (local emulators)
 
 | Suite | Result |
 | --- | --- |
 | Frontend unit (Vitest) | 28 / 28 |
-| Functions unit | 36 / 36 |
-| Booking/payment/security integration (emulator) | 26 / 26 |
+| Functions unit | 66 / 66 |
+| Booking, payment, Tatkal and security integration (emulator) | 44 / 44 |
 | Firestore rules | 15 / 15 |
 | Lint / typecheck / production build | pass |
 
@@ -49,5 +61,4 @@
 
 - No GPS feed: live status = timetable + reported delays.
 - Not IRCTC: no railway PNRs; railway integration needs IRCTC authorisation (docs/PROVIDER_INTEGRATION.md).
-- Email/SMS delivery is not configured; only in-app notifications are sent.
 - Local Firestore emulator needs Java 17+ (CLI 13) or Java 21 (CLI 15).

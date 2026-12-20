@@ -18,11 +18,14 @@ import {
   type SeatState,
 } from "../shared";
 import { scheduleId } from "../trains/service";
+import { busTatkalInfo } from "./tatkal";
 
 export interface SeatHoldEntry {
   holdId: string;
   uid: string;
   expiresAt: number;
+  /** "TQ" for seats reserved through Tatkal. */
+  quota?: "GN" | "TQ";
 }
 
 export interface BusInventoryDoc {
@@ -64,11 +67,12 @@ export function isActiveHold(h: SeatHoldEntry | undefined, now: number): h is Se
   return !!h && h.expiresAt > now;
 }
 
-export function seatState(inv: BusInventoryDoc, seatId: string, uid: string | null, now: number): SeatState {
+/** `tatkal`: the trip's Tatkal seats while Tatkal is active; free ones show as TATKAL (not for General booking). */
+export function seatState(inv: BusInventoryDoc, seatId: string, uid: string | null, now: number, tatkal?: Set<string>): SeatState {
   if (inv.booked[seatId]) return "BOOKED";
   const h = inv.holds[seatId];
   if (isActiveHold(h, now)) return uid && h.uid === uid ? "MINE" : "HELD";
-  return "AVAILABLE";
+  return tatkal?.has(seatId) ? "TATKAL" : "AVAILABLE";
 }
 
 export function seatPricePaise(bus: Bus, layout: SeatLayout, seatId: string): number {
@@ -96,7 +100,9 @@ export async function searchBuses(q: { fromCityId: string; toCityId: string; dat
       const layout = getLayout(bus.layoutKey)!;
       const inv = readInventory(invSnaps[i], bus.id, q.date);
       const t = busTimes(bus, q.date);
-      const available = layout.seats.filter((s) => seatState(inv, s.id, null, now) === "AVAILABLE").length;
+      const isOpen = (open.get(bus.id) ?? true) && inv.bookingOpen !== false && t.departureEpoch > now && q.date <= lastBookable;
+      const tk = busTatkalInfo(bus, layout, inv, q.date, now, isOpen);
+      const available = layout.seats.filter((s) => seatState(inv, s.id, null, now, tk.seats) === "AVAILABLE").length;
       const minFare = Math.min(...layout.seats.map((s) => rupeesToPaise(seatFareRupees(bus.fares, s.category))));
       return {
         busId: bus.id,
@@ -120,7 +126,8 @@ export async function searchBuses(q: { fromCityId: string; toCityId: string; dat
         totalSeats: layout.seats.length,
         minFarePaise: minFare,
         rating: bus.rating && bus.rating.count > 0 ? bus.rating : null,
-        bookingOpen: (open.get(bus.id) ?? true) && inv.bookingOpen !== false && t.departureEpoch > now && q.date <= lastBookable,
+        bookingOpen: isOpen,
+        ...(tk.info.total ? { tatkal: { status: tk.info.status, free: tk.info.free, total: tk.info.total, opensAtEpoch: tk.info.opensAtEpoch, closesAtEpoch: tk.info.closesAtEpoch, chargePaise: tk.info.chargePaise, maxSeats: tk.info.maxSeats } } : {}),
         isDemo: bus.isDemo,
         provider: bus.provider,
       } satisfies BusSearchResult;
@@ -139,12 +146,13 @@ export async function getSeatMap(busId: string, date: string, uid: string | null
   const t = busTimes(bus, date);
   const sched = schedSnap.data();
   const bookingOpen = bus.active && !(sched?.bookingOpen === false || sched?.cancelled === true) && inv.bookingOpen !== false && t.departureEpoch > now;
-  let myHold: { holdId: string; expiresAt: number; seatIds: string[] } | null = null;
+  const tk = busTatkalInfo(bus, layout, inv, date, now, bookingOpen);
+  let myHold: { holdId: string; expiresAt: number; seatIds: string[]; quota: "GN" | "TQ" } | null = null;
   const seats = layout.seats.map((s) => {
-    const state = seatState(inv, s.id, uid, now);
+    const state = seatState(inv, s.id, uid, now, tk.seats);
     if (state === "MINE") {
       const h = inv.holds[s.id];
-      myHold ??= { holdId: h.holdId, expiresAt: h.expiresAt, seatIds: [] };
+      myHold ??= { holdId: h.holdId, expiresAt: h.expiresAt, seatIds: [], quota: h.quota ?? "GN" };
       if (myHold.holdId === h.holdId) myHold.seatIds.push(s.id);
     }
     return {
@@ -162,6 +170,7 @@ export async function getSeatMap(busId: string, date: string, uid: string | null
     seats,
     bookingOpen,
     myHold,
+    tatkal: tk.info.total ? tk.info : null,
   };
 }
 
@@ -213,8 +222,10 @@ export async function holdSeats(args: { busId: string; date: string; seatIds: st
     const inv = readInventory(invSnap, busId, date);
     if (inv.bookingOpen === false) fail("failed-precondition", "Bookings are closed for this trip.");
 
+    const tatkalSeats = busTatkalInfo(bus, layout, inv, date, now, true).seats;
     for (const id of seatIds) {
       if (!layout.seats.some((x) => x.id === id)) fail("invalid-argument", `Seat ${id} does not exist on this bus.`);
+      if (tatkalSeats.has(id)) fail("failed-precondition", `Seat ${id} is a Tatkal seat. Switch to Tatkal to book Tatkal seats.`, { seatId: id });
       if (inv.booked[id]) fail("aborted", `Seat ${id} has just been booked by someone else. Please choose another seat.`, { seatId: id });
       const h = inv.holds[id];
       if (isActiveHold(h, now) && h.uid !== uid)

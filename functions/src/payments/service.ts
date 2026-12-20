@@ -320,13 +320,28 @@ export async function setRefundStatus(refundId: string, status: RefundStatus, ex
  *  - Razorpay refunds: "initiate" calls the Razorpay Refunds API; final state only comes from Razorpay ("sync" or webhook).
  *  - Demo refunds: transitions are SIMULATED and labelled as such.
  */
-export async function adminRefundAction(ctx: CallContext, input: { refundId: string; action: "initiate" | "sync" | "mark_processing" | "mark_successful" | "mark_failed"; note?: string }) {
+export async function adminRefundAction(ctx: CallContext, input: { refundId: string; action: "initiate" | "sync" | "mark_processing" | "mark_successful" | "mark_failed" | "set_amount"; note?: string; amountPaise?: number }) {
   const ref = db().collection("refunds").doc(input.refundId);
   const snap = await ref.get();
   if (!snap.exists) return fail("not-found", "Refund not found.");
   const r = snap.data()!;
-  const before = { status: r.status };
+  const before = { status: r.status, amountPaise: r.amountPaise };
   let result: { refundId: string; status: string };
+
+  if (input.action === "set_amount") {
+    // An admin can change how much is refunded (e.g. a goodwill full refund) until the money has been sent.
+    if (r.status !== "PENDING" && r.status !== "FAILED") fail("failed-precondition", "The refund amount can only be changed before the refund is sent.");
+    const reason = (input.note ?? "").trim();
+    if (reason.length < 3) fail("invalid-argument", "Give a reason for changing the refund amount.");
+    const b = (await db().collection("bookings").doc(r.bookingId).get()).data() as BookingDoc | undefined;
+    const paid = b?.fare.totalPaise ?? r.amountPaise;
+    const amount = Math.round(input.amountPaise ?? -1);
+    if (!(amount >= 0 && amount <= paid)) fail("invalid-argument", `The refund must be between ₹0 and the amount paid (${formatINR(paid)}).`);
+    await ref.update({ amountPaise: amount, amountChangedBy: ctx.uid, amountNote: reason, updatedAt: FieldValue.serverTimestamp(), history: FieldValue.arrayUnion({ status: r.status, amountPaise: amount, at: Date.now() }) });
+    if (b) await db().collection("bookings").doc(r.bookingId).update({ refund: { refundId: input.refundId, amountPaise: amount, status: r.status }, updatedAt: FieldValue.serverTimestamp() });
+    await writeAuditAsync(ctx, { action: "refund.set_amount", entityType: "refund", entityId: input.refundId, before, after: { status: r.status, amountPaise: amount }, note: reason });
+    return { refundId: input.refundId, status: r.status as string, amountPaise: amount };
+  }
 
   if (r.isDemo) {
     const target: Record<string, RefundStatus> = { initiate: "PROCESSING", mark_processing: "PROCESSING", mark_successful: "SUCCESSFUL", mark_failed: "FAILED", sync: r.status };

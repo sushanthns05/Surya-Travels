@@ -192,6 +192,7 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
             <span>Base <Money paise={b.fare.basePaise} /></span><span>Fees <Money paise={b.fare.convenienceFeePaise + b.fare.taxPaise} /></span><span>Discount −<Money paise={b.fare.discountPaise} /></span><b>Total <Money paise={b.fare.totalPaise} /></b>
           </div>
           {canEdit && <UpiReview b={b} onDone={async (text) => { setDone(text); await load(); onChanged(); }} />}
+          {b.refund && <RefundControls b={b} canEdit={canEdit} onDone={async (text, ok) => { if (ok) { setError(null); setDone(text); } else { setDone(null); setError(text); } await load(); onChanged(); }} />}
           <ResendMessages b={b} onDone={async (text, ok) => { if (ok) { setError(null); setDone(text); } else { setDone(null); setError(text); } await load(); }} />
           {b.cancellation && <Alert kind="info" title="Cancellation">{formatDateTimeIST(b.cancellation.at)} by {b.cancellation.byRole}: {b.cancellation.reason}. Refund {formatINR(b.cancellation.refundPaise)} ({b.cancellation.refundPercent}%).</Alert>}
           {done && <Alert kind="success">{done}</Alert>}
@@ -254,6 +255,67 @@ function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: b
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" variant="outline" loading={busy === "ticket"} onClick={() => send("ticket")}>Send ticket email</Button>
           {b.mode === "train" && <Button size="sm" variant="outline" loading={busy === "chart"} disabled={!b.chartPrepared} title={b.chartPrepared ? undefined : "Available once the chart is prepared (4 hours before departure)"} onClick={() => send("chart")}>Send chart email</Button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Refund of a cancelled booking, with the admin's controls: change the amount before it is sent, record a UPI or
+ * counter refund with its reference, or start and check a Razorpay refund.
+ */
+function RefundControls({ b, canEdit, onDone }: { b: Booking; canEdit: boolean; onDone: (msg: string, ok: boolean) => void | Promise<void> }) {
+  const r = b.refund!;
+  const [busy, setBusy] = useState<string | null>(null);
+  const [utr, setUtr] = useState("");
+  const [amount, setAmount] = useState((r.amountPaise / 100).toFixed(2));
+  const [why, setWhy] = useState("");
+  const provider = (b as Booking & { payment?: { provider?: string; paymentId?: string } | null }).payment?.provider ?? "";
+  const manual = provider === "upi_direct" || provider === "counter";
+  const open = r.status === "PENDING" || r.status === "FAILED" || r.status === "PROCESSING";
+  const act = async (action: string, extra: Record<string, unknown> = {}) => {
+    setBusy(action);
+    try {
+      const res = await adminApi<{ status: string }>("updateRefund", { refundId: r.refundId, action, ...extra });
+      await onDone(action === "set_amount" ? `Refund amount set to ${formatINR(Math.round(Number(amount) * 100))}.` : `Refund for ${b.reference} is now ${res.status.toLowerCase()}.`, true);
+      setUtr("");
+      setWhy("");
+    } catch (e) {
+      await onDone(errorMessage(e), false);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="rounded-lg border border-line p-3 text-sm">
+      <h3 className="font-semibold">Refund</h3>
+      <p className="mt-1 text-xs text-muted">
+        <b className="text-ink">{formatINR(r.amountPaise)}</b> of {formatINR(b.fare.totalPaise)} paid · {r.status.toLowerCase()}
+        {manual ? ` · paid by ${provider === "counter" ? "counter" : "UPI"}${(b as Booking & { payment?: { paymentId?: string } }).payment?.paymentId ? ` (${String((b as Booking & { payment?: { paymentId?: string } }).payment?.paymentId).replace(/^upi_/, "UTR ")})` : ""}` : provider ? ` · ${provider}` : ""}
+      </p>
+      {canEdit && open && (
+        <div className="mt-2 space-y-2">
+          {(r.status === "PENDING" || r.status === "FAILED") && (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs">Refund amount (₹)<input type="number" min={0} step="0.01" max={b.fare.totalPaise / 100} value={amount} onChange={(e) => setAmount(e.target.value)} className="mt-0.5 block w-28 rounded border border-line px-2 py-1" /></label>
+              <label className="flex-1 text-xs">Reason<input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="e.g. goodwill full refund" className="mt-0.5 block w-full rounded border border-line px-2 py-1" /></label>
+              <Button size="sm" variant="outline" loading={busy === "set_amount"} disabled={Math.round(Number(amount) * 100) === r.amountPaise || why.trim().length < 3} onClick={() => act("set_amount", { amountPaise: Math.round(Number(amount) * 100), note: why.trim() })}>Change amount</Button>
+            </div>
+          )}
+          {manual ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex-1 text-xs">{provider === "counter" ? "How it was refunded (UTR or \"cash at …\")" : "12-digit UTR of the refund you sent"}<input value={utr} onChange={(e) => setUtr(e.target.value)} className="mt-0.5 block w-full rounded border border-line px-2 py-1 font-mono" /></label>
+              <Button size="sm" loading={busy === "mark_successful"} disabled={!utr.trim()} onClick={() => act("mark_successful", { note: utr.trim() })}>Mark refund sent</Button>
+              {r.status !== "PROCESSING" && <Button size="sm" variant="outline" loading={busy === "mark_processing"} onClick={() => act("mark_processing")}>Mark processing</Button>}
+              <Button size="sm" variant="outline" loading={busy === "mark_failed"} onClick={() => act("mark_failed")}>Mark failed</Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {(r.status === "PENDING" || r.status === "FAILED") && <Button size="sm" loading={busy === "initiate"} onClick={() => act("initiate")}>Start refund</Button>}
+              {r.status === "PROCESSING" && <Button size="sm" variant="outline" loading={busy === "sync"} onClick={() => act("sync")}>Check status</Button>}
+            </div>
+          )}
         </div>
       )}
     </div>

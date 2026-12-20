@@ -2,6 +2,9 @@
  * Operation registry. Each callable Cloud Function dispatches to one of these maps; every operation declares
  * its input schema, who may call it and its rate limit (see lib/dispatcher.ts).
  */
+import * as live from "./realtime/tatkal";
+import * as tatkal from "./tatkal/service";
+import { reserveBusTatkal } from "./buses/tatkal";
 import { z } from "zod";
 import { op, type OpMap } from "./lib/dispatcher";
 import { db } from "./lib/firebase";
@@ -105,6 +108,24 @@ export const publicOps: OpMap = {
     rate: { limit: 60, windowSec: 60 },
     handler: async (ctx, q) => ({ classes: await getTrainProvider().getAvailability(q.trainId, q, ctx.now) }),
   }),
+  tatkalSearch: op({
+    schema: z.object({ mode: z.enum(["train", "bus"]), from: z.string().trim().min(2).max(40), to: z.string().trim().min(2).max(40), date: dateSchema }),
+    access: "public",
+    rate: { limit: 60, windowSec: 60 },
+    handler: (ctx, q) => tatkal.tatkalSearch({ ...q, from: q.mode === "train" ? q.from.toUpperCase() : q.from, to: q.mode === "train" ? q.to.toUpperCase() : q.to }, ctx.now),
+  }),
+  tatkalAvailability: op({
+    schema: z.object({ mode: z.enum(["train", "bus"]), id: docId, date: dateSchema }),
+    access: "public",
+    rate: { limit: 120, windowSec: 60 },
+    handler: (ctx, q) => tatkal.tatkalAvailability(q, ctx.now),
+  }),
+  tatkalConfig: op({
+    schema: z.object({ mode: z.enum(["train", "bus"]), id: docId }),
+    access: "public",
+    rate: { limit: 60, windowSec: 60 },
+    handler: (_ctx, q) => tatkal.tatkalConfig(q),
+  }),
   searchBuses: op({
     schema: z.object({ fromCityId: cityId, toCityId: cityId, date: dateSchema }).refine((q) => q.fromCityId !== q.toCityId, "Origin and destination must differ"),
     access: "public",
@@ -189,7 +210,7 @@ export const customerOps: OpMap = {
   quoteBooking: op({
     schema: z.discriminatedUnion("mode", [
       z.object({ mode: z.literal("train"), trainId: docId, classCode: trainClassSchema, quota: z.enum(["GN", "TQ"]).optional(), date: dateSchema.optional(), from: stationCode, to: stationCode, passengers: z.array(z.object({ age: z.coerce.number().int().min(1).max(120) })).min(1).max(6), couponCode: couponCodeSchema.optional().nullable() }),
-      z.object({ mode: z.literal("bus"), busId: docId, seatIds: z.array(z.string().min(1).max(8)).min(1).max(10), couponCode: couponCodeSchema.optional().nullable() }),
+      z.object({ mode: z.literal("bus"), busId: docId, seatIds: z.array(z.string().min(1).max(8)).min(1).max(10), quota: z.enum(["GN", "TQ"]).optional(), couponCode: couponCodeSchema.optional().nullable() }),
     ]),
     access: "user",
     rate: { limit: 60, windowSec: 60 },
@@ -208,7 +229,35 @@ export const customerOps: OpMap = {
     schema: bookingInputSchema,
     access: "user",
     rate: { limit: 15, windowSec: 60 },
-    handler: (ctx, input) => createBooking(ctx, input),
+    handler: async (ctx, input) => {
+      if (input.quota !== "TQ") return createBooking(ctx, input);
+      // Tatkal attempts are recorded (no passenger details) for Admin → Tatkal monitoring.
+      const base = input.mode === "train" ? { mode: "train" as const, entityId: input.trainId, date: input.date, classCode: input.classCode } : { mode: "bus" as const, entityId: input.holdId, date: "" };
+      try {
+        const r = await createBooking(ctx, input);
+        if (!r.existing) await tatkal.logTatkalEvent({ type: "BOOKING", ...base, uid: ctx.uid, ok: true, bookingId: r.bookingId, seats: input.passengers.length });
+        return r;
+      } catch (e) {
+        await tatkal.logTatkalEvent({ type: "BOOKING", ...base, uid: ctx.uid, ok: false, reason: (e as Error).message, seats: input.passengers.length });
+        throw e;
+      }
+    },
+  }),
+  reserveBusTatkal: op({
+    schema: z.object({ busId: docId, date: dateSchema, count: z.number().int().min(1).max(10) }),
+    access: "user",
+    // A customer can't hammer the allocator: at most 10 tries a minute, and one active hold per trip.
+    rate: { limit: 10, windowSec: 60 },
+    handler: async (ctx, q) => {
+      try {
+        const r = await reserveBusTatkal({ ...q, uid: ctx.uid!, now: ctx.now });
+        await tatkal.logTatkalEvent({ type: "RESERVE", mode: "bus", entityId: q.busId, date: q.date, uid: ctx.uid, ok: true, seats: q.count });
+        return r;
+      } catch (e) {
+        await tatkal.logTatkalEvent({ type: "RESERVE", mode: "bus", entityId: q.busId, date: q.date, uid: ctx.uid, ok: false, reason: (e as Error).message, seats: q.count });
+        throw e;
+      }
+    },
   }),
   quoteCancellation: op({
     schema: z.object({ bookingId: docId }),
@@ -328,6 +377,18 @@ export const adminOps: OpMap = {
   upsertFaq: op({ schema: S.faqSchema, access: OPS, handler: (ctx, i) => admin.upsertFaq(ctx, i) }),
   updatePublicSettings: op({ schema: S.publicSettingsSchema, access: OPS, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "public", i) }),
   updateOperationsSettings: op({ schema: S.operationsSettingsSchema, access: SUPER, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "operations", i) }),
+  getTatkalSettings: op({ schema: z.object({}).optional(), access: ALL_ADMINS, handler: () => tatkal.getTatkalSettings() }),
+  updateTatkalSettings: op({ schema: S.tatkalSettingsSchema, access: SUPER, rate: { limit: 20, windowSec: 300 }, handler: (ctx, i) => tatkal.updateTatkalSettings(ctx, i) }),
+  setTatkalOverride: op({ schema: S.tatkalOverrideSchema, access: OPS, rate: { limit: 60, windowSec: 300 }, handler: (ctx, i) => tatkal.setTatkalOverride(ctx, i) }),
+  setTatkalRunQuota: op({
+    schema: z.object({ trainId: docId, startDate: dateSchema, classCode: trainClassSchema, tatkal: z.number().int().min(0).max(2000), reason: z.string().trim().min(3).max(200) }),
+    access: OPS,
+    rate: { limit: 60, windowSec: 300 },
+    handler: (ctx, i) => tatkal.setTatkalRunQuota(ctx, i),
+  }),
+  tatkalMonitor: op({ schema: z.object({ from: dateSchema, to: dateSchema, mode: z.enum(["train", "bus"]).optional() }), access: ALL_ADMINS, rate: { limit: 60, windowSec: 60 }, handler: (_ctx, q) => tatkal.tatkalMonitor(q) }),
+  tatkalAnalytics: op({ schema: z.object({ from: dateSchema, to: dateSchema }), access: ALL_ADMINS, rate: { limit: 60, windowSec: 60 }, handler: (_ctx, q) => tatkal.tatkalAnalytics(q) }),
+  tatkalInventory: op({ schema: z.object({ mode: z.enum(["train", "bus"]), id: docId, date: dateSchema }), access: ALL_ADMINS, rate: { limit: 120, windowSec: 60 }, handler: (ctx, q) => tatkal.tatkalInventory(q, ctx.now) }),
   getOperationsSettings: op({ schema: z.object({}), access: ALL_ADMINS, handler: () => getSettings() }),
 
   deliverySetup: op({ schema: z.object({}).optional(), access: ALL_ADMINS, handler: async () => deliverySetup() }),
@@ -421,7 +482,7 @@ export const adminOps: OpMap = {
   }),
   adminQuoteCancellation: op({ schema: z.object({ bookingId: docId }), access: ALL_ADMINS, handler: (ctx, q) => quoteCancellation(ctx, q.bookingId, true) }),
   updateRefund: op({
-    schema: z.object({ refundId: docId, action: z.enum(["initiate", "sync", "mark_processing", "mark_successful", "mark_failed"]), note: z.string().max(300).optional() }),
+    schema: z.object({ refundId: docId, action: z.enum(["initiate", "sync", "mark_processing", "mark_successful", "mark_failed", "set_amount"]), note: z.string().max(300).optional(), amountPaise: z.number().int().min(0).max(100_000_000).optional() }),
     access: OPS,
     handler: (ctx, q) => adminRefundAction(ctx, q),
   }),
@@ -457,17 +518,47 @@ export const adminOps: OpMap = {
 
 // Every change made through the API (admin edits, bookings, payments, cancellations) empties the short-lived
 // caches straight after it succeeds, so the website shows it at once. Read-only operations leave them alone.
-const READ_ONLY = /^(get|list|find|verify|quote|validate|check|lookup|deliverySetup|counterQuote|adminQuote)/;
+const READ_ONLY = /^(get|list|find|verify|quote|validate|check|lookup|deliverySetup|counterQuote|adminQuote|tatkal(Monitor|Analytics|Inventory))/;
 for (const ops of [customerOps, paymentOps, adminOps]) {
   for (const [name, def] of Object.entries(ops)) {
     if (READ_ONLY.test(name)) continue;
     const run = def.handler;
     def.handler = async (ctx, input) => {
       try {
-        return await run(ctx, input);
+        const out = await run(ctx, input);
+        void announce(name, input as Record<string, unknown>, out as Record<string, unknown> | undefined);
+        return out;
       } finally {
         invalidateCaches();
       }
     };
+  }
+}
+
+/** Tells live pages (Socket.IO) about a change an operation just made. Never throws. */
+async function announce(name: string, input: Record<string, unknown>, out: Record<string, unknown> | undefined): Promise<void> {
+  try {
+    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+    if (name === "holdBusSeats" || name === "reserveBusTatkal") {
+      live.seatsChanged(String(input.busId), String(input.date), "held", ((out?.seatIds as string[]) ?? []).slice());
+      return;
+    }
+    if (name === "releaseSeatHold") {
+      const h = (await db().collection("seatHolds").doc(String(input.holdId)).get()).data();
+      if (h) live.seatsChanged(h.busId, h.date, "released", h.seatIds ?? []);
+      return;
+    }
+    if (name === "setTatkalRunQuota" || name === "setBlockedBerths") {
+      live.touch({ mode: "train", id: String(input.trainId), date: String(input.startDate ?? input.fromDate) });
+      return;
+    }
+    if (name === "manageSchedule") {
+      live.touch({ mode: input.mode === "bus" ? "bus" : "train", id: String(input.entityId), date: String(input.date) });
+      return;
+    }
+    const bookingId = str(out?.bookingId) ?? str(input.bookingId);
+    if (bookingId) await live.bookingChanged(bookingId);
+  } catch {
+    /* live updates are best effort */
   }
 }

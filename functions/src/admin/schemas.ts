@@ -173,3 +173,44 @@ export const supportTicketUpdateSchema = z.object({
   status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"]),
   reply: z.string().trim().max(2000).optional(),
 });
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM (24-hour)");
+export const tatkalSettingsSchema = z.object({
+  train: z.object({
+    enabled: z.boolean(),
+    quotaPercent: z.number().min(0).max(50),
+    classes: z.array(z.enum(["2A", "3A", "3E", "SL", "CC", "EC", "2S"])).max(7),
+    opensDaysBefore: z.number().int().min(0).max(10),
+    acOpenTime: hhmm,
+    nonAcOpenTime: hhmm,
+    closeHoursBefore: z.number().min(4.5).max(48),
+    chargeRupees: z.number().min(0).max(2000),
+    maxPassengers: z.number().int().min(1).max(6),
+    holdMinutes: z.number().int().min(2).max(30),
+    waitlistLimit: z.number().int().min(0).max(200),
+  }),
+  bus: z.object({
+    enabled: z.boolean(),
+    quotaPercent: z.number().min(0).max(50),
+    opensDaysBefore: z.number().int().min(0).max(10),
+    openTime: hhmm,
+    closeHoursBefore: z.number().min(0).max(48),
+    chargeRupees: z.number().min(0).max(2000),
+    maxSeats: z.number().int().min(1).max(10),
+    holdMinutes: z.number().int().min(2).max(30),
+  }),
+});
+
+export const tatkalOverrideSchema = z.object({
+  mode: z.enum(["train", "bus"]),
+  id: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/),
+  override: z
+    .object({
+      enabled: z.boolean().optional(),
+      quotaPercent: z.number().min(0).max(50).optional(),
+      chargeRupees: z.number().min(0).max(2000).optional(),
+      maxPassengers: z.number().int().min(1).max(10).optional(),
+      seatIds: z.array(z.string().min(1).max(8)).max(60).optional(),
+    })
+    .nullable(),
+});

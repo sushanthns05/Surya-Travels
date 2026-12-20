@@ -22,7 +22,7 @@ export interface DeckView {
 }
 
 export function seatAriaLabel(s: SeatView, selected: boolean): string {
-  const status = selected ? "selected" : s.state === "AVAILABLE" || s.state === "MINE" ? "available" : s.state === "HELD" ? "temporarily held by another customer" : "booked";
+  const status = selected ? "selected" : s.state === "AVAILABLE" || s.state === "MINE" ? "available" : s.state === "HELD" ? "temporarily held by another customer" : s.state === "TATKAL" ? "Tatkal seat, given out by the server in Tatkal booking" : "booked";
   return `Seat ${s.label}, ${s.deck} deck ${s.kind}${s.ladies ? ", reserved for women" : ""}, ${formatINR(s.pricePaise)}, ${status}`;
 }
 
@@ -50,7 +50,7 @@ export function SeatMap({
           <Deck key={d.deck} deck={d} seats={seats.filter((s) => s.deck === d.deck)} selected={selected} onToggle={onToggle} disabled={disabled} />
         ))}
       </div>
-      <SeatLegend />
+      <SeatLegend tatkal={seats.some((x) => x.state === "TATKAL")} />
     </div>
   );
 }
@@ -91,10 +91,11 @@ function Deck({ deck, seats, selected, onToggle, disabled }: { deck: DeckView; s
                 isSel && "border-royal-600 bg-royal-600 text-white",
                 !isSel && selectable && !s.ladies && "border-green-600/60 bg-white text-green-800 hover:bg-green-50",
                 !isSel && selectable && s.ladies && "border-pink-500/70 bg-pink-50 text-pink-800 hover:bg-pink-100",
-                !isSel && !selectable && "cursor-not-allowed border-line bg-[repeating-linear-gradient(135deg,#eef0f3_0,#eef0f3_4px,#e2e5ea_4px,#e2e5ea_8px)] text-muted",
+                !isSel && !selectable && s.state === "TATKAL" && "cursor-not-allowed border-orange-400 bg-orange-50 text-orange-800",
+                !isSel && !selectable && s.state !== "TATKAL" && "cursor-not-allowed border-line bg-[repeating-linear-gradient(135deg,#eef0f3_0,#eef0f3_4px,#e2e5ea_4px,#e2e5ea_8px)] text-muted",
               )}
             >
-              {isSel ? <Check className="size-3.5" aria-hidden /> : !selectable ? <X className="size-3.5" aria-hidden /> : null}
+              {isSel ? <Check className="size-3.5" aria-hidden /> : s.state === "TATKAL" ? <span className="text-[0.55rem] font-bold" aria-hidden>TQ</span> : !selectable ? <X className="size-3.5" aria-hidden /> : null}
               <span>{s.label}</span>
               {s.ladies && !isSel && <span className="absolute right-0.5 top-0.5 text-[0.55rem] font-bold" aria-hidden>L</span>}
               {sleeper && <span className={clsx("mt-0.5 text-[0.6rem] font-medium", isSel ? "text-white/80" : "text-muted")}>₹{Math.round(s.pricePaise / 100)}</span>}
@@ -106,7 +107,7 @@ function Deck({ deck, seats, selected, onToggle, disabled }: { deck: DeckView; s
   );
 }
 
-export function SeatLegend() {
+export function SeatLegend({ tatkal = false }: { tatkal?: boolean }) {
   const item = (cls: string, label: string, mark?: React.ReactNode) => (
     <li className="flex items-center gap-2">
       <span className={clsx("grid size-6 place-items-center rounded border-2 text-[0.6rem] font-bold", cls)} aria-hidden>{mark}</span>
@@ -119,6 +120,7 @@ export function SeatLegend() {
       {item("border-royal-600 bg-royal-600 text-white", "Selected", <Check className="size-3" />)}
       {item("border-line bg-[repeating-linear-gradient(135deg,#eef0f3_0,#eef0f3_3px,#e2e5ea_3px,#e2e5ea_6px)] text-muted", "Booked / held", <X className="size-3" />)}
       {item("border-pink-500/70 bg-pink-50 text-pink-800", "Ladies reserved", "L")}
+      {tatkal && item("border-orange-400 bg-orange-50 text-orange-800", "Tatkal seat", "TQ")}
     </ul>
   );
 }

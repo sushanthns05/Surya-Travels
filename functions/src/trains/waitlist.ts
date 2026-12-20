@@ -13,6 +13,7 @@ import { db } from "../lib/firebase";
 import { logger } from "firebase-functions";
 import { CHART_LEAD_MS, WAITLIST_CLERKAGE_RUPEES, formatINR, rupeesToPaise, type Quota, type TrainClass } from "../shared";
 import { createNotification } from "../notifications/service";
+import { waitlistMoved } from "../realtime/tatkal";
 import {
   cnfLabel,
   inventoryFromSnap,
@@ -155,6 +156,7 @@ export function writeQueue(tx: Transaction, queue: QueueBooking[], moved: Moveme
 export async function notifyMovements(moved: Movement[]): Promise<void> {
   for (const m of moved) {
     if (!m.changes.length) continue;
+    waitlistMoved(m.uid, m.bookingId, m.reference, m.changes);
     await createNotification(m.uid, {
       type: "BOOKING_STATUS",
       title: `Status update for ${m.reference}`,

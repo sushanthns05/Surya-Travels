@@ -5,8 +5,8 @@ import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";
 import { writeAudit, writeAuditAsync } from "../lib/audit";
 import { clearSettingsCache } from "../lib/settings";
-import { todayIST, addDays, getCity, getStation, type Train } from "../shared";
-import { scheduleId } from "../trains/service";
+import { todayIST, addDays, getCity, getStation, isTatkalClass, tatkalClosesAt, tatkalSplit, type Train, type TrainClass } from "../shared";
+import { runDepartureEpoch, scheduleId, tatkalRulesFor } from "../trains/service";
 import { busInventoryId } from "../buses/service";
 import type {
   announcementSchema,
@@ -137,6 +137,7 @@ export async function updateSchedule(ctx: CallContext, input: z.infer<typeof sch
   const entity = await db().collection(coll).doc(input.entityId).get();
   if (!entity.exists) fail("not-found", `${input.mode === "train" ? "Train" : "Bus"} not found.`);
   const id = scheduleId(input.mode, input.entityId, input.date);
+  const trainEntity = input.mode === "train" ? ({ id: entity.id, ...entity.data() } as Train) : null;
   const ref = db().collection("schedules").doc(id);
   await db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -152,7 +153,14 @@ export async function updateSchedule(ctx: CallContext, input: z.infer<typeof sch
       const capacity = input.capacity![cls as keyof typeof input.capacity]!;
       const cur = invSnaps[i].data();
       if (cur && capacity < (cur.booked ?? 0)) fail("failed-precondition", `Capacity for ${cls} cannot be lower than berths already booked (${cur.booked}).`);
-      tx.set(r, { trainId: input.entityId, startDate: input.date, classCode: cls, capacity, ...(cur ? {} : { booked: 0, rac: 0, wl: 0, nextBerthSeq: 0 }), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      // General berths are numbered 1…limit and Tatkal berths after them, so General can't grow past its range.
+      const classCap = trainEntity?.classes[cls as TrainClass]?.capacity ?? capacity;
+      const limit = cur ? (cur.berthLimit as number | undefined) : tatkalSplit(classCap, trainEntity && isTatkalClass(cls as TrainClass, tatkalRulesFor(trainEntity)) ? tatkalRulesFor(trainEntity).quotaPercent : 0).general;
+      if (limit !== undefined && capacity > limit && !cur?.tatkalReleased)
+        fail("failed-precondition", `General capacity for ${cls} can be at most ${limit}; the rest of the class is the Tatkal quota. Change the Tatkal quota for this run in Admin → Tatkal instead.`);
+      // This is the General quota's capacity; the Tatkal quota is set in Admin → Tatkal.
+      const releaseAt = trainEntity ? tatkalClosesAt(runDepartureEpoch(trainEntity, input.date), tatkalRulesFor(trainEntity)) : null;
+      tx.set(r, { trainId: input.entityId, startDate: input.date, classCode: cls, quota: "GN", capacity, ...(cur ? {} : { booked: 0, rac: 0, wl: 0, nextBerthSeq: 0, berthLimit: capacity, releaseAt, tatkalReleased: false }), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     });
     if (input.mode === "bus") {
       tx.set(db().collection("busInventory").doc(busInventoryId(input.entityId, input.date)), { busId: input.entityId, date: input.date, bookingOpen: input.bookingOpen && !input.cancelled }, { merge: true });
@@ -189,9 +197,9 @@ export async function upsertFaq(ctx: CallContext, input: z.infer<typeof faqSchem
   return { id: await auditedUpsert(ctx, "faqs", id, { ...input, id: undefined }, "faq") };
 }
 
-export async function updateSettingsDoc(ctx: CallContext, docId: "public" | "operations", data: DocumentData) {
+export async function updateSettingsDoc(ctx: CallContext, docId: "public" | "operations" | "tatkal", data: DocumentData) {
   await auditedUpsert(ctx, "appSettings", docId, data, "settings");
-  if (docId === "operations") clearSettingsCache();
+  if (docId === "operations" || docId === "tatkal") clearSettingsCache();
   return { ok: true };
 }
 

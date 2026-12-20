@@ -48,7 +48,7 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
     if (!draft) return null;
     return draft.mode === "train"
       ? { mode: "train", trainId: draft.trainId, classCode: draft.classCode, quota: draft.quota ?? "GN", date: draft.date, from: draft.from, to: draft.to, passengers: draft.passengers.map((p) => ({ age: Number(p.age) || 1 })) }
-      : { mode: "bus", busId: draft.busId, seatIds: draft.seats.map((s) => s.id) };
+      : { mode: "bus", busId: draft.busId, seatIds: draft.seats.map((s) => s.id), quota: draft.quota ?? "GN" };
     // Re-quote only when ages / seats change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft?.mode, draft && JSON.stringify(draft.mode === "train" ? draft.passengers.map((p) => p.age) : draft.seats)]);
@@ -137,7 +137,7 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
       const payload =
         draft.mode === "train"
           ? { mode: "train", trainId: draft.trainId, date: draft.date, from: draft.from, to: draft.to, classCode: draft.classCode, quota: draft.quota ?? "GN", passengers: draft.passengers.map((p) => ({ ...p, age: Number(p.age) })), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey }
-          : { mode: "bus", holdId: draft.holdId, boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id, passengers: draft.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender, seatId: p.seatId })), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey };
+          : { mode: "bus", holdId: draft.holdId, quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id, passengers: draft.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender, seatId: p.seatId })), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey };
       const res = await customerApi<{ bookingId: string }>("createBooking", payload);
       clearDraft(draft.mode);
       navigate(`/payment/${res.bookingId}`, { replace: true });
@@ -167,7 +167,7 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
       </div>
       {holdExpired && (
         <Alert kind="error" className="mb-4" title="Your seat hold has expired">
-          The seats may now be booked by someone else. <Link className="font-semibold underline" to={`/buses/${(draft as BusDraft).busId}/seats?date=${draft.date}`}>Select seats again</Link>.
+          The seats may now be booked by someone else. <Link className="font-semibold underline" to={`/buses/${(draft as BusDraft).busId}/seats?date=${draft.date}${(draft as BusDraft).quota === "TQ" ? "&quota=TQ" : ""}`}>{(draft as BusDraft).quota === "TQ" ? "Request Tatkal seats again" : "Select seats again"}</Link>. Your reservation has been released, and nothing was charged.
         </Alert>
       )}
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
@@ -251,7 +251,7 @@ function JourneySummary({ draft }: { draft: Draft }) {
         <div className="mt-3 grid gap-1 text-sm">
           <p className="font-semibold">{draft.operatorName} · {draft.busName}</p>
           <p>{getCity(draft.fromCityId)?.name} <b>{draft.departure}</b> → {getCity(draft.toCityId)?.name} <b>{draft.arrival}</b></p>
-          <p className="text-muted">{formatDateIST(draft.date)} · {formatDuration(draft.durationMin)} · Seats {draft.seats.map((s) => s.id).join(", ")}</p>
+          <p className="text-muted">{formatDateIST(draft.date)} · {formatDuration(draft.durationMin)} · Seats {draft.seats.map((s) => s.id).join(", ")}{draft.quota === "TQ" ? " · Tatkal quota" : ""}</p>
           <p className="text-muted">Boarding: {draft.boarding.time} · {draft.boarding.name} — Dropping: {draft.dropping.time} · {draft.dropping.name}</p>
         </div>
       )}

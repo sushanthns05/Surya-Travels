@@ -1,3 +1,4 @@
+import type { TatkalOverride, TatkalStatus } from "./tatkal";
 /** Domain types shared by the web client and Cloud Functions. Amounts are in paise unless named *Rupees. */
 
 export const TRAIN_CLASSES = ["1A", "2A", "3A", "3E", "SL", "CC", "EC", "2S"] as const;
@@ -47,6 +48,8 @@ export interface Train {
   routeId?: string | null;
   /** First date (YYYY-MM-DD, IST) this service runs; null/absent = already in service. */
   serviceStartDate?: string | null;
+  /** Per-train Tatkal settings that override the defaults in Admin → Tatkal. */
+  tatkal?: TatkalOverride | null;
 }
 
 export type AvailabilityStatus = "AVAILABLE" | "RAC" | "WAITLIST" | "NOT_AVAILABLE" | "BOOKING_CLOSED" | "NOT_OPEN_YET";
@@ -73,6 +76,13 @@ export interface TatkalAvailability {
   farePaise: number;
   tatkalChargePaise: number;
   opensAtEpoch: number;
+  /** When Tatkal closes for this run (unsold berths then go to General). */
+  closesAtEpoch?: number;
+  /** Berths in the Tatkal quota, and how many are still free. */
+  quota?: number;
+  free?: number;
+  tatkalStatus?: TatkalStatus;
+  maxPassengers?: number;
   simulated: boolean;
 }
 
@@ -134,6 +144,8 @@ export interface Bus {
   rating?: { average: number; count: number } | null;
   /** First date (YYYY-MM-DD, IST) this service runs; null/absent = already in service. */
   serviceStartDate?: string | null;
+  /** Per-bus Tatkal settings that override the defaults in Admin → Tatkal. */
+  tatkal?: TatkalOverride | null;
 }
 
 export interface BusSearchResult {
@@ -158,12 +170,14 @@ export interface BusSearchResult {
   totalSeats: number;
   minFarePaise: number;
   rating: { average: number; count: number } | null;
+  /** Tatkal seats on this trip, when the bus offers Tatkal. */
+  tatkal?: { status: TatkalStatus; free: number; total: number; opensAtEpoch: number; closesAtEpoch: number; chargePaise: number; maxSeats: number };
   bookingOpen: boolean;
   isDemo: boolean;
   provider: string;
 }
 
-export type SeatState = "AVAILABLE" | "BOOKED" | "HELD" | "MINE";
+export type SeatState = "AVAILABLE" | "BOOKED" | "HELD" | "MINE" | "TATKAL";
 
 export interface FareBreakdown {
   basePaise: number;

@@ -37,5 +37,6 @@ export async function sendBookingConfirmation(b: { id: string; uid: string; refe
     body: b.summary,
     bookingId: b.id,
   });
+  void import("../realtime/tatkal").then((m) => m.bookingChanged(b.id)).catch(() => undefined);
   await deliverTicket(b.id);
 }

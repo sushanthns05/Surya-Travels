@@ -39,6 +39,9 @@ export interface BusDraft {
   durationMin: number;
   holdId: string;
   holdExpiresAt: number;
+  /** "TQ" when the server picked these seats from the trip's Tatkal quota. */
+  quota?: "GN" | "TQ";
+  tatkalChargePaise?: number;
   seats: { id: string; pricePaise: number; ladies: boolean }[];
   boarding: BusPoint;
   dropping: BusPoint;

@@ -23,7 +23,8 @@ import {
   tatkalChargePaise,
   type SmartFareRules,
   tatkalOpensAt,
-  TATKAL_MAX_PASSENGERS,
+  tatkalClosesAt,
+  AC_CLASSES,
   todayIST,
   trainSegmentFarePaise,
   TRAIN_CLASS_NAMES,
@@ -35,6 +36,7 @@ import {
   type FareBreakdown,
   type Quota,
   type TrainBookingInput,
+  type Train,
   type TrainClass,
   type TransportMode,
 } from "../shared";
@@ -46,6 +48,8 @@ import {
   loadTrain,
   racQuota,
   releaseAllocations,
+  runDepartureEpoch,
+  tatkalRulesFor,
   scheduleId,
   segment,
   trainInventoryId,
@@ -53,8 +57,10 @@ import {
   type TrainInventoryState,
 } from "../trains/service";
 import { busInventoryId, busTimes, isActiveHold, layoutOf, loadBus, readInventory, seatPricePaise } from "../buses/service";
+import { busTatkalRulesFor } from "../buses/tatkal";
 import { createNotification, sendBookingConfirmation } from "../notifications/service";
 import { getBusProvider, getTrainProvider } from "../providers/registry";
+import { bookingChanged } from "../realtime/tatkal";
 
 const MIN_LEAD_ADULT_AGE = 12;
 
@@ -140,7 +146,7 @@ function priceTrain(
     ? smartTrainFare(train, input.classCode, input.from, input.to, smart.departureEpoch, smart.now, smart.rules)
     : { farePaise: trainSegmentFarePaise(train, input.classCode, input.from, input.to), pct: 0, reasons: [] as string[] };
   const fare = sf.farePaise;
-  const tatkal = input.quota === "TQ" ? tatkalChargePaise(input.classCode, fare) : 0;
+  const tatkal = input.quota === "TQ" ? tatkalChargePaise(input.classCode, fare, tatkalRulesFor(train)) : 0;
   const per = fare + tatkal;
   const chargeable = chargeablePassengers(input.passengers.map((p) => p.age));
   const parts = [sf.pct ? `Smart Fare +${sf.pct}%` : null, tatkal ? `Tatkal ${formatINR(tatkal)}` : null].filter(Boolean);
@@ -148,12 +154,16 @@ function priceTrain(
   return { basePaise: per * chargeable, perPassengerPaise: per, tatkalChargePaise: tatkal, smartFarePct: sf.pct, chargeable, label };
 }
 
-/** Server-side Tatkal rules: eligible class, passenger limit and opening time (IST). */
-function assertTatkal(cls: TrainClass, passengers: number, startDate: string, now: number) {
-  if (!isTatkalClass(cls)) fail("invalid-argument", `Tatkal quota is not available in ${cls}.`);
-  if (passengers > TATKAL_MAX_PASSENGERS) fail("invalid-argument", `Maximum ${TATKAL_MAX_PASSENGERS} passengers per Tatkal booking.`);
-  const opens = tatkalOpensAt(startDate, cls);
-  if (now < opens) fail("failed-precondition", `Tatkal booking for ${cls} opens on ${formatDateIST(addDays(startDate, -1))} at ${["SL", "2S"].includes(cls) ? "11:00" : "10:00"} IST.`);
+/** Server-side Tatkal rules: eligible class, passenger limit, opening and closing time (IST). */
+function assertTatkal(train: Train, cls: TrainClass, passengers: number, startDate: string, now: number) {
+  const rules = tatkalRulesFor(train);
+  if (!isTatkalClass(cls, rules)) fail("invalid-argument", `Tatkal quota is not available in ${cls} on this train.`);
+  if (passengers > rules.maxPassengers) fail("invalid-argument", `Maximum ${rules.maxPassengers} passengers per Tatkal booking.`);
+  const opens = tatkalOpensAt(startDate, cls, rules);
+  if (now < opens) fail("failed-precondition", `Tatkal booking for ${cls} opens on ${formatDateIST(todayIST(opens))} at ${AC_CLASSES.includes(cls) ? rules.acOpenTime : rules.nonAcOpenTime} IST.`);
+  const closes = tatkalClosesAt(runDepartureEpoch(train, startDate), rules);
+  if (now >= closes) fail("failed-precondition", "Tatkal booking has closed for this train. Unsold Tatkal berths are now in the General quota.");
+  return rules;
 }
 
 export interface QuoteInput {
@@ -182,7 +192,7 @@ export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { 
     if (!train.classes[input.classCode!]) fail("invalid-argument", "This class is not available on the selected train.");
     const seg = segment(train, input.from!, input.to!);
     if (!seg) return fail("invalid-argument", "Invalid journey for this train.");
-    if (input.quota === "TQ" && !isTatkalClass(input.classCode!)) fail("invalid-argument", `Tatkal quota is not available in ${input.classCode}.`);
+    if (input.quota === "TQ" && !isTatkalClass(input.classCode!, tatkalRulesFor(train))) fail("invalid-argument", `Tatkal quota is not available in ${input.classCode}.`);
     const smart = input.date ? { departureEpoch: journeyTimes(train, seg.a, seg.b, input.date).departureEpoch, now: ctx.now, rules: smartRules } : null;
     const p = priceTrain(train, { classCode: input.classCode!, quota: input.quota, from: input.from!, to: input.to!, passengers: input.passengers ?? [] }, smart);
     basePaise = p.basePaise;
@@ -191,8 +201,9 @@ export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { 
     const bus = await loadBus(input.busId!);
     const layout = layoutOf(bus);
     const seats = input.seatIds ?? [];
-    basePaise = seats.reduce((sum, s) => sum + seatPricePaise(bus, layout, s), 0);
-    label = `Base fare (${seats.length} seat${seats.length > 1 ? "s" : ""})`;
+    const tatkalPerSeat = input.quota === "TQ" ? Math.round(busTatkalRulesFor(bus).chargeRupees * 100) : 0;
+    basePaise = seats.reduce((sum, s) => sum + seatPricePaise(bus, layout, s) + tatkalPerSeat, 0);
+    label = `Base fare${tatkalPerSeat ? ` incl. Tatkal ${formatINR(tatkalPerSeat)} per seat` : ""} (${seats.length} seat${seats.length > 1 ? "s" : ""})`;
   }
   let discount = 0;
   let coupon: { code: string; ok: boolean; reason?: string; discountPaise: number } | null = null;
@@ -222,8 +233,10 @@ export async function createBooking(
 ): Promise<{ bookingId: string; reference: string; expiresAt: number; fare: FareBreakdown; existing: boolean }> {
   const uid = ctx.uid!;
   const bookingRef = db().collection("bookings").doc(idempotentId(uid, input.idempotencyKey));
-  const { fees } = await getSettings();
+  const { fees, tatkal: tatkalRules } = await getSettings();
   const paymentMode = process.env.PAYMENT_MODE === "razorpay" ? "razorpay" : "upi";
+  // Tatkal bookings must be paid within the (shorter) Tatkal hold, after which the berths or seats are released.
+  const payMinutes = input.quota === "TQ" ? (input.mode === "train" ? tatkalRules.train.holdMinutes : tatkalRules.bus.holdMinutes) : fees.paymentWindowMinutes;
 
   if (!input.passengers.some((p) => p.age >= MIN_LEAD_ADULT_AGE))
     fail("invalid-argument", `At least one passenger must be ${MIN_LEAD_ADULT_AGE} years or older.`);
@@ -235,7 +248,7 @@ export async function createBooking(
       if (d.uid !== uid) fail("permission-denied", "Invalid booking request.");
       return { bookingId: existing.id, reference: d.reference, expiresAt: d.expiresAt, fare: d.fare, existing: true };
     }
-    const expiresAt = ctx.now + fees.paymentWindowMinutes * 60000;
+    const expiresAt = ctx.now + payMinutes * 60000;
     const doc = input.mode === "train" ? await buildTrainBooking(tx, ctx, input) : await buildBusBooking(tx, ctx, input, expiresAt);
     const reference = bookingReference(input.mode);
     const booking: BookingDoc = {
@@ -370,7 +383,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     fail("failed-precondition", `Bookings open ${fees.bookingWindowDays} days in advance.`);
 
   const quota: Quota = input.quota ?? "GN";
-  if (quota === "TQ") assertTatkal(input.classCode, input.passengers.length, times.startDate, ctx.now);
+  if (quota === "TQ") assertTatkal(train, input.classCode, input.passengers.length, times.startDate, ctx.now);
   const invRef = db().collection("trainInventory").doc(trainInventoryId(train.id, times.startDate, input.classCode, quota));
   const schedRef = db().collection("schedules").doc(scheduleId("train", train.id, times.startDate));
   const [invSnap, schedSnap] = await Promise.all([tx.get(invRef), tx.get(schedRef)]);
@@ -378,7 +391,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
 
   const s = schedSnap.data();
   const open = !(s?.bookingOpen === false || s?.cancelled === true);
-  const inv = inventoryFromSnap(invSnap, train, times.startDate, input.classCode, open, quota);
+  const inv = inventoryFromSnap(invSnap, train, times.startDate, input.classCode, open, quota, ctx.now);
   if (!inv.bookingOpen) fail("failed-precondition", "Bookings are closed for this train on the selected date.");
 
   const pricing = priceTrain(train, input, { departureEpoch: times.departureEpoch, now: ctx.now, rules: smartRules });
@@ -442,7 +455,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
   };
 }
 
-function writeTrainInventory(tx: Transaction, ref: DocumentReference, trainId: string, startDate: string, cls: TrainClass, inv: TrainInventoryState, quota: Quota = "GN") {
+export function writeTrainInventory(tx: Transaction, ref: DocumentReference, trainId: string, startDate: string, cls: TrainClass, inv: TrainInventoryState, quota: Quota = "GN") {
   tx.set(
     ref,
     {
@@ -458,6 +471,9 @@ function writeTrainInventory(tx: Transaction, ref: DocumentReference, trainId: s
       freeBerths: inv.freeBerths ?? [],
       nextQueueSeq: inv.nextQueueSeq ?? 0,
       blocked: inv.blocked ?? 0,
+      ...(inv.berthLimit !== undefined ? { berthLimit: inv.berthLimit } : {}),
+      ...(inv.releaseAt !== undefined ? { releaseAt: inv.releaseAt } : {}),
+      tatkalReleased: inv.tatkalReleased ?? false,
       simulated: true,
       updatedAt: FieldValue.serverTimestamp(),
     },
@@ -496,7 +512,11 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
   const dropping = bus.droppingPoints.find((d) => d.id === input.droppingPointId);
   if (!boarding || !dropping) fail("invalid-argument", "Select a valid boarding and dropping point.");
 
-  const basePaise = paxSeats.reduce((sum, s) => sum + seatPricePaise(bus, layout, s), 0);
+  // Tatkal seats are reserved by the server (reserveBusTatkal); the booking's quota comes from the hold.
+  const quota: Quota = hold.quota === "TQ" ? "TQ" : "GN";
+  if ((input.quota ?? quota) !== quota) fail("invalid-argument", quota === "TQ" ? "These are Tatkal seats." : "These seats were not reserved through Tatkal.");
+  const tatkalPerSeat = quota === "TQ" ? Math.round(busTatkalRulesFor(bus).chargeRupees * 100) : 0;
+  const basePaise = paxSeats.reduce((sum, s) => sum + seatPricePaise(bus, layout, s) + tatkalPerSeat, 0);
   let discount = 0;
   if (coupon) {
     const ev = evaluateCoupon(coupon.coupon, { mode: "bus", basePaise, now: ctx.now, userRedemptions: coupon.userCount });
@@ -535,6 +555,9 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
       boardingPoint: boarding,
       droppingPoint: dropping,
       seatIds: paxSeats,
+      quota,
+      quotaName: QUOTA_NAMES[quota],
+      tatkalChargePaise: tatkalPerSeat,
     },
     passengers: input.passengers.map((p) => ({ ...p, berthPreference: undefined })),
     fare: computeTotals(
@@ -542,7 +565,7 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
       fees,
       discount,
       coupon && discount > 0 ? coupon.coupon!.code : null,
-      `Base fare (${paxSeats.length} seat${paxSeats.length > 1 ? "s" : ""})`,
+      `Base fare${tatkalPerSeat ? ` incl. Tatkal ${formatINR(tatkalPerSeat)} per seat` : ""} (${paxSeats.length} seat${paxSeats.length > 1 ? "s" : ""})`,
     ),
     couponCode: coupon ? coupon.coupon!.code : null,
     couponReserved: !!coupon,
@@ -831,6 +854,7 @@ export async function expireBooking(bookingId: string, now = Date.now()): Promis
     return moved;
   }).then(async (moved) => {
     if (moved === false) return false;
+    void bookingChanged(bookingId);
     await notifyMovements(moved.filter((m) => m.bookingId !== bookingId));
     return true;
   });

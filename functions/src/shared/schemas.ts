@@ -67,6 +67,7 @@ export const trainBookingInputSchema = z.object({
 export const busBookingInputSchema = z.object({
   mode: z.literal("bus"),
   holdId: z.string().min(8).max(64),
+  quota: z.enum(["GN", "TQ"]).optional(),
   boardingPointId: z.string().min(1).max(40),
   droppingPointId: z.string().min(1).max(40),
   passengers: z.array(passengerSchema.extend({ seatId: z.string().min(1).max(8) })).min(1).max(6, "Maximum 6 seats per booking"),

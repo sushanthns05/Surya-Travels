@@ -42,7 +42,7 @@ export async function setBlockedBerths(ctx: CallContext, input: BlockInput) {
       const ref = db().collection("trainInventory").doc(trainInventoryId(train.id, date, input.classCode));
       const snap = await tx.get(ref);
       const queue = await readQueue(tx, ref.id);
-      const inv = inventoryFromSnap(snap, train, date, input.classCode, true);
+      const inv = inventoryFromSnap(snap, train, date, input.classCode, true, "GN", ctx.now);
       const before = inv.blocked ?? 0;
       // Berths already sold stay sold: only free berths can be held back.
       const blocked = Math.max(0, Math.min(input.blocked, inv.capacity - inv.booked));
@@ -64,6 +64,8 @@ export async function setBlockedBerths(ctx: CallContext, input: BlockInput) {
           freeBerths: inv.freeBerths ?? [],
           nextQueueSeq: inv.nextQueueSeq ?? 0,
           blocked,
+          releaseAt: inv.releaseAt ?? null,
+          tatkalReleased: inv.tatkalReleased ?? false,
           blockedReason: blocked ? input.reason : null,
           blockedBy: ctx.uid,
           updatedAt: FieldValue.serverTimestamp(),
