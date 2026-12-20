@@ -1,13 +1,17 @@
 import type http from "node:http";
+import { assertCrewAuthorized, storeTrainFix, trainGpsSchema } from "./train.gps";
+import { forgetTrainStatus } from "./train.provider";
+import { emitTrainStatusUpdate } from "./socket.server";
 import { z } from "zod";
 import type { CallContext } from "../lib/context";
 import { fail, toHttpsError } from "../lib/errors";
 import { supabaseEnabled } from "../lib/supabase";
-import { todayIST } from "../shared";
+import { todayIST, type Train } from "../shared";
 import { db, DATABASE_ID } from "../lib/firebase";
 import { gpsLocationSchema } from "./gps.validation";
 import { getTrainTrackingProvider } from "./train.provider";
 import { ensureCustomStations } from "../stations/service";
+import { catalog } from "../lib/catalogCache";
 import {
   createShareToken,
   getAdminFleetOverview,
@@ -157,6 +161,30 @@ export async function handleTrackingRequest(
       }
       const route = await getBusRouteAndStops(busId);
       sendJson(res, 200, sub === "stops" ? { busId, stops: route.stops } : route);
+      return true;
+    }
+
+    // ───────── TRAIN CREW GPS ─────────
+    if (method === "POST" && path === "/api/tracking/trains/location") {
+      const ctx = await buildContext(req);
+      await assertCrewAuthorized(ctx);
+      const input = trainGpsSchema.parse(await parseJson());
+      const train = ((await catalog<Omit<Train, "id">>("trains")) as Train[]).find((t) => t.number === input.trainNumber || t.id === input.trainNumber);
+      if (!train) fail("not-found", "Train not found.");
+      const stored = await storeTrainFix(ctx, train!.id, input);
+      forgetTrainStatus(train!.number);
+      const status = await getTrainTrackingProvider().getLiveStatus(train!.number, input.startDate, ctx.now);
+      emitTrainStatusUpdate(status);
+      sendJson(res, 200, {
+        ok: stored.ok,
+        ignored: stored.ignored ?? null,
+        positionType: status.positionType,
+        section: status.currentSection ?? status.currentStationName,
+        kmCovered: status.distanceCoveredKm,
+        delayMinutes: status.delayMinutes,
+        speedKmh: status.speedKmh,
+        nextStation: status.nextStation,
+      });
       return true;
     }
 

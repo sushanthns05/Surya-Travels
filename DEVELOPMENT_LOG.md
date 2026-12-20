@@ -57,8 +57,14 @@
 - Razorpay test keys (optional), App Check key (optional), email provider (optional).
 - GitHub: push access, then Workload Identity Federation secrets and `ENABLE_DEPLOY=true` for CI deploys.
 
+## 2026-12-20 — Live train GPS, speed and delay reasons
+
+- Crew phones send train GPS (`POST /api/tracking/trains/location`); the map shows the real position, speed in km/h, delay measured from GPS, and expected times at every stop.
+- Delay reasons (required) for trains and buses, with a timeline of updates on the tracking page.
+- Tracking page: live speed, next-station countdown, train gliding along the line between updates, delay banner, current stop kept in view.
+
 ## Known limitations
 
-- No GPS feed: live status = timetable + reported delays.
+- Train GPS needs a crew phone on board running /driver/tracking (Train tab); otherwise live status = timetable + reported delays.
 - Not IRCTC: no railway PNRs; railway integration needs IRCTC authorisation (docs/PROVIDER_INTEGRATION.md).
 - Local Firestore emulator needs Java 17+ (CLI 13) or Java 21 (CLI 15).

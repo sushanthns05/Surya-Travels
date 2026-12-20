@@ -5,7 +5,7 @@ import { Alert, Badge, Button, EmptyState, Modal, PageHeader, SelectInput, Spinn
 import { SeatMap, type DeckView, type SeatView } from "@/components/seats/SeatMap";
 import { db } from "@/services/store";
 import { adminApi, errorMessage } from "@/services/api";
-import { addDays, dayOfWeek, formatDateIST, getCity, todayIST, type Bus, type ClassAvailability, type Train, type TrainClass } from "@shared";
+import { addDays, dayOfWeek, formatDateIST, getCity, todayIST, type Bus, type ClassAvailability, type Train, type TrainClass, BUS_DELAY_REASONS, TRAIN_DELAY_REASONS } from "@shared";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection, TableWrap } from "./adminCommon";
 
@@ -211,6 +211,7 @@ function DelayEditor({ train, trainId, date, onClose }: { train: Train; trainId:
   const [minutes, setMinutes] = useState("0");
   const [fromStation, setFromStation] = useState(train.stops[0].code);
   const [note, setNote] = useState("");
+  const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -222,6 +223,7 @@ function DelayEditor({ train, trainId, date, onClose }: { train: Train; trainId:
           setMinutes(String(d.delayMinutes ?? 0));
           setFromStation(d.fromStation ?? train.stops[0].code);
           setNote(d.note ?? "");
+          setReason(d.reason ?? "");
         }
       })
       .catch(() => undefined);
@@ -229,10 +231,11 @@ function DelayEditor({ train, trainId, date, onClose }: { train: Train; trainId:
   const save = async () => {
     const m = Number(minutes);
     if (!Number.isInteger(m) || m < 0 || m > 1440) return setError("Enter a delay between 0 and 1440 minutes.");
+    if (m > 0 && !reason) return setError("Choose the reason for the delay.");
     setBusy(true);
     setError(null);
     try {
-      await adminApi("reportTrainDelay", { trainId, startDate: date, delayMinutes: m, fromStation, note: note || null });
+      await adminApi("reportTrainDelay", { trainId, startDate: date, delayMinutes: m, fromStation, note: note || null, reason: m > 0 ? reason : null });
       setSaved(true);
     } catch (e) {
       setError(errorMessage(e));
@@ -243,11 +246,12 @@ function DelayEditor({ train, trainId, date, onClose }: { train: Train; trainId:
   return (
     <Modal open onClose={onClose} title={`Running delay — ${train.number}, run of ${formatDateIST(date)}`} footer={<><Button variant="outline" onClick={onClose}>Close</Button>{canEdit && <Button loading={busy} onClick={save}>Publish delay</Button>}</>}>
       <div className="space-y-3 text-sm">
-        <p className="text-xs text-muted">The delay shifts expected arrival and departure times from the chosen station onwards on the public live running-status page. Set 0 to clear it. Every change is audit-logged.</p>
+        <p className="text-xs text-muted">The delay and its reason show on the public live tracking page, and expected times from the chosen station onwards move with it. GPS from the train corrects the delay as it runs. Set 0 to clear it. Every change is audit-logged.</p>
         <TextInput label="Delay (minutes)" type="number" min={0} max={1440} value={minutes} disabled={!canEdit} onChange={(e) => setMinutes(e.target.value)} />
+        <SelectInput label="Reason for the delay" value={reason} disabled={!canEdit} onChange={(e) => setReason(e.target.value)} options={[{ value: "", label: "Choose a reason…" }, ...Object.entries(TRAIN_DELAY_REASONS).map(([value, label]) => ({ value, label }))]} />
         <SelectInput label="Late from station" value={fromStation} disabled={!canEdit} onChange={(e) => setFromStation(e.target.value)} options={train.stops.map((s) => ({ value: s.code, label: `${s.code}${s.departure ? ` (dep ${s.departure})` : ` (arr ${s.arrival})`}` }))} />
-        <TextInput label="Public note (optional)" value={note} maxLength={200} disabled={!canEdit} onChange={(e) => setNote(e.target.value)} />
-        {saved && <Alert kind="success">Delay published. The live status page picks it up within a minute.</Alert>}
+        <TextInput label="Public note (optional, e.g. diverted via Hassan)" value={note} maxLength={200} disabled={!canEdit} onChange={(e) => setNote(e.target.value)} />
+        {saved && <Alert kind="success">Delay published. Customers tracking this train see it now.</Alert>}
         {error && <Alert kind="error">{error}</Alert>}
       </div>
     </Modal>
@@ -260,6 +264,7 @@ function BusDelayEditor({ bus, busId, date, onClose }: { bus: Bus; busId: string
   const [minutes, setMinutes] = useState("0");
   const [fromPointId, setFromPointId] = useState(points[0].id);
   const [note, setNote] = useState("");
+  const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -271,6 +276,7 @@ function BusDelayEditor({ bus, busId, date, onClose }: { bus: Bus; busId: string
           setMinutes(String(d.delayMinutes ?? 0));
           setFromPointId(d.fromPointId ?? points[0].id);
           setNote(d.note ?? "");
+          setReason(d.reason ?? "");
         }
       })
       .catch(() => undefined);
@@ -279,10 +285,11 @@ function BusDelayEditor({ bus, busId, date, onClose }: { bus: Bus; busId: string
   const save = async () => {
     const m = Number(minutes);
     if (!Number.isInteger(m) || m < 0 || m > 1440) return setError("Enter a delay between 0 and 1440 minutes.");
+    if (m > 0 && !reason) return setError("Choose the reason for the delay.");
     setBusy(true);
     setError(null);
     try {
-      await adminApi("reportBusDelay", { busId, date, delayMinutes: m, fromPointId, note: note || null });
+      await adminApi("reportBusDelay", { busId, date, delayMinutes: m, fromPointId, note: note || null, reason: m > 0 ? reason : null });
       setSaved(true);
     } catch (e) {
       setError(errorMessage(e));
@@ -295,6 +302,7 @@ function BusDelayEditor({ bus, busId, date, onClose }: { bus: Bus; busId: string
       <div className="space-y-3 text-sm">
         <p className="text-xs text-muted">Shifts expected times from the chosen point onwards on the public live bus status page. Set 0 to clear. Audit-logged.</p>
         <TextInput label="Delay (minutes)" type="number" min={0} max={1440} value={minutes} disabled={!canEdit} onChange={(e) => setMinutes(e.target.value)} />
+        <SelectInput label="Reason for the delay" value={reason} disabled={!canEdit} onChange={(e) => setReason(e.target.value)} options={[{ value: "", label: "Choose a reason…" }, ...Object.entries(BUS_DELAY_REASONS).map(([value, label]) => ({ value, label }))]} />
         <SelectInput label="Late from point" value={fromPointId} disabled={!canEdit} onChange={(e) => setFromPointId(e.target.value)} options={points.map((p) => ({ value: p.id, label: `${p.name} (${p.time})` }))} />
         <TextInput label="Public note (optional)" value={note} maxLength={200} disabled={!canEdit} onChange={(e) => setNote(e.target.value)} />
         {saved && <Alert kind="success">Delay published. The live status page picks it up within a minute.</Alert>}

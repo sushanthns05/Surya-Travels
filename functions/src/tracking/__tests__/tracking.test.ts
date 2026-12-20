@@ -79,3 +79,23 @@ describe("TimetableTrainTrackingProvider", () => {
   });
 });
 
+
+describe("Train GPS: placing a position on the route", () => {
+  it("finds the section and kilometres covered, and how far off the line the point is", async () => {
+    const { projectOnRoute } = await import("../train.gps");
+    const { getStationCoords } = await import("../geo");
+    const stops = [{ code: "SBC", distanceKm: 0 }, { code: "KGI", distanceKm: 12 }, { code: "MYA", distanceKm: 93 }, { code: "MYS", distanceKm: 138 }];
+    const a = getStationCoords("KGI")!;
+    const b = getStationCoords("MYA")!;
+    const mid = interpolatePoint(a, b, 0.5);
+    const p = projectOnRoute(stops, mid)!;
+    expect(p.segment).toBe(1);
+    expect(p.t).toBeCloseTo(0.5, 1);
+    expect(p.kmCovered).toBeCloseTo(52.5, 0);
+    expect(p.offRouteKm).toBeLessThan(0.5);
+    const atMys = projectOnRoute(stops, getStationCoords("MYS")!)!;
+    expect(atMys.kmCovered).toBe(138);
+    const far = projectOnRoute(stops, { lat: mid.lat + 0.5, lng: mid.lng })!;
+    expect(far.offRouteKm).toBeGreaterThan(30);
+  });
+});

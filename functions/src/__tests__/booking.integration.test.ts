@@ -694,6 +694,97 @@ describe("Automatic email retry", () => {
   });
 });
 
+describe("Live train GPS", () => {
+  it("shows the train's real position, speed and delay from crew GPS, and falls back to the timetable when it stops", async () => {
+    Object.assign(process.env, { TRAIN_TRACKING_PROVIDER: "timetable", ALLOW_TIMETABLE_ESTIMATES: "true" });
+    const { assertCrewAuthorized, storeTrainFix } = await import("../tracking/train.gps");
+    const { getTrainTrackingProvider, forgetTrainStatus } = await import("../tracking/train.provider");
+    const { getStationCoords, interpolatePoint } = await import("../tracking/geo");
+    const { buildRunStops, getStation } = await import("../shared");
+    const startDate = addDays(DATE, 1);
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: startDate });
+    const t = s.results.find((r) => r.from === "SBC")!;
+    const train = (await db().collection("trains").doc(t.trainId).get()).data()!;
+    const named = train.stops.map((x: { code: string }) => ({ ...x, name: getStation(x.code)?.name ?? x.code, city: "" }));
+    const run = buildRunStops(t.startDate, named);
+    // Pick a section with coordinates at both ends and put the train 40% along it, 12 minutes late.
+    const i = run.findIndex((r, k) => k < run.length - 1 && getStationCoords(r.code) && getStationCoords(run[k + 1]!.code) && run[k + 1]!.distanceKm - r.distanceKm > 10);
+    const a = run[i]!;
+    const b = run[i + 1]!;
+    const schedAt = a.schDep! + 0.4 * (b.schArr! - a.schDep!);
+    const now = schedAt + 12 * 60_000;
+    const pos = interpolatePoint(getStationCoords(a.code)!, getStationCoords(b.code)!, 0.4);
+
+    await expect(assertCrewAuthorized(ctx("u-not-crew", null, { now }))).rejects.toMatchObject({ code: "permission-denied" });
+    await db().collection("users").doc("u-crew").set({ role: "driver", email: "crew@example.com" });
+    const crew = ctx("u-crew", null, { now });
+    await assertCrewAuthorized(crew);
+
+    await storeTrainFix(crew, t.trainId, { trainNumber: t.number, startDate: t.startDate, latitude: pos.lat, longitude: pos.lng, speed: 96, accuracy: 8, timestamp: now });
+    forgetTrainStatus(t.number);
+    const live = await getTrainTrackingProvider().getLiveStatus(t.number, t.startDate, now);
+    expect(live.positionType).toBe("GPS");
+    expect(live.dataMode).toBe("LIVE");
+    expect(live.estimatedLatitude).toBeCloseTo(pos.lat, 4);
+    expect(live.speedKmh).toBe(96);
+    expect(live.speedSource).toBe("GPS");
+    expect(live.delayMinutes).toBeGreaterThanOrEqual(11);
+    expect(live.delayMinutes).toBeLessThanOrEqual(13);
+    expect(live.currentSection).toContain(`(${a.code}) →`);
+    expect(live.nextStation?.code).toBe(b.code);
+    expect(live.distanceCoveredKm!).toBeCloseTo(a.distanceKm + 0.4 * (b.distanceKm - a.distanceKm), 0);
+    // Arrival times ahead move with the real delay.
+    const nextStop = live.stops.find((x) => x.code === b.code)!;
+    expect(Math.round(((nextStop.actualArrival ?? live.nextStation!.eta!) - b.schArr!) / 60_000)).toBeGreaterThanOrEqual(11);
+
+    // A minute later, 1.5 km further on, no speed from the device: speed is worked out from the two fixes (~90 km/h).
+    const later = now + 60_000;
+    const pos2 = interpolatePoint(getStationCoords(a.code)!, getStationCoords(b.code)!, 0.4 + 1.5 / (b.distanceKm - a.distanceKm));
+    await storeTrainFix(ctx("u-crew", null, { now: later }), t.trainId, { trainNumber: t.number, startDate: t.startDate, latitude: pos2.lat, longitude: pos2.lng, accuracy: 10, timestamp: later });
+    forgetTrainStatus(t.number);
+    const live2 = await getTrainTrackingProvider().getLiveStatus(t.number, t.startDate, later);
+    expect(live2.speedKmh!).toBeGreaterThan(40);
+    expect(live2.speedKmh!).toBeLessThan(200);
+
+    // No GPS for 5 minutes: back to the timetable estimate, saying when GPS was last received.
+    forgetTrainStatus(t.number);
+    const quiet = await getTrainTrackingProvider().getLiveStatus(t.number, t.startDate, later + 5 * 60_000);
+    expect(quiet.positionType).not.toBe("GPS");
+    expect(quiet.speedSource === "TIMETABLE" || quiet.speedSource === null).toBe(true);
+    expect(quiet.providerMessage).toMatch(/last received 5 min ago/);
+  });
+});
+
+describe("Delay reasons", () => {
+  it("needs a reason for a delay, shows it on tracking, and keeps a timeline of updates", async () => {
+    Object.assign(process.env, { TRAIN_TRACKING_PROVIDER: "timetable", ALLOW_TIMETABLE_ESTIMATES: "true" });
+    const { getTrainTrackingProvider, forgetTrainStatus } = await import("../tracking/train.provider");
+    const startDate = addDays(DATE, 2);
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: startDate });
+    const t = s.results.find((r) => r.from === "SBC")!;
+    const ops = ctx("ops", "ops_admin");
+    await expectCode(call(adminOps, ops, "reportTrainDelay", { trainId: t.trainId, startDate: t.startDate, delayMinutes: 20, fromStation: "SBC" }), "invalid-argument");
+    await expectCode(call(adminOps, ctx("cust"), "reportTrainDelay", { trainId: t.trainId, startDate: t.startDate, delayMinutes: 20, fromStation: "SBC", reason: "SIGNAL" }), "permission-denied");
+    await call(adminOps, { ...ops, now: Date.now() - 60_000 }, "reportTrainDelay", { trainId: t.trainId, startDate: t.startDate, delayMinutes: 20, fromStation: "SBC", reason: "SIGNAL" });
+    await call(adminOps, ops, "reportTrainDelay", { trainId: t.trainId, startDate: t.startDate, delayMinutes: 35, fromStation: "SBC", reason: "TRACK_CHANGE", note: "Diverted via the loop line" });
+    forgetTrainStatus(t.number);
+    const live = await getTrainTrackingProvider().getLiveStatus(t.number, t.startDate, Date.now());
+    expect(live.delayMinutes).toBe(35);
+    expect(live.delayReason?.label).toBe("Track change / diverted route");
+    expect(live.delayReason?.note).toBe("Diverted via the loop line");
+    expect(live.delayUpdates.map((u) => [u.delayMinutes, u.reason])).toEqual([[35, "TRACK_CHANGE"], [20, "SIGNAL"]]);
+    // Every stop ahead carries an expected time 35 minutes after its scheduled time.
+    const last = live.stops[live.stops.length - 1]!;
+    expect(Math.round((last.expectedArrival! - last.scheduledArrival!) / 60_000)).toBe(35);
+    // Clearing the delay needs no reason.
+    await call(adminOps, ops, "reportTrainDelay", { trainId: t.trainId, startDate: t.startDate, delayMinutes: 0, fromStation: "SBC" });
+    forgetTrainStatus(t.number);
+    const clear = await getTrainTrackingProvider().getLiveStatus(t.number, t.startDate, Date.now());
+    expect(clear.delayReason).toBeNull();
+    expect(clear.delayUpdates[0]!.delayMinutes).toBe(0);
+  });
+});
+
 describe("Train search by station", () => {
   it("lists only trains that stop at the stations searched, and offers nearby stations when there are none", async () => {
     const date = addDays(DATE, 3);

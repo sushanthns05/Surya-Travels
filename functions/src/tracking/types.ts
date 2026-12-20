@@ -1,3 +1,5 @@
+import type { DelayUpdate } from "../shared";
+
 export type DataMode = "LIVE" | "SCHEDULE" | "UNAVAILABLE";
 
 export type TrackingFreshness = "FRESH" | "DELAYED" | "STALE" | "OFFLINE";
@@ -33,6 +35,9 @@ export interface TrainStationStatus {
   actualArrival: number | null;
   scheduledDeparture: number | null;
   actualDeparture: number | null;
+  /** Expected times now (scheduled time plus the current delay), for every stop. */
+  expectedArrival: number | null;
+  expectedDeparture: number | null;
   haltMinutes: number | null;
   delayMinutes: number;
   status: "COMPLETED" | "CURRENT" | "UPCOMING";
@@ -64,6 +69,15 @@ export interface TrainLiveStatus {
   estimatedLatitude: number | null;
   estimatedLongitude: number | null;
   positionType: TrainPositionType;
+  /** km/h: live GPS speed, or the timetable's average speed on the current section. */
+  speedKmh: number | null;
+  speedSource: "GPS" | "TIMETABLE" | null;
+  gps: { accuracyM: number | null; heading: number | null; updatedAt: number } | null;
+  nextStation: { code: string; name: string; eta: number | null; kmAway: number } | null;
+  /** Why the train is late (label null when only GPS shows the delay and no reason is recorded yet). */
+  delayReason: { code: string | null; label: string | null; note: string | null; reportedAt: number | null; fromStation: string | null; fromName: string | null } | null;
+  /** Delay updates published for this run, newest first. */
+  delayUpdates: DelayUpdate[];
   dataMode: DataMode;
   provider: string;
   providerMessage: string | null;

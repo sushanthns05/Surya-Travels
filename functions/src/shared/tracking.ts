@@ -105,3 +105,55 @@ export function computeRunState(stops: RunStop[], now: number, cancelled = false
   }
   return { ...base, phase: "AT_STATION", lastIndex: n - 1, nextIndex: -1, fraction: 0, kmCovered: kmTotal, kmToNext: 0, nextEta: null };
 }
+
+/** Why a train is running late, as recorded by Surya operations and shown to customers. */
+export const TRAIN_DELAY_REASONS = {
+  TRACK_CHANGE: "Track change / diverted route",
+  SIGNAL: "Signal problem",
+  TRACK_MAINTENANCE: "Track maintenance work",
+  CROSSING: "Waiting for a crossing train",
+  PRECEDENCE: "Giving way to another train",
+  GHAT_SECTION: "Slow running in the ghat section",
+  SPEED_RESTRICTION: "Speed restriction on the line",
+  LATE_START: "Late start from the origin station",
+  LATE_INCOMING: "Late arrival of the incoming train",
+  ENGINE_CHANGE: "Engine change",
+  TECHNICAL: "Technical fault on the train",
+  WEATHER: "Heavy rain / bad weather",
+  FOG: "Fog / low visibility",
+  LANDSLIDE: "Landslide or obstruction on the track",
+  LEVEL_CROSSING: "Level crossing / road traffic",
+  ALARM_CHAIN: "Alarm chain pulled",
+  MEDICAL: "Medical emergency on board",
+  SECURITY: "Security check",
+  CREW_CHANGE: "Crew change",
+  OTHER: "Other",
+} as const;
+export type TrainDelayReason = keyof typeof TRAIN_DELAY_REASONS;
+
+export const BUS_DELAY_REASONS = {
+  TRAFFIC: "Heavy traffic",
+  ROAD_WORK: "Road work / diversion",
+  ACCIDENT_AHEAD: "Accident on the road ahead",
+  WEATHER: "Heavy rain / bad weather",
+  BREAKDOWN: "Technical fault on the bus",
+  TYRE: "Tyre change",
+  LATE_START: "Late start",
+  CHECKPOST: "Check post / toll queue",
+  GHAT_SECTION: "Slow driving in the ghat section",
+  MEDICAL: "Medical emergency on board",
+  DRIVER_CHANGE: "Driver change",
+  OTHER: "Other",
+} as const;
+export type BusDelayReason = keyof typeof BUS_DELAY_REASONS;
+
+/** One published delay update for a run, newest first in the tracking views. */
+export interface DelayUpdate {
+  at: number;
+  delayMinutes: number;
+  reason: string | null;
+  reasonLabel: string | null;
+  note: string | null;
+  fromStation: string | null;
+  fromName: string | null;
+}

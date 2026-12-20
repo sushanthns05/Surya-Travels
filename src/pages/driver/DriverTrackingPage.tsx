@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Navigation, Pause, Play, Square } from "lucide-react";
+import { AlertTriangle, Bus, CheckCircle2, Navigation, Pause, Play, Square, Train } from "lucide-react";
 import { Badge, Button } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -9,7 +9,12 @@ import { isNativeApp, watchLocation } from "@/native/platform";
 export function DriverTrackingPage() {
   useDocumentTitle("Driver Live GPS Tracking");
   const { user } = useAuth();
+  const [vehicle, setVehicle] = useState<"bus" | "train">("bus");
   const [busId, setBusId] = useState("");
+  const [trainNumber, setTrainNumber] = useState("");
+  const [trainReply, setTrainReply] = useState<Awaited<ReturnType<typeof trackingApi.postTrainLocation>> | null>(null);
+  /** Keeps the phone screen on while a trip is being tracked, where the browser allows it. */
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const [tripId, setTripId] = useState(todayDateInput());
   const [status, setStatus] = useState<"IDLE" | "ACTIVE" | "PAUSED" | "COMPLETED">("IDLE");
   const [permission, setPermission] = useState<string>("prompt");
@@ -34,12 +39,24 @@ export function DriverTrackingPage() {
     return () => {
       stopWatchRef.current?.();
       stopWatchRef.current = null;
+      void wakeLockRef.current?.release().catch(() => undefined);
     };
   }, []);
+
+  const keepScreenOn = async () => {
+    try {
+      const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<{ release: () => Promise<void> }> } };
+      if (nav.wakeLock && !wakeLockRef.current) wakeLockRef.current = await nav.wakeLock.request("screen");
+    } catch {
+      /* not supported or refused: tracking still works while the screen is on */
+    }
+  };
 
   const stopWatcher = () => {
     stopWatchRef.current?.();
     stopWatchRef.current = null;
+    void wakeLockRef.current?.release().catch(() => undefined);
+    wakeLockRef.current = null;
   };
 
   const startGpsWatcher = async () => {
@@ -52,9 +69,30 @@ export function DriverTrackingPage() {
         setAccuracy(pos.accuracy);
         setPermission("granted");
 
-        // Throttle to every 7 seconds to conserve battery & data
-        if (now - lastSendRef.current < 7000) return;
+        // Throttle to every 7 seconds (5 for trains) to conserve battery & data
+        if (now - lastSendRef.current < (vehicle === "train" ? 5000 : 7000)) return;
         lastSendRef.current = now;
+
+        if (vehicle === "train") {
+          void trackingApi
+            .postTrainLocation({
+              trainNumber: trainNumber.trim(),
+              startDate: tripId,
+              latitude: pos.latitude,
+              longitude: pos.longitude,
+              speed: speedKmh,
+              heading: pos.heading ?? null,
+              accuracy: pos.accuracy,
+              timestamp: now,
+            })
+            .then((r) => {
+              setTrainReply(r);
+              setLastSentAt(now);
+              setError(r.ignored ? `This fix was not used: ${r.ignored}` : null);
+            })
+            .catch((e) => setError(e instanceof Error ? e.message : "Failed to send GPS update."));
+          return;
+        }
 
         void trackingApi
           .postBusLocation({
@@ -82,8 +120,18 @@ export function DriverTrackingPage() {
 
   const handleStart = async () => {
     setError(null);
+    if (vehicle === "train") {
+      if (!/^\d{4,6}$/.test(trainNumber.trim())) return setError("Enter the train number, e.g. 93801.");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(tripId)) return setError("Enter the date the train started from its first station (YYYY-MM-DD).");
+      setTrainReply(null);
+      setStatus("ACTIVE");
+      await keepScreenOn();
+      await startGpsWatcher();
+      return;
+    }
     try {
       await trackingApi.startBusSession(busId, tripId);
+      await keepScreenOn();
       setStatus("ACTIVE");
       await startGpsWatcher();
     } catch (e) {
@@ -94,6 +142,7 @@ export function DriverTrackingPage() {
   const handlePause = async () => {
     setError(null);
     stopWatcher();
+    if (vehicle === "train") return setStatus("PAUSED");
     try {
       await trackingApi.updateBusSession("pause", busId, tripId);
       setStatus("PAUSED");
@@ -104,6 +153,12 @@ export function DriverTrackingPage() {
 
   const handleResume = async () => {
     setError(null);
+    if (vehicle === "train") {
+      setStatus("ACTIVE");
+      await keepScreenOn();
+      await startGpsWatcher();
+      return;
+    }
     try {
       await trackingApi.updateBusSession("resume", busId, tripId);
       setStatus("ACTIVE");
@@ -116,6 +171,7 @@ export function DriverTrackingPage() {
   const handleEnd = async () => {
     setError(null);
     stopWatcher();
+    if (vehicle === "train") return setStatus("COMPLETED");
     try {
       await trackingApi.updateBusSession("end", busId, tripId);
       setStatus("COMPLETED");
@@ -134,14 +190,43 @@ export function DriverTrackingPage() {
                 <Navigation className="size-5" />
               </div>
               <div>
-                <h1 className="text-lg font-bold text-navy-900">Driver GPS Tracking</h1>
+                <h1 className="text-lg font-bold text-navy-900">Crew GPS Tracking</h1>
                 <p className="text-xs text-muted">{user?.displayName || user?.email}</p>
               </div>
             </div>
             <Badge tone={status === "ACTIVE" ? "green" : status === "PAUSED" ? "amber" : "neutral"}>{status}</Badge>
           </div>
 
-          <div className="mt-5 grid gap-3">
+          <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-canvas p-1" role="tablist" aria-label="Vehicle">
+            {(["bus", "train"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={vehicle === v}
+                disabled={status === "ACTIVE" || status === "PAUSED"}
+                onClick={() => setVehicle(v)}
+                className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-sm font-semibold ${vehicle === v ? "bg-white text-navy-900 shadow" : "text-muted"}`}
+              >
+                {v === "bus" ? <Bus className="size-4" /> : <Train className="size-4" />} {v === "bus" ? "Bus" : "Train"}
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-4 grid gap-3">
+            {vehicle === "train" ? (
+            <label className="text-xs font-medium text-muted">
+              Train number
+              <input
+                value={trainNumber}
+                inputMode="numeric"
+                placeholder="e.g. 93801"
+                disabled={status === "ACTIVE"}
+                onChange={(e) => setTrainNumber(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-line px-3 py-2.5 text-sm text-navy-900 outline-none focus:border-navy-900"
+              />
+            </label>
+            ) : (
             <label className="text-xs font-medium text-muted">
               Assigned Bus ID
               <input
@@ -151,8 +236,9 @@ export function DriverTrackingPage() {
                 className="mt-1 w-full rounded-lg border border-line px-3 py-2.5 text-sm text-navy-900 outline-none focus:border-navy-900"
               />
             </label>
+            )}
             <label className="text-xs font-medium text-muted">
-              Trip ID / Date
+              {vehicle === "train" ? "Start date (date the train left its first station)" : "Trip ID / Date"}
               <input
                 value={tripId}
                 disabled={status === "ACTIVE"}
@@ -193,7 +279,38 @@ export function DriverTrackingPage() {
           {lastSentAt && !error && (
             <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
               <CheckCircle2 className="size-4 shrink-0" />
-              <span>GPS location synced to Render backend at {formatTimeIST(lastSentAt)}.</span>
+              <span>Location sent at {formatTimeIST(lastSentAt)}. Customers tracking this {vehicle} now see it live.</span>
+            </div>
+          )}
+
+          {vehicle === "train" && trainReply && (
+            <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-line p-3 text-xs">
+              <div>
+                <p className="text-muted">Position on route</p>
+                <p className="mt-0.5 font-semibold text-navy-900">{trainReply.positionType === "GPS" ? (trainReply.section ?? "On route") : "Not on this train's route"}</p>
+              </div>
+              <div>
+                <p className="text-muted">Km covered</p>
+                <p className="mt-0.5 font-semibold text-navy-900">{trainReply.kmCovered ?? "—"}</p>
+              </div>
+              <div>
+                <p className="text-muted">Running</p>
+                <p className={`mt-0.5 font-semibold ${(trainReply.delayMinutes ?? 0) > 0 ? "text-red-700" : "text-emerald-700"}`}>
+                  {trainReply.delayMinutes === null ? "—" : trainReply.delayMinutes > 0 ? `${trainReply.delayMinutes} min late` : "On time"}
+                </p>
+              </div>
+              <div>
+                <p className="text-muted">Next station</p>
+                <p className="mt-0.5 font-semibold text-navy-900">
+                  {trainReply.nextStation ? `${trainReply.nextStation.name} · ${trainReply.nextStation.kmAway} km` : "—"}
+                </p>
+              </div>
+              {coords?.speed !== null && coords?.speed !== undefined && (
+                <div className="col-span-2">
+                  <p className="text-muted">Speed</p>
+                  <p className="mt-0.5 text-lg font-bold text-navy-900">{coords.speed} km/h</p>
+                </div>
+              )}
             </div>
           )}
 
@@ -227,7 +344,7 @@ export function DriverTrackingPage() {
               </>
             ) : (
               <>
-                <strong>Mobile browser limitation:</strong> Browsers may pause GPS updates when the screen locks or this tab moves to the background. Keep this screen open during an active trip. Reliable continuous background GPS requires a native Android driver app (supported by this same backend API).
+                <strong>Mobile browser limitation:</strong> Browsers may pause GPS updates when the screen locks or this tab moves to the background. Keep this screen open during an active trip. The Surya Travels Android app gives more reliable GPS on long trips.
               </>
             )}
           </p>

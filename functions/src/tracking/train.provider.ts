@@ -1,9 +1,10 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
 import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, runsOn, todayIST, type Train } from "../shared";
-import { findTrains, runStatusId } from "../trains/tracking";
+import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
 import { getStationCoords, interpolatePoint } from "./geo";
+import { MAX_USABLE_ACCURACY_M, projectOnRoute, readTrainFix, TRAIN_GPS_FRESH_MS } from "./train.gps";
 import type { DataMode, TrainLiveRunStatus, TrainLiveStatus, TrainPositionType, TrainStationStatus } from "./types";
 
 export interface TrainSearchSuggestion {
@@ -137,6 +138,12 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         estimatedLatitude: null,
         estimatedLongitude: null,
         positionType: "UNKNOWN",
+        speedKmh: null,
+        speedSource: null,
+        gps: null,
+        nextStation: null,
+        delayReason: null,
+        delayUpdates: [],
         dataMode: "UNAVAILABLE",
         provider: this.id,
         providerMessage: "Train not found in catalogue. Configure an authorized railway API provider for all Indian Railways trains.",
@@ -164,6 +171,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     let delayMinutes = 0;
     let fromStation = train.stops[0]!.code;
     let cancelled = false;
+    let reported: { minutes: number; reason: string | null; note: string | null; at: number | null } = { minutes: 0, reason: null, note: null, at: null };
 
     try {
       const [statusSnap, schedSnap] = await Promise.all([
@@ -171,9 +179,10 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         db().collection("schedules").doc(scheduleId("train", train.id, date)).get(),
       ]);
       if (statusSnap.exists) {
-        const d = statusSnap.data() as { delayMinutes?: number; fromStation?: string };
+        const d = statusSnap.data() as { delayMinutes?: number; fromStation?: string; reason?: string | null; note?: string | null; reportedAt?: number };
         delayMinutes = Math.max(0, Number(d.delayMinutes) || 0);
         fromStation = d.fromStation || fromStation;
+        reported = { minutes: delayMinutes, reason: d.reason ?? null, note: d.note ?? null, at: d.reportedAt ?? null };
       }
       cancelled = schedSnap.data()?.cancelled === true;
     } catch {
@@ -185,9 +194,56 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       const st = getStation(s.code);
       return { ...s, name: st?.name ?? s.code, city: st?.city ?? "" };
     });
-    const delayFromIndex = Math.max(0, namedStops.findIndex((s) => s.code === fromStation));
-    const runStops = runs ? buildRunStops(date, namedStops, delayMinutes, delayFromIndex) : [];
-    const state = computeRunState(runStops, now, cancelled || !runs);
+    let delayFromIndex = Math.max(0, namedStops.findIndex((s) => s.code === fromStation));
+    let runStops = runs ? buildRunStops(date, namedStops, delayMinutes, delayFromIndex) : [];
+    let state = computeRunState(runStops, now, cancelled || !runs);
+
+    // Live GPS from the train crew, when it is coming in: real position and speed, and the delay worked out from
+    // where the train really is (it replaces the timetable estimate and any manually reported delay).
+    const fix = runs && !cancelled ? await readTrainFix(train.id, date) : null;
+    const fixAge = fix ? now - fix.at : Infinity;
+    let gps: { lat: number; lng: number; speedKmh: number | null; accuracyM: number | null; heading: number | null; at: number; offRouteKm: number } | null = null;
+    if (fix && fixAge <= TRAIN_GPS_FRESH_MS && (fix.accuracyM ?? 0) <= MAX_USABLE_ACCURACY_M && runStops.length > 1) {
+      const proj = projectOnRoute(runStops, fix);
+      if (proj && proj.offRouteKm <= 30) {
+        const i = proj.segment;
+        const a = runStops[i]!;
+        const b = runStops[i + 1]!;
+        const nearA = proj.t * Math.max(0.01, b.distanceKm - a.distanceKm) <= 0.5;
+        const nearB = (1 - proj.t) * Math.max(0.01, b.distanceKm - a.distanceKm) <= 0.5;
+        const slow = (fix.speedKmh ?? 0) < 5;
+        const atIdx = slow && nearB ? i + 1 : slow && nearA ? i : -1;
+        // Scheduled time at this point of the line, compared with when the fix was taken, gives the delay.
+        let schedAt: number;
+        if (atIdx >= 0) {
+          const st = runStops[atIdx]!;
+          schedAt = st.schDep ?? st.schArr ?? fix.at;
+        } else {
+          const dep = a.schDep ?? a.schArr!;
+          const arr = b.schArr ?? b.schDep!;
+          schedAt = dep + proj.t * (arr - dep);
+        }
+        const gpsDelay = Math.max(0, Math.round((fix.at - schedAt) / 60_000));
+        delayMinutes = gpsDelay;
+        delayFromIndex = atIdx >= 0 ? atIdx : i + 1;
+        runStops = buildRunStops(date, namedStops, gpsDelay, delayFromIndex);
+        const nextIdx = atIdx >= 0 ? atIdx + 1 : i + 1;
+        const last = atIdx >= 0 ? atIdx : i;
+        const isEnd = atIdx === runStops.length - 1;
+        state = {
+          ...state,
+          phase: isEnd ? "COMPLETED" : atIdx >= 0 ? "AT_STATION" : "BETWEEN",
+          lastIndex: last,
+          nextIndex: isEnd ? -1 : nextIdx,
+          fraction: atIdx >= 0 ? 0 : proj.t,
+          kmCovered: atIdx >= 0 ? runStops[atIdx]!.distanceKm : proj.kmCovered,
+          kmToNext: isEnd ? 0 : Math.max(0, runStops[nextIdx]!.distanceKm - (atIdx >= 0 ? runStops[atIdx]!.distanceKm : proj.kmCovered)),
+          nextEta: isEnd ? null : runStops[nextIdx]!.expArr,
+          stopStates: runStops.map((_, k) => (k < last || (k === last && atIdx < 0) ? "DEPARTED" : k === atIdx ? "ARRIVED" : "UPCOMING")),
+        };
+        gps = { lat: fix.lat, lng: fix.lng, speedKmh: fix.speedKmh, accuracyM: fix.accuracyM, heading: fix.heading, at: fix.at, offRouteKm: proj.offRouteKm };
+      }
+    }
 
     let liveStatus: TrainLiveRunStatus = "NOT_STARTED";
     if (!runs || cancelled) liveStatus = "CANCELLED";
@@ -214,6 +270,12 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         estLng = c.lng;
         positionType = "STATION_ESTIMATE";
       }
+    } else if (gps && state.phase === "BETWEEN") {
+      const a = runStops[state.lastIndex]!;
+      const b = runStops[state.nextIndex]!;
+      currentStationCode = a.code;
+      currentStationName = a.name;
+      currentSection = `${a.name} (${a.code}) → ${b.name} (${b.code})`;
     } else if (state.phase === "BETWEEN" && state.lastIndex >= 0 && state.nextIndex >= 0) {
       const a = runStops[state.lastIndex]!;
       const b = runStops[state.nextIndex]!;
@@ -250,6 +312,39 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       }
     }
 
+    if (gps) {
+      estLat = gps.lat;
+      estLng = gps.lng;
+      positionType = "GPS";
+    }
+
+    // Speed: the train's own GPS speed when live; otherwise the timetable's average speed on the current section
+    // (0 while halted at a station).
+    let speedKmh: number | null = null;
+    let speedSource: TrainLiveStatus["speedSource"] = null;
+    if (gps) {
+      speedKmh = state.phase === "AT_STATION" ? 0 : gps.speedKmh;
+      speedSource = "GPS";
+    } else if (state.phase === "BETWEEN" && state.lastIndex >= 0 && state.nextIndex >= 0) {
+      const a = runStops[state.lastIndex]!;
+      const b = runStops[state.nextIndex]!;
+      const hours = ((b.expArr ?? 0) - (a.expDep ?? 0)) / 3_600_000;
+      speedKmh = hours > 0 ? Math.round((b.distanceKm - a.distanceKm) / hours) : null;
+      speedSource = "TIMETABLE";
+    } else if (state.phase === "AT_STATION") {
+      speedKmh = 0;
+      speedSource = "TIMETABLE";
+    }
+    const next = state.nextIndex >= 0 ? runStops[state.nextIndex] : undefined;
+    const updates = runs && !cancelled ? await delayUpdates(train.id, date) : [];
+    // Why the train is late: the reason Surya operations recorded. A delay seen only from GPS has no reason yet.
+    const delayReason =
+      delayMinutes > 0
+        ? reported.minutes > 0 && reported.reason
+          ? { code: reported.reason, label: reasonLabel(reported.reason) ?? reported.reason, note: reported.note, reportedAt: reported.at, fromStation, fromName: getStation(fromStation)?.name ?? fromStation }
+          : { code: null, label: null, note: reported.note, reportedAt: reported.at, fromStation: null, fromName: null }
+        : null;
+
     const stops: TrainStationStatus[] = runStops.map((rs, idx) => {
       const coords = getStationCoords(rs.code);
       const stState = state.stopStates[idx];
@@ -272,6 +367,8 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         actualArrival: stState !== "UPCOMING" ? rs.expArr : null,
         scheduledDeparture: rs.schDep,
         actualDeparture: stState === "DEPARTED" ? rs.expDep : null,
+        expectedArrival: rs.expArr,
+        expectedDeparture: rs.expDep,
         haltMinutes: rs.schArr && rs.schDep ? Math.round((rs.schDep - rs.schArr) / 60_000) : null,
         delayMinutes: idx >= delayFromIndex ? delayMinutes : 0,
         status,
@@ -312,18 +409,28 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       estimatedLatitude: estLat,
       estimatedLongitude: estLng,
       positionType,
-      dataMode: "SCHEDULE",
+      speedKmh,
+      speedSource,
+      gps: gps ? { accuracyM: gps.accuracyM, heading: gps.heading, updatedAt: gps.at } : null,
+      delayReason,
+      delayUpdates: updates,
+      nextStation: next && state.phase !== "COMPLETED" ? { code: next.code, name: next.name, eta: next.expArr, kmAway: Math.round(Math.max(0, next.distanceKm - state.kmCovered) * 10) / 10 } : null,
+      dataMode: gps ? "LIVE" : "SCHEDULE",
       provider: this.id,
       providerMessage:
         (runNote ? runNote + " " : "") +
-        "Estimated position computed live from the Surya Travels timetable and delays reported by Surya operations.",
+        (gps
+          ? `Live GPS from the train, updated ${Math.max(0, Math.round((now - gps.at) / 1000))} s ago${gps.accuracyM !== null ? ` (accurate to about ${gps.accuracyM} m)` : ""}. Delay and arrival times are worked out from the train's real position.`
+          : fix && fixAge < 60 * 60_000 && runs && !cancelled
+            ? `GPS from the train was last received ${Math.round(fixAge / 60_000)} min ago (no signal now, e.g. in a ghat section or tunnel). Showing the timetable estimate until it returns.`
+            : "No live GPS from this train right now: the position is estimated from the Surya Travels timetable and delays reported by Surya operations."),
       lastUpdatedAt: now,
       stale: false,
       stops,
       routePolyline: buildPolyline(train),
     };
 
-    statusCache.set(cacheKey, { at: now, value });
+    statusCache.set(cacheKey, { at: gps ? now - CACHE_TTL_MS + 4_000 : now, value });
     return value;
   }
 
@@ -416,6 +523,12 @@ export class AuthorizedTrainTrackingProvider implements TrainTrackingProvider {
         estimatedLatitude: null,
         estimatedLongitude: null,
         positionType: "UNKNOWN",
+        speedKmh: null,
+        speedSource: null,
+        gps: null,
+        nextStation: null,
+        delayReason: null,
+        delayUpdates: [],
         dataMode: "UNAVAILABLE",
         provider: this.id,
         providerMessage: "Authorized railway API credentials are not configured on Render (TRAIN_TRACKING_API_BASE_URL / TRAIN_TRACKING_API_KEY).",
@@ -460,4 +573,9 @@ export function getTrainTrackingProvider(): TrainTrackingProvider {
     return new TimetableTrainTrackingProvider();
   }
   return new AuthorizedTrainTrackingProvider();
+}
+
+/** Drops cached live status for one train so the next request (and socket push) uses the newest GPS fix. */
+export function forgetTrainStatus(trainNumber: string): void {
+  for (const k of [...statusCache.keys()]) if (k.split(":")[1] === trainNumber) statusCache.delete(k);
 }

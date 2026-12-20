@@ -33,9 +33,21 @@ export interface TrainStationStatus {
   actualArrival: number | null;
   scheduledDeparture: number | null;
   actualDeparture: number | null;
+  expectedArrival?: number | null;
+  expectedDeparture?: number | null;
   haltMinutes: number | null;
   delayMinutes: number;
   status: "COMPLETED" | "CURRENT" | "UPCOMING";
+}
+
+export interface DelayUpdate {
+  at: number;
+  delayMinutes: number;
+  reason: string | null;
+  reasonLabel: string | null;
+  note: string | null;
+  fromStation: string | null;
+  fromName: string | null;
 }
 
 export interface TrainLiveStatus {
@@ -64,6 +76,12 @@ export interface TrainLiveStatus {
   estimatedLatitude: number | null;
   estimatedLongitude: number | null;
   positionType: "GPS" | "SECTION_ESTIMATE" | "STATION_ESTIMATE" | "UNKNOWN";
+  speedKmh?: number | null;
+  speedSource?: "GPS" | "TIMETABLE" | null;
+  gps?: { accuracyM: number | null; heading: number | null; updatedAt: number } | null;
+  nextStation?: { code: string; name: string; eta: number | null; kmAway: number } | null;
+  delayReason?: { code: string | null; label: string | null; note: string | null; reportedAt: number | null; fromStation: string | null; fromName: string | null } | null;
+  delayUpdates?: DelayUpdate[];
   dataMode: DataMode;
   provider: string;
   providerMessage: string | null;
@@ -158,6 +176,21 @@ export const trackingApi = {
     requestJson<{ sessionId: string; status: string; dataMode: DataMode }>(
       "/api/tracking/buses/start",
       { method: "POST", body: JSON.stringify({ busId, tripId, demo }) },
+      true,
+    ),
+  postTrainLocation: (payload: {
+    trainNumber: string;
+    startDate: string;
+    latitude: number;
+    longitude: number;
+    speed?: number | null;
+    heading?: number | null;
+    accuracy?: number | null;
+    timestamp?: number;
+  }) =>
+    requestJson<{ ok: boolean; ignored: string | null; positionType: string; section: string | null; kmCovered: number | null; delayMinutes: number | null; speedKmh: number | null; nextStation: { code: string; name: string; eta: number | null; kmAway: number } | null }>(
+      "/api/tracking/trains/location",
+      { method: "POST", body: JSON.stringify(payload) },
       true,
     ),
   postBusLocation: (payload: {

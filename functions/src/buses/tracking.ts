@@ -4,7 +4,7 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { writeAudit } from "../lib/audit";
 import type { CallContext } from "../lib/context";
-import { addDays, getCity, istToEpoch, runsOn, todayIST, type Bus, type RunStop } from "../shared";
+import { addDays, getCity, istToEpoch, runsOn, todayIST, type Bus, type RunStop, BUS_DELAY_REASONS, type BusDelayReason } from "../shared";
 import { scheduleId } from "../trains/service";
 import { loadBus } from "./service";
 
@@ -67,14 +67,14 @@ export async function getBusRunningStatus(busId: string, date: string | undefine
     db().collection("busRunStatus").doc(busRunStatusId(bus.id, day)).get(),
     db().collection("schedules").doc(scheduleId("bus", bus.id, day)).get(),
   ]);
-  const st = statusSnap.data() as { delayMinutes: number; fromPointId: string; note: string | null; reportedAt: number } | undefined;
+  const st = statusSnap.data() as { delayMinutes: number; fromPointId: string; note: string | null; reason?: BusDelayReason | null; reportedAt: number } | undefined;
   const stops = runs ? buildBusRunStops(bus, day, st?.delayMinutes ?? 0, st?.fromPointId) : [];
   return {
     service: { id: bus.id, number: bus.fleetNo, name: bus.name, type: `${getCity(bus.fromCityId)?.name} → ${getCity(bus.toCityId)?.name}`, isDemo: bus.isDemo, runningDays: bus.runningDays },
     startDate: day,
     runsOnDate: runs,
     cancelled: schedSnap.data()?.cancelled === true,
-    delay: st && st.delayMinutes > 0 ? { minutes: st.delayMinutes, fromStation: st.fromPointId, fromName: stops.find((s) => s.code === st.fromPointId)?.name ?? null, note: st.note, reportedAt: st.reportedAt } : null,
+    delay: st && st.delayMinutes > 0 ? { minutes: st.delayMinutes, fromStation: st.fromPointId, fromName: stops.find((s) => s.code === st.fromPointId)?.name ?? null, note: st.note, reason: st.reason ?? null, reasonLabel: st.reason ? (BUS_DELAY_REASONS[st.reason] ?? null) : null, reportedAt: st.reportedAt } : null,
     stops,
     serverNow: now,
     source: st ? "TIMETABLE_AND_OPERATIONS" : "TIMETABLE",
@@ -96,14 +96,15 @@ export async function findBuses(q: string) {
     .map((b) => ({ id: b.id, fleetNo: b.fleetNo, name: b.name, from: getCity(b.fromCityId)?.name ?? b.fromCityId, to: getCity(b.toCityId)?.name ?? b.toCityId, departureTime: b.departureTime }));
 }
 
-export async function reportBusDelay(ctx: CallContext, input: { busId: string; date: string; delayMinutes: number; fromPointId: string; note?: string | null }) {
+export async function reportBusDelay(ctx: CallContext, input: { busId: string; date: string; delayMinutes: number; fromPointId: string; note?: string | null; reason?: BusDelayReason | null }) {
   const bus = await loadBus(input.busId);
   if (![...bus.boardingPoints, ...bus.droppingPoints].some((p) => p.id === input.fromPointId)) fail("invalid-argument", "That point is not on this bus route.");
   if (!runsOn(bus, input.date)) fail("failed-precondition", "This bus does not run on that date.");
   const ref = db().collection("busRunStatus").doc(busRunStatusId(bus.id, input.date));
   await db().runTransaction(async (tx) => {
     const before = await tx.get(ref);
-    const data = { busId: bus.id, date: input.date, delayMinutes: input.delayMinutes, fromPointId: input.fromPointId, note: input.note ?? null, reportedAt: ctx.now, reportedBy: ctx.uid, updatedAt: FieldValue.serverTimestamp() };
+    if (input.delayMinutes > 0 && !input.reason) fail("invalid-argument", "Choose the reason for the delay.");
+    const data = { busId: bus.id, date: input.date, delayMinutes: input.delayMinutes, fromPointId: input.fromPointId, note: input.note ?? null, reason: input.delayMinutes > 0 ? (input.reason ?? null) : null, reportedAt: ctx.now, reportedBy: ctx.uid, updatedAt: FieldValue.serverTimestamp() };
     tx.set(ref, data);
     writeAudit(ctx, { action: "bus.delay.report", entityType: "busRun", entityId: ref.id, before: before.data() ?? null, after: { ...data, updatedAt: undefined } }, tx);
   });

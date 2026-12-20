@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { AlertTriangle, ChevronDown, ChevronUp, Clock, RefreshCw, Share2, Train } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
+import { formatLeft, useNow } from "@/components/booking/TatkalCountdown";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
@@ -16,7 +17,45 @@ import {
   type TrainSearchSuggestion,
 } from "@/services/tracking";
 
-const REFRESH_SEC = 45;
+const REFRESH_SEC = 20;
+
+/**
+ * Where the train is right now, moved on every second between server updates: along the current section by the
+ * clock (timetable), or onward from the last GPS fix at the train's GPS speed (for up to 90 s, never past the
+ * next station). The server's next update always corrects it.
+ */
+function useLivePosition(status: TrainLiveStatus | null, now: number) {
+  return useMemo(() => {
+    if (!status || status.estimatedLatitude === null || status.estimatedLongitude === null) return null;
+    const base = { lat: status.estimatedLatitude, lng: status.estimatedLongitude, km: status.distanceCoveredKm };
+    const stops = status.stops;
+    const last = stops.find((x) => x.status === "CURRENT");
+    const next = status.nextStation ? stops.find((x) => x.code === status.nextStation!.code) : undefined;
+    if (!last || !next || last.lat === null || last.lng === null || next.lat === null || next.lng === null) return base;
+    const span = next.distanceKm - last.distanceKm;
+    if (span <= 0) return base;
+    const at = (km: number) => {
+      const f = Math.min(1, Math.max(0, (km - last.distanceKm) / span));
+      return { lat: last.lat! + (next.lat! - last.lat!) * f, lng: last.lng! + (next.lng! - last.lng!) * f };
+    };
+    if (status.positionType === "GPS" && status.gps && status.speedKmh && status.distanceCoveredKm !== null) {
+      const secs = Math.min(90, Math.max(0, (now - status.gps.updatedAt) / 1000));
+      const km = Math.min(next.distanceKm, status.distanceCoveredKm + (status.speedKmh * secs) / 3600);
+      const p0 = at(status.distanceCoveredKm);
+      const p1 = at(km);
+      return { lat: base.lat + p1.lat - p0.lat, lng: base.lng + p1.lng - p0.lng, km };
+    }
+    if (status.positionType === "SECTION_ESTIMATE") {
+      const dep = last.expectedDeparture ?? last.actualDeparture;
+      const arr = next.expectedArrival ?? next.scheduledArrival;
+      if (!dep || !arr || arr <= dep) return base;
+      const f = Math.min(1, Math.max(0, (now - dep) / (arr - dep)));
+      const km = last.distanceKm + f * span;
+      return { ...at(km), km };
+    }
+    return base;
+  }, [status, now]);
+}
 
 export function TrainTrackingSearchPage() {
   useDocumentTitle("Track Train — Search");
@@ -123,6 +162,8 @@ export function TrainTrackingDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(REFRESH_SEC);
   const [expandedStop, setExpandedStop] = useState<string | null>(null);
+  const now = useNow(1000);
+  const timelineRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
@@ -180,6 +221,16 @@ export function TrainTrackingDetailPage() {
     };
   }, [trainNumber, journeyDate]);
 
+  const livePos = useLivePosition(status, now);
+
+  // Bring the train's current stop into view in the timeline once loaded.
+  const currentCode = status?.stops.find((x) => x.status === "CURRENT")?.code;
+  useEffect(() => {
+    if (!currentCode || !timelineRef.current) return;
+    const el = timelineRef.current.querySelector<HTMLElement>(`[data-stop="${currentCode}"]`);
+    if (el) timelineRef.current.scrollTo({ top: Math.max(0, el.offsetTop - 60), behavior: "smooth" });
+  }, [currentCode]);
+
   const markers = useMemo<MapMarker[]>(() => {
     if (!status) return [];
     const list: MapMarker[] = [];
@@ -196,11 +247,13 @@ export function TrainTrackingDetailPage() {
         kind: isFirst ? "source" : isLast ? "destination" : "stop",
       });
     });
-    if (status.estimatedLatitude !== null && status.estimatedLongitude !== null) {
+    if (livePos) {
       list.push({
         id: "train-current",
-        lat: status.estimatedLatitude,
-        lng: status.estimatedLongitude,
+        lat: livePos.lat,
+        lng: livePos.lng,
+        badge: status.speedKmh === 0 ? "Halted" : status.speedKmh ? `${status.speedKmh} km/h` : undefined,
+        pulse: status.positionType === "GPS",
         label: `${status.trainNumber} ${status.trainName}`,
         sublabel:
           status.positionType === "GPS"
@@ -212,7 +265,7 @@ export function TrainTrackingDetailPage() {
       });
     }
     return list;
-  }, [status]);
+  }, [status, livePos]);
 
   const sharePage = async () => {
     const url = publicUrl(window.location.pathname + window.location.search);
@@ -286,22 +339,27 @@ export function TrainTrackingDetailPage() {
           </div>
         )}
 
+        {(status.delayMinutes ?? 0) > 0 && <DelayBanner status={status} />}
+
+        {/* Live strip: speed, next station countdown, position source */}
+        <LiveStrip status={status} now={now} km={livePos?.km ?? status.distanceCoveredKm} />
+
         {/* Stats Row */}
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <StatBox label="Current Location" value={status.currentStationName || "—"} sub={status.currentSection || status.positionType.replace(/_/g, " ")} />
-          <StatBox label="Delay" value={status.delayMinutes !== null ? (status.delayMinutes > 0 ? `+${status.delayMinutes} min` : "On time") : "—"} sub={`Updated ${relativeAge(status.lastUpdatedAt)}`} />
-          <StatBox label="Distance" value={status.distanceCoveredKm !== null && status.totalDistanceKm !== null ? `${status.distanceCoveredKm} / ${status.totalDistanceKm} km` : "—"} sub={status.distanceRemainingKm !== null ? `${status.distanceRemainingKm} km left` : ""} />
+          <StatBox label="Delay" value={status.delayMinutes !== null ? (status.delayMinutes > 0 ? `+${status.delayMinutes} min` : "On time") : "—"} sub={status.delayReason?.label ?? `Updated ${relativeAge(status.lastUpdatedAt)}`} tone={(status.delayMinutes ?? 0) > 0 ? "late" : "ok"} />
+          <StatBox label="Distance" value={livePos?.km !== null && livePos?.km !== undefined && status.totalDistanceKm !== null ? `${Math.round(livePos.km)} / ${status.totalDistanceKm} km` : "—"} sub={livePos?.km !== null && livePos?.km !== undefined && status.totalDistanceKm !== null ? `${Math.max(0, Math.round(status.totalDistanceKm - livePos.km))} km left` : ""} />
           <StatBox label="Expected Arrival" value={formatTimeIST(status.expectedArrival)} sub={`Scheduled ${formatTimeIST(status.scheduledArrival)}`} />
         </div>
 
         {/* Progress Bar */}
         <div className="mt-4">
           <div className="flex justify-between text-xs text-muted">
-            <span>Progress: {status.progressPercent}%</span>
+            <span>Progress: {livePos?.km !== null && livePos?.km !== undefined && status.totalDistanceKm ? Math.min(100, Math.round((livePos.km / status.totalDistanceKm) * 100)) : status.progressPercent}%</span>
             <span>{status.stationsCompleted}/{status.totalStations} stations</span>
           </div>
           <div className="mt-1 h-2 overflow-hidden rounded-full bg-canvas">
-            <div className="h-full rounded-full bg-navy-900 transition-all duration-500" style={{ width: `${status.progressPercent}%` }} />
+            <div className="h-full rounded-full bg-gradient-to-r from-navy-900 to-amber-500 transition-all duration-1000" style={{ width: `${livePos?.km !== null && livePos?.km !== undefined && status.totalDistanceKm ? Math.min(100, (livePos.km / status.totalDistanceKm) * 100) : status.progressPercent}%` }} />
           </div>
         </div>
       </div>
@@ -312,16 +370,12 @@ export function TrainTrackingDetailPage() {
           polyline={status.routePolyline}
           markers={markers}
           dataMode={status.dataMode}
-          focusPoint={
-            status.estimatedLatitude !== null && status.estimatedLongitude !== null
-              ? [status.estimatedLatitude, status.estimatedLongitude]
-              : null
-          }
+          focusPoint={livePos ? [livePos.lat, livePos.lng] : null}
           estimatedLabel={
             status.positionType === "GPS"
-              ? "Live GPS"
+              ? `Live GPS${status.gps?.accuracyM ? ` · ±${status.gps.accuracyM} m` : ""}`
               : status.positionType === "SECTION_ESTIMATE"
-              ? "Estimated section position"
+              ? "Estimated from timetable"
               : status.positionType === "STATION_ESTIMATE"
               ? "Estimated station position"
               : null
@@ -336,7 +390,7 @@ export function TrainTrackingDetailPage() {
               <Clock className="size-3.5" /> IST
             </span>
           </div>
-          <div className="max-h-[410px] overflow-y-auto pr-1">
+          <div ref={timelineRef} className="relative max-h-[410px] overflow-y-auto pr-1">
             {status.stops.map((s, idx) => {
               const isExpanded = expandedStop === s.code;
               const isFirst = idx === 0;
@@ -348,7 +402,8 @@ export function TrainTrackingDetailPage() {
                   ? "bg-emerald-600"
                   : "bg-slate-300";
               return (
-                <div key={s.code} className="flex gap-3">
+                <div key={s.code} data-stop={s.code}>
+                <div className="flex gap-3">
                   {/* Timeline rail: never clipped by overflow container */}
                   <div className="flex w-5 shrink-0 flex-col items-center">
                     <span className={`w-0.5 h-1.5 ${isFirst ? "bg-transparent" : "bg-line"}`} />
@@ -372,10 +427,14 @@ export function TrainTrackingDetailPage() {
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5 text-right">
                         <div className="text-xs leading-5">
-                          <p className="font-medium tabular-nums text-navy-900">
-                            {formatTimeIST(s.actualArrival ?? s.scheduledArrival ?? s.scheduledDeparture)}
+                          <p className={`font-medium tabular-nums ${s.delayMinutes > 0 ? "text-red-700" : "text-navy-900"}`}>
+                            {formatTimeIST(s.actualArrival ?? s.expectedArrival ?? s.scheduledArrival ?? s.expectedDeparture ?? s.scheduledDeparture)}
                           </p>
-                          {s.delayMinutes > 0 && <p className="text-red-600">+{s.delayMinutes}m</p>}
+                          {s.delayMinutes > 0 && (
+                            <p className="text-[11px] text-muted">
+                              <span className="line-through">{formatTimeIST(s.scheduledArrival ?? s.scheduledDeparture)}</span> <span className="font-semibold text-red-600">+{s.delayMinutes}m</span>
+                            </p>
+                          )}
                         </div>
                         {isExpanded ? <ChevronUp className="size-4 text-muted" /> : <ChevronDown className="size-4 text-muted" />}
                       </div>
@@ -383,27 +442,163 @@ export function TrainTrackingDetailPage() {
                     {isExpanded && (
                       <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg bg-canvas p-2.5 text-xs text-muted">
                         <div>Sch Arr: <strong className="text-navy-900">{formatTimeIST(s.scheduledArrival)}</strong></div>
-                        <div>Act/Exp Arr: <strong className="text-navy-900">{formatTimeIST(s.actualArrival)}</strong></div>
+                        <div>Act/Exp Arr: <strong className="text-navy-900">{formatTimeIST(s.actualArrival ?? s.expectedArrival ?? null)}</strong></div>
                         <div>Sch Dep: <strong className="text-navy-900">{formatTimeIST(s.scheduledDeparture)}</strong></div>
-                        <div>Act/Exp Dep: <strong className="text-navy-900">{formatTimeIST(s.actualDeparture)}</strong></div>
+                        <div>Act/Exp Dep: <strong className="text-navy-900">{formatTimeIST(s.actualDeparture ?? s.expectedDeparture ?? null)}</strong></div>
                       </div>
                     )}
                   </div>
+                </div>
+                {s.status === "CURRENT" && status.nextStation && status.positionType !== "STATION_ESTIMATE" && status.status !== "REACHED_STATION" && (
+                  <BetweenRow status={status} km={livePos?.km ?? status.distanceCoveredKm} from={s} />
+                )}
                 </div>
               );
             })}
           </div>
         </div>
       </div>
+
+      {status.delayUpdates && status.delayUpdates.length > 0 && (
+        <div className="mt-6 rounded-2xl border border-line bg-white p-5 shadow-sm">
+          <h2 className="font-semibold text-navy-900">Delay updates</h2>
+          <ol className="mt-3 space-y-3">
+            {status.delayUpdates.map((u, i) => (
+              <li key={u.at + "-" + i} className="flex gap-3 text-sm">
+                <span className={`mt-1.5 size-2.5 shrink-0 rounded-full ${u.delayMinutes > 0 ? "bg-red-500" : "bg-emerald-500"} ${i === 0 ? "ring-4 ring-red-100" : ""}`} />
+                <div>
+                  <p className="font-semibold text-navy-900">
+                    {u.delayMinutes > 0 ? `Running ${u.delayMinutes} min late` : "Back on time"}
+                    {u.reasonLabel ? <span className="font-normal text-muted"> · {u.reasonLabel}</span> : null}
+                  </p>
+                  <p className="text-xs text-muted">
+                    {formatTimeIST(u.at)}{u.fromName ? ` · from ${u.fromName}` : ""}{u.note ? ` · ${u.note}` : ""}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
     </div>
   );
 }
 
-function StatBox({ label, value, sub }: { label: string; value: string; sub?: string }) {
+/** Why the train is late, shown prominently while it is. */
+function DelayBanner({ status }: { status: TrainLiveStatus }) {
+  const r = status.delayReason;
   return (
-    <div className="rounded-xl border border-line bg-canvas/60 p-3">
+    <div className="mt-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5" role="status">
+      <span className="relative mt-1 flex size-3 shrink-0">
+        <span className="absolute inline-flex size-full animate-ping rounded-full bg-red-400 opacity-60 motion-reduce:animate-none" />
+        <span className="relative inline-flex size-3 rounded-full bg-red-600" />
+      </span>
+      <div className="text-sm">
+        <p className="font-bold text-red-900">
+          Running {status.delayMinutes} min late{r?.label ? ` · ${r.label}` : ""}
+        </p>
+        <p className="text-xs text-red-800">
+          {r?.label
+            ? `${r.fromName ? `From ${r.fromName}. ` : ""}${r.note ? `${r.note}. ` : ""}${r.reportedAt ? `Reported by Surya operations at ${formatTimeIST(r.reportedAt)}.` : ""}`
+            : status.positionType === "GPS"
+              ? "Delay measured from the train's live GPS. Surya operations have not recorded a reason yet."
+              : "Surya operations have not recorded a reason yet."}
+          {" "}Times below include the delay.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** Speed, next station countdown and where the position comes from, ticking every second. */
+function LiveStrip({ status, now, km }: { status: TrainLiveStatus; now: number; km: number | null }) {
+  const next = status.nextStation;
+  const etaLeft = next?.eta ? next.eta - now : null;
+  const kmAway = next && km !== null ? Math.max(0, Math.round((status.stops.find((x) => x.code === next.code)!.distanceKm - km) * 10) / 10) : next?.kmAway ?? null;
+  const speed = status.speedKmh;
+  const halted = speed === 0;
+  const gpsAge = status.gps ? Math.max(0, Math.round((now - status.gps.updatedAt) / 1000)) : null;
+  if (status.status === "NOT_STARTED" || status.status === "COMPLETED" || status.status === "CANCELLED" || status.status === "DATA_UNAVAILABLE") {
+    return (
+      <div className="mt-4 rounded-xl border border-line bg-canvas/60 p-3 text-sm text-navy-900">
+        {status.status === "NOT_STARTED" && status.expectedDeparture ? (
+          <span className="flex items-center gap-2"><Timer className="size-4 text-amber-600" /> Departs {status.source.name} in <b className="tabular-nums">{formatLeft(status.expectedDeparture - now)}</b> ({formatTimeIST(status.expectedDeparture)})</span>
+        ) : status.status === "COMPLETED" ? (
+          <span>Reached {status.destination.name} at {formatTimeIST(status.expectedArrival)}.</span>
+        ) : status.status === "CANCELLED" ? (
+          <span>This run is cancelled.</span>
+        ) : (
+          <span>Live data is not available for this train.</span>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-4 grid gap-3 sm:grid-cols-3">
+      <div className="flex items-center gap-3 rounded-xl bg-navy-900 p-3 text-white">
+        <Gauge className="size-8 shrink-0 text-amber-400" />
+        <div>
+          <p className="text-[11px] uppercase tracking-wide text-white/70">{status.speedSource === "GPS" ? "Live speed" : "Average speed (timetable)"}</p>
+          <p className="text-2xl font-bold tabular-nums leading-tight">{halted ? "Halted" : speed !== null && speed !== undefined ? `${speed} km/h` : "—"}</p>
+          {halted && status.currentStationName && <p className="text-[11px] text-white/70">at {status.currentStationName}</p>}
+        </div>
+      </div>
+      <div className="flex items-center gap-3 rounded-xl border border-line bg-white p-3">
+        <MapPin className="size-7 shrink-0 text-royal-600" />
+        <div className="min-w-0">
+          <p className="text-[11px] uppercase tracking-wide text-muted">Next station</p>
+          <p className="truncate font-bold text-navy-900">{next ? `${next.name} (${next.code})` : "—"}</p>
+          {next && (
+            <p className="text-xs text-muted">
+              {etaLeft !== null && etaLeft > 0 ? <>in <b className="tabular-nums text-navy-900">{formatLeft(etaLeft)}</b> · </> : etaLeft !== null ? <>arriving now · </> : null}
+              {kmAway !== null ? `${kmAway} km` : ""}{next.eta ? ` · ${formatTimeIST(next.eta)}` : ""}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="flex items-center gap-3 rounded-xl border border-line bg-white p-3">
+        <Satellite className={`size-7 shrink-0 ${status.positionType === "GPS" ? "text-emerald-600" : "text-amber-500"}`} />
+        <div className="min-w-0">
+          <p className="text-[11px] uppercase tracking-wide text-muted">Position</p>
+          <p className="font-bold text-navy-900">{status.positionType === "GPS" ? "Live GPS from the train" : "Estimated from timetable"}</p>
+          <p className="text-xs text-muted">
+            {status.positionType === "GPS" && gpsAge !== null ? `Updated ${gpsAge}s ago${status.gps?.accuracyM ? ` · ±${status.gps.accuracyM} m` : ""}` : "Using the timetable and reported delays"}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The moving train between two stops in the timeline. */
+function BetweenRow({ status, km, from }: { status: TrainLiveStatus; km: number | null; from: { distanceKm: number; name: string } }) {
+  const next = status.stops.find((x) => x.code === status.nextStation!.code);
+  if (!next) return null;
+  const span = Math.max(0.1, next.distanceKm - from.distanceKm);
+  const f = km !== null ? Math.min(1, Math.max(0, (km - from.distanceKm) / span)) : 0;
+  return (
+    <div className="flex gap-3">
+      <div className="flex w-5 shrink-0 justify-center"><span className="w-0.5 bg-amber-400" /></div>
+      <div className="mb-4 flex-1 rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+          <Train className="size-3.5" /> On the way to {next.name}
+          {status.speedKmh ? <span className="font-normal">· {status.speedKmh} km/h</span> : null}
+        </p>
+        <div className="relative mt-2 h-1.5 rounded-full bg-amber-200">
+          <div className="absolute inset-y-0 left-0 rounded-full bg-amber-500 transition-all duration-1000" style={{ width: `${f * 100}%` }} />
+          <span className="absolute -top-1.5 grid size-4 -translate-x-1/2 place-items-center rounded-full bg-navy-900 text-[9px] transition-all duration-1000" style={{ left: `${f * 100}%` }} aria-hidden>🚆</span>
+        </div>
+        <p className="mt-1.5 text-[11px] text-amber-900">{Math.round((1 - f) * span * 10) / 10} km to go of {Math.round(span * 10) / 10} km</p>
+      </div>
+    </div>
+  );
+}
+
+function StatBox({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "late" | "ok" }) {
+  return (
+    <div className={`rounded-xl border p-3 ${tone === "late" ? "border-red-200 bg-red-50/60" : "border-line bg-canvas/60"}`}>
       <p className="text-xs text-muted">{label}</p>
-      <p className="mt-0.5 truncate text-sm font-bold text-navy-900">{value}</p>
+      <p className={`mt-0.5 truncate text-sm font-bold ${tone === "late" ? "text-red-700" : tone === "ok" ? "text-emerald-700" : "text-navy-900"}`}>{value}</p>
       {sub && <p className="truncate text-[11px] text-muted">{sub}</p>}
     </div>
   );

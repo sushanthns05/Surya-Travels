@@ -2,6 +2,8 @@
  * Operation registry. Each callable Cloud Function dispatches to one of these maps; every operation declares
  * its input schema, who may call it and its rate limit (see lib/dispatcher.ts).
  */
+import { loadTrain } from "./trains/service";
+import { TRAIN_DELAY_REASONS, BUS_DELAY_REASONS, type TrainDelayReason, type BusDelayReason } from "./shared";
 import { nearbyTrainStations } from "./trains/service";
 import * as live from "./realtime/tatkal";
 import * as tatkal from "./tatkal/service";
@@ -351,12 +353,23 @@ export const adminOps: OpMap = {
   }),
   manageSchedule: op({ schema: S.scheduleSchema, access: OPS, handler: (ctx, i) => admin.updateSchedule(ctx, i) }),
   reportTrainDelay: op({
-    schema: z.object({ trainId: docId, startDate: dateSchema, delayMinutes: z.number().int().min(0).max(1440), fromStation: stationCode, note: z.string().trim().max(200).optional().nullable() }),
+    schema: z.object({ trainId: docId, startDate: dateSchema, delayMinutes: z.number().int().min(0).max(1440), fromStation: stationCode, note: z.string().trim().max(200).optional().nullable(), reason: z.enum(Object.keys(TRAIN_DELAY_REASONS) as [TrainDelayReason, ...TrainDelayReason[]]).optional().nullable() }),
     access: OPS,
-    handler: (ctx, i) => reportTrainDelay(ctx, i),
+    handler: async (ctx, i) => {
+      const out = await reportTrainDelay(ctx, i);
+      // Open tracking pages get the new delay and its reason straight away.
+      void (async () => {
+        const { getTrainTrackingProvider, forgetTrainStatus } = await import("./tracking/train.provider");
+        const { emitTrainStatusUpdate } = await import("./tracking/socket.server");
+        const t = await loadTrain(i.trainId);
+        forgetTrainStatus(t.number);
+        emitTrainStatusUpdate(await getTrainTrackingProvider().getLiveStatus(t.number, i.startDate, Date.now()));
+      })().catch(() => undefined);
+      return out;
+    },
   }),
   reportBusDelay: op({
-    schema: z.object({ busId: docId, date: dateSchema, delayMinutes: z.number().int().min(0).max(1440), fromPointId: z.string().min(1).max(10), note: z.string().trim().max(200).optional().nullable() }),
+    schema: z.object({ busId: docId, date: dateSchema, delayMinutes: z.number().int().min(0).max(1440), fromPointId: z.string().min(1).max(10), note: z.string().trim().max(200).optional().nullable(), reason: z.enum(Object.keys(BUS_DELAY_REASONS) as [BusDelayReason, ...BusDelayReason[]]).optional().nullable() }),
     access: OPS,
     handler: (ctx, i) => reportBusDelay(ctx, i),
   }),
