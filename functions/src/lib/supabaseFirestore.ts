@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
 import { supabase } from "./supabase";
@@ -248,6 +249,15 @@ class SbDocRef {
     );
     if (error) throw new Error(`[supabase] set ${this.path}: ${error.message}`);
   }
+  /** Like Firestore: fails if the document already exists. */
+  async create(incoming: Dict): Promise<void> {
+    const nowMs = Date.now();
+    const next = mergeDocData({}, incoming, false, false, nowMs);
+    const { error } = await client()
+      .from(TABLE)
+      .insert({ collection: this.collectionPath, id: this.id, data: next, updated_at: new Date(nowMs).toISOString() });
+    if (error) throw new Error(error.code === "23505" ? `Document already exists: ${this.path}` : `[supabase] create ${this.path}: ${error.message}`);
+  }
   async update(patch: Dict): Promise<void> {
     const snap = await this.get();
     if (!snap.exists) throw new Error(`Document not found: ${this.path}`);
@@ -321,13 +331,21 @@ class SbQuery {
     };
   }
   async get(): Promise<{ empty: boolean; size: number; docs: SbDocSnapshot[] }> {
-    const { data, error } = await client()
-      .from(TABLE)
-      .select("id,data")
-      .eq("collection", this.collectionPath);
-    if (error) throw new Error(`[supabase] query ${this.collectionPath}: ${error.message}`);
-
-    let rows = (data ?? []) as Array<{ id: string; data: Dict }>;
+    // PostgREST returns at most 1,000 rows per request (the project's max-rows setting), so read in pages.
+    const PAGE = 1000;
+    let rows: Array<{ id: string; data: Dict }> = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await client()
+        .from(TABLE)
+        .select("id,data")
+        .eq("collection", this.collectionPath)
+        .order("id", { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) throw new Error(`[supabase] query ${this.collectionPath}: ${error.message}`);
+      const page = (data ?? []) as Array<{ id: string; data: Dict }>;
+      rows = rows.concat(page);
+      if (page.length < PAGE) break;
+    }
     for (const f of this.filters) {
       rows = rows.filter((r) => matchesFilter(r.data, f.field, f.op, f.value));
     }
@@ -371,6 +389,15 @@ class SbWriteBatch {
   }
 }
 
+const txContext = new AsyncLocalStorage<true>();
+let txQueue: Promise<unknown> = Promise.resolve();
+function serialized<T>(work: () => Promise<T>): Promise<T> {
+  if (txContext.getStore()) return work();
+  const run = txQueue.then(() => txContext.run(true, work));
+  txQueue = run.catch(() => undefined);
+  return run;
+}
+
 /** Minimal Firestore-compatible wrapper backed by Supabase Postgres (`public.app_documents`). */
 export function createSupabaseFirestore(): Firestore {
   const adapter = {
@@ -385,7 +412,16 @@ export function createSupabaseFirestore(): Firestore {
       if (refs.length === 0) return [];
       return Promise.all(refs.map((r) => r.get()));
     },
-    runTransaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+    runTransaction: <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => serialized(() => runTx(fn)),
+    settings: () => undefined,
+  };
+  /**
+   * Postgres via PostgREST has no Firestore-style transactions, so transactions on this server run one at a time
+   * (the API runs as a single instance): two customers can never be given the same berth or seat. A transaction
+   * started from inside another runs directly instead of waiting for itself.
+   */
+  const runTx = async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+    {
       const pending: Array<() => Promise<void>> = [];
       const tx = {
         get: (target: SbDocRef | SbQuery) => target.get(),
@@ -405,8 +441,7 @@ export function createSupabaseFirestore(): Firestore {
       const result = await fn(tx);
       for (const op of pending) await op();
       return result;
-    },
-    settings: () => undefined,
+    }
   };
   return adapter as unknown as Firestore;
 }
