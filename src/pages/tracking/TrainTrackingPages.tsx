@@ -533,8 +533,6 @@ export function TrainTrackingDetailPage() {
               const haltPassed = (h: NonNullable<typeof s.passThrough>[number]) =>
                 onThisStretch && livePos?.km != null ? h.distanceKm <= livePos.km : h.passed || Boolean(livePos && livePos.fromIndex > idx);
               const halts = s.passThrough ?? [];
-              const behind = halts.filter(haltPassed);
-              const ahead = halts.filter((h) => !haltPassed(h));
               return (
                 <div key={s.code} data-stop={s.code}>
                   <div className="flex">
@@ -551,7 +549,13 @@ export function TrainTrackingDetailPage() {
                     </div>
                     <div className="flex w-6 shrink-0 flex-col items-center">
                       <span className={`h-2.5 w-0.5 ${topRail}`} />
-                      <span className={`shrink-0 rounded-full ${dot}`} />
+                      {liveCurrent && livePos?.halted ? (
+                        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-navy-900 text-sm shadow-lg ring-[3px] ring-amber-300" aria-label="Train is here">
+                          🚆
+                        </span>
+                      ) : (
+                        <span className={`shrink-0 rounded-full ${dot}`} />
+                      )}
                       <span className={`w-0.5 flex-1 ${bottomRail}`} />
                     </div>
                     <div className={`min-w-0 flex-1 pl-1.5 ${isLast ? "pb-1" : "pb-3"}`}>
@@ -616,17 +620,11 @@ export function TrainTrackingDetailPage() {
                       )}
                     </div>
                   </div>
-                  {behind.map((h) => <PassThroughRow key={h.code} halt={h} passed />)}
-                  {onThisStretch && livePos && (
-                    <BetweenRow
-                      next={status.stops[idx + 1]!}
-                      km={livePos.km}
-                      from={s}
-                      speed={livePos.speed}
-                      halts={halts}
-                    />
+                  {onThisStretch && livePos ? (
+                    <LiveStretch from={s} next={status.stops[idx + 1]!} km={livePos.km} speed={livePos.speed} halts={halts} />
+                  ) : (
+                    halts.map((h) => <PassThroughRow key={h.code} halt={h} passed={haltPassed(h)} />)
                   )}
-                  {ahead.map((h) => <PassThroughRow key={h.code} halt={h} passed={false} />)}
                 </div>
               );
             })}
@@ -796,7 +794,11 @@ function PassThroughRow({ halt, passed }: { halt: NonNullable<TrainStationStatus
   );
 }
 
-function BetweenRow({
+/**
+ * The stretch the train is on now, drawn along the timeline's own line: the line fills up to the train, the train
+ * moves down it, and the halts it runs through sit on it at their distance.
+ */
+function LiveStretch({
   next,
   km,
   from,
@@ -813,50 +815,68 @@ function BetweenRow({
   const f = km !== null ? Math.min(1, Math.max(0, (km - from.distanceKm) / span)) : 0;
   const remaining = Math.round((1 - f) * span * 10) / 10;
   const eta = next.expectedArrival ?? next.scheduledArrival;
+  const H = Math.max(120, 70 + halts.length * 36);
+  const PAD = 14;
+  const y = (x: number) => PAD + x * (H - 2 * PAD);
+  const fracOf = (h: (typeof halts)[number]) => Math.min(1, Math.max(0, (h.distanceKm - from.distanceKm) / span));
+  // The train's label goes on the side away from a halt label that would sit right next to it.
+  const crowded = halts.some((h) => Math.abs(y(fracOf(h)) - y(f)) < 22);
   return (
-    <div className="flex">
-      <div className="w-[78px] shrink-0" />
-      <div className="flex w-6 shrink-0 justify-center">
-        <span className="w-0.5 bg-gradient-to-b from-emerald-400 to-amber-300" />
-      </div>
-      <div className="mb-3 ml-1.5 flex-1 rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50/60 px-3 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <p className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-amber-950">
-            <Train className="size-3.5 shrink-0 text-amber-600" />
-            <span className="truncate">To {next.name}</span>
+    <div className="flex" style={{ height: H }}>
+      <div className="relative w-[78px] shrink-0">
+        {halts.map((h) => (
+          <p key={h.code} className="absolute right-2 -translate-y-1/2 whitespace-nowrap text-[11px] tabular-nums text-slate-400" style={{ top: y(fracOf(h)) }}>
+            {formatTimeIST(h.expectedPass ?? h.scheduledPass)}
           </p>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {speed ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-navy-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white">
-                <Gauge className="size-2.5 text-amber-400" /> {speed} km/h
-              </span>
-            ) : null}
-          </div>
-        </div>
-        <div className="relative mb-1 mt-3 h-1.5 rounded-full bg-amber-200/70">
-          <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-1000" style={{ width: `${f * 100}%` }} />
-          {halts.map((h) => {
-            const hf = Math.min(1, Math.max(0, (h.distanceKm - from.distanceKm) / span));
-            return (
-              <span
-                key={h.code}
-                title={`${h.name}: passes through, no stop`}
-                className={`absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border-[1.5px] ${hf <= f ? "border-orange-600 bg-orange-100" : "border-amber-500 bg-white"}`}
-                style={{ left: `${hf * 100}%` }}
-              />
-            );
-          })}
-          <span
-            className="absolute top-1/2 grid size-5 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-navy-900 text-[10px] shadow ring-2 ring-white transition-all duration-1000"
-            style={{ left: `${f * 100}%` }}
-            aria-hidden
-          >
-            🚆
+        ))}
+      </div>
+      <div className="relative w-6 shrink-0">
+        <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-slate-200" />
+        <span
+          className="absolute left-1/2 top-0 w-1 -translate-x-1/2 rounded-full bg-gradient-to-b from-emerald-400 to-amber-400 transition-[height] duration-1000 ease-linear"
+          style={{ height: y(f) }}
+        />
+        {halts.map((h) => {
+          const passed = fracOf(h) <= f;
+          return (
+            <span
+              key={h.code}
+              className={`absolute left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border-[1.5px] bg-white ${passed ? "border-emerald-500" : "border-slate-300"}`}
+              style={{ top: y(fracOf(h)) }}
+            />
+          );
+        })}
+        <span
+          className="absolute left-1/2 z-10 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-navy-900 text-sm shadow-lg ring-[3px] ring-amber-300 transition-[top] duration-1000 ease-linear"
+          style={{ top: y(f) }}
+          aria-label={`Train, ${remaining} km before ${next.name}`}
+        >
+          <span className="absolute inset-0 animate-ping rounded-full bg-amber-300/40 motion-reduce:animate-none" aria-hidden />
+          <span aria-hidden>🚆</span>
+        </span>
+      </div>
+      <div className="relative min-w-0 flex-1 pl-1.5">
+        {halts.map((h) => {
+          const passed = fracOf(h) <= f;
+          return (
+            <div key={h.code} className="absolute inset-x-0 flex -translate-y-1/2 items-center gap-2 pl-2.5" style={{ top: y(fracOf(h)) }}>
+              <p className={`truncate text-xs ${passed ? "text-slate-400" : "text-slate-600"}`}>{h.name}</p>
+              <span className="shrink-0 text-[10px] text-slate-400">{h.distanceKm} km</span>
+              <span className="ml-auto shrink-0 rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-500">{passed ? "Passed, no stop" : "No stop"}</span>
+            </div>
+          );
+        })}
+        <div
+          className={`absolute z-10 flex -translate-y-1/2 items-center gap-1.5 transition-[top] duration-1000 ease-linear ${crowded ? "right-0" : "left-2.5"}`}
+          style={{ top: y(f) }}
+        >
+          <span className="inline-flex items-center gap-1 rounded-full bg-navy-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white shadow">
+            <Gauge className="size-2.5 text-amber-400" /> {speed ?? 0} km/h
           </span>
-        </div>
-        <div className="mt-2 flex items-center justify-between text-[11px] text-amber-900/80">
-          <span className="tabular-nums">{remaining} km to go</span>
-          {eta ? <span className="tabular-nums">Arrives {formatTimeIST(eta)}</span> : null}
+          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium tabular-nums text-amber-900 ring-1 ring-amber-200">
+            {remaining} km to {next.name}
+            {eta ? ` · ${formatTimeIST(eta)}` : ""}
+          </span>
         </div>
       </div>
     </div>
