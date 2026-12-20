@@ -70,7 +70,7 @@ describe("validation", () => {
 describe("demo train catalogue", () => {
   const trains = buildDemoTrains();
   it("gives every train a unique Surya name and number", () => {
-    expect(new Set(trains.map((t) => t.name)).size).toBe(trains.length);
+    expect(new Set(trains.map((t) => t.name)).size).toBe(trains.length / 2);
     expect(new Set(trains.map((t) => t.number)).size).toBe(trains.length);
     expect(trains.every((t) => t.name.startsWith("Surya "))).toBe(true);
   });

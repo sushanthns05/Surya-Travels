@@ -432,7 +432,7 @@ const paced = (specs: StopSpec[], pace: number): StopSpec[] => {
 export function buildDemoTrains(serviceStartDate: string | null = null): Train[] {
   const trains: Train[] = [];
   for (const corridor of ALL_CORRIDORS) {
-    corridor.services.forEach(([name, returnName, type, start, returnStart, classes, pace], s) => {
+    corridor.services.forEach(([name, _returnName, type, start, returnStart, classes, pace], s) => {
       const out = paced(corridor.stops, pace);
       for (const dir of [0, 1] as const) {
         const number = trainNumber(corridor.cc, s, dir);
@@ -440,7 +440,7 @@ export function buildDemoTrains(serviceStartDate: string | null = null): Train[]
         trains.push({
           id: `st-${number}`,
           number,
-          name: dir === 0 ? name : returnName,
+          name,
           type,
           stops,
           stationCodes: stops.map((x) => x.code),
