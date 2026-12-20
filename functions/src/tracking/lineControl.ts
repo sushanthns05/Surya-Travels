@@ -3,28 +3,28 @@
  * built from the timetable plus the delays reported by operations, with runs that are cancelled left out. The
  * plan says where each train waits for another (crossing, precedence, following) — see shared/lineControl.ts.
  *
- * It is rebuilt in the background at most once a minute, and straight away when operations report a delay,
- * cancel a run or change a section's tracks. Building it takes about a second for the whole network.
+ * It is rebuilt in the background at most every few minutes, and straight away when operations report a delay,
+ * cancel a run or change a section's tracks. Building it takes several seconds of CPU for the whole network, so
+ * it runs in a worker thread (planWorker.ts): the server keeps answering requests while it works.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { FieldValue } from "firebase-admin/firestore";
 import { catalog, onInvalidate } from "../lib/catalogCache";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { writeAuditAsync } from "../lib/audit";
 import type { CallContext } from "../lib/context";
+import { computePlan, type PlanInput, type PlanOutput, type SectionInfo } from "./planCompute";
 import {
   addDays,
-  buildRunStops,
   getStation,
   HOLD_LABELS,
-  planLine,
   runsOn,
   sectionKey,
-  autoTracks,
-  sectionLoads,
   todayIST,
   type LinePlanResult,
-  type PlanRun,
   type RunPlan,
   type Tracks,
   type Train,
@@ -32,20 +32,45 @@ import {
 
 const WINDOW_BACK = 3;
 const WINDOW_AHEAD = 4;
-const MAX_AGE_MS = 60_000;
-const MIN_REBUILD_GAP_MS = 10_000;
+const MAX_AGE_MS = 5 * 60_000;
+const MIN_REBUILD_GAP_MS = 30_000;
 
-export interface SectionInfo {
-  key: string;
-  a: string;
-  b: string;
-  /** Trains a day using it, both directions together (averaged over the week). */
-  trainsPerDay: number;
-  /** Minutes a day a single track would be occupied. */
-  busyMinutes: number;
-  autoTracks: Tracks;
-  tracks: Tracks;
-  source: "auto" | "admin";
+export type { SectionInfo };
+
+// ── Worker thread ────────────────────────────────────────────────────────────────────────────────────────────
+let worker: Worker | null = null;
+let nextId = 1;
+const pending = new Map<number, { resolve: (r: PlanOutput) => void; reject: (e: Error) => void }>();
+
+function failAll(err: Error): void {
+  for (const p of pending.values()) p.reject(err);
+  pending.clear();
+  worker = null;
+}
+
+/** Runs computePlan in the worker thread when the compiled worker is there (production), else inline (tests). */
+function computeOffThread(input: PlanInput): Promise<PlanOutput> {
+  const file = join(__dirname, "planWorker.js");
+  if (process.env.LINE_PLAN_INLINE === "1" || !existsSync(file)) return Promise.resolve().then(() => computePlan(input));
+  if (!worker) {
+    const w = new Worker(file);
+    w.unref();
+    w.on("message", (m: { id: number; ok: boolean; result?: PlanOutput; error?: string }) => {
+      const p = pending.get(m.id);
+      if (!p) return;
+      pending.delete(m.id);
+      if (m.ok) p.resolve(m.result!);
+      else p.reject(new Error(m.error ?? "Line plan failed"));
+    });
+    w.on("error", (e) => failAll(e instanceof Error ? e : new Error(String(e))));
+    w.on("exit", () => failAll(new Error("Line plan worker stopped")));
+    worker = w;
+  }
+  const id = nextId++;
+  return new Promise<PlanOutput>((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    worker!.postMessage({ id, input });
+  });
 }
 
 export interface LinePlan extends LinePlanResult {
@@ -66,44 +91,24 @@ async function buildPlan(now: number, centre?: string): Promise<LinePlan> {
     db().collection("schedules").where("cancelled", "==", true).get().catch(() => null),
     db().collection("lineSections").get().catch(() => null),
   ]);
-  const delays = new Map<string, { minutes: number; fromStation: string }>();
+  const delays: PlanInput["delays"] = [];
   for (const d of delaySnap?.docs ?? []) {
     const v = d.data() as { trainId?: string; startDate?: string; delayMinutes?: number; fromStation?: string };
-    if (v.trainId && v.startDate && v.startDate <= to && (v.delayMinutes ?? 0) > 0) delays.set(`${v.trainId}_${v.startDate}`, { minutes: v.delayMinutes!, fromStation: v.fromStation ?? "" });
+    if (v.trainId && v.startDate && v.startDate <= to && (v.delayMinutes ?? 0) > 0) delays.push([`${v.trainId}_${v.startDate}`, { minutes: v.delayMinutes!, fromStation: v.fromStation ?? "" }]);
   }
-  const cancelled = new Set<string>();
+  const cancelled: string[] = [];
   for (const d of cancelSnap?.docs ?? []) {
     const v = d.data() as { mode?: string; entityId?: string; date?: string };
-    if (v.mode === "train" && v.entityId && v.date) cancelled.add(`${v.entityId}_${v.date}`);
+    if (v.mode === "train" && v.entityId && v.date) cancelled.push(`${v.entityId}_${v.date}`);
   }
-  const overrides = new Map<string, Tracks>();
+  const overrides: [string, Tracks][] = [];
   for (const d of overrideSnap?.docs ?? []) {
     const v = d.data() as { tracks?: number };
-    if (v.tracks === 1 || v.tracks === 2 || v.tracks === 4) overrides.set(d.id, v.tracks);
+    if (v.tracks === 1 || v.tracks === 2 || v.tracks === 4) overrides.push([d.id, v.tracks]);
   }
 
-  const sections = new Map<string, SectionInfo>();
-  for (const [key, v] of sectionLoads(trains)) {
-    const auto = autoTracks(v.trainsPerDay, v.busyMinutes);
-    const o = overrides.get(key);
-    sections.set(key, { key, a: v.a, b: v.b, trainsPerDay: Math.round(v.trainsPerDay * 10) / 10, busyMinutes: Math.round(v.busyMinutes), autoTracks: auto, tracks: o ?? auto, source: o ? "admin" : "auto" });
-  }
-
-  const runs: PlanRun[] = [];
-  for (let date = from; date <= to; date = addDays(date, 1)) {
-    for (const t of trains) {
-      if (!runsOn(t, date)) continue;
-      const key = `${t.id}_${date}`;
-      if (cancelled.has(key)) continue;
-      const d = delays.get(key);
-      const named = t.stops.map((s) => ({ ...s, name: s.code, city: "" }));
-      const fromIdx = d ? Math.max(0, t.stops.findIndex((s) => s.code === d.fromStation)) : 0;
-      const rs = buildRunStops(date, named, d?.minutes ?? 0, fromIdx);
-      runs.push({ key, trainId: t.id, number: t.number, name: t.name, type: t.type, startDate: date, stops: rs.map((s) => ({ code: s.code, km: s.distanceKm, arr: s.expArr, dep: s.expDep })) });
-    }
-  }
-  const result = planLine(runs, { tracksOf: (a, b) => sections.get(sectionKey(a, b))?.tracks ?? 2, fixedOrigins: true });
-  return { ...result, builtAt: Date.now(), from, to, sections };
+  const result = await computeOffThread({ trains, from, to, delays, cancelled, overrides });
+  return { ...result, builtAt: Date.now(), from, to };
 }
 
 let current: LinePlan | null = null;

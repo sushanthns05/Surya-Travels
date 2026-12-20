@@ -1,0 +1,75 @@
+/**
+ * The CPU-heavy part of building the line plan: turning every train run in the window into planned stops and
+ * running line control over them. Pure (no database), so it can run in a worker thread and keep the server
+ * free to answer requests while it works — see planWorker.ts and lineControl.ts.
+ */
+import {
+  addDays,
+  autoTracks,
+  buildRunStops,
+  planLine,
+  runsOn,
+  sectionKey,
+  sectionLoads,
+  type LinePlanResult,
+  type PlanRun,
+  type Tracks,
+  type Train,
+} from "../shared";
+
+export interface SectionInfo {
+  key: string;
+  a: string;
+  b: string;
+  /** Trains a day using it, both directions together (averaged over the week). */
+  trainsPerDay: number;
+  /** Minutes a day a single track would be occupied. */
+  busyMinutes: number;
+  autoTracks: Tracks;
+  tracks: Tracks;
+  source: "auto" | "admin";
+}
+
+export interface PlanInput {
+  trains: Train[];
+  from: string;
+  to: string;
+  /** `${trainId}_${startDate}` → reported delay. */
+  delays: [string, { minutes: number; fromStation: string }][];
+  /** `${trainId}_${startDate}` of cancelled runs. */
+  cancelled: string[];
+  /** Section key → tracks set by an admin. */
+  overrides: [string, Tracks][];
+}
+
+export type PlanOutput = LinePlanResult & { sections: Map<string, SectionInfo> };
+
+export function computePlan(input: PlanInput): PlanOutput {
+  const { trains, from, to } = input;
+  const delays = new Map(input.delays);
+  const cancelled = new Set(input.cancelled);
+  const overrides = new Map(input.overrides);
+
+  const sections = new Map<string, SectionInfo>();
+  for (const [key, v] of sectionLoads(trains)) {
+    const auto = autoTracks(v.trainsPerDay, v.busyMinutes);
+    const o = overrides.get(key);
+    sections.set(key, { key, a: v.a, b: v.b, trainsPerDay: Math.round(v.trainsPerDay * 10) / 10, busyMinutes: Math.round(v.busyMinutes), autoTracks: auto, tracks: o ?? auto, source: o ? "admin" : "auto" });
+  }
+
+  const runs: PlanRun[] = [];
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    for (const t of trains) {
+      if (!runsOn(t, date)) continue;
+      const key = `${t.id}_${date}`;
+      if (cancelled.has(key)) continue;
+      const d = delays.get(key);
+      const named = t.stops.map((s) => ({ ...s, name: s.code, city: "" }));
+      const fromIdx = d ? Math.max(0, t.stops.findIndex((s) => s.code === d.fromStation)) : 0;
+      const rs = buildRunStops(date, named, d?.minutes ?? 0, fromIdx);
+      runs.push({ key, trainId: t.id, number: t.number, name: t.name, type: t.type, startDate: date, stops: rs.map((s) => ({ code: s.code, km: s.distanceKm, arr: s.expArr, dep: s.expDep })) });
+    }
+  }
+  const result = planLine(runs, { tracksOf: (a, b) => sections.get(sectionKey(a, b))?.tracks ?? 2, fixedOrigins: true });
+  return { ...result, sections };
+}
