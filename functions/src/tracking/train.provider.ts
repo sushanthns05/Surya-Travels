@@ -1,5 +1,5 @@
 import { db } from "../lib/firebase";
-import { catalog } from "../lib/catalogCache";
+import { catalog, onInvalidate } from "../lib/catalogCache";
 import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, runsOn, todayIST, type Train } from "../shared";
 import { findTrains, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
@@ -54,6 +54,7 @@ function buildPolyline(train: Train): [number, number][] {
 
 /** In-memory cache shared across all users watching the same train. */
 const statusCache = new Map<string, { at: number; value: TrainLiveStatus }>();
+onInvalidate(() => statusCache.clear());
 const CACHE_TTL_MS = 25_000;
 
 export class TimetableTrainTrackingProvider implements TrainTrackingProvider {

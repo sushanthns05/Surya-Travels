@@ -56,6 +56,7 @@ export async function catalog<T>(kind: Kind, now = Date.now()): Promise<(T & { i
 /** Call after trains or buses change: reloads this server's copy now and tells other servers. */
 export async function catalogChanged(...kinds: Kind[]): Promise<void> {
   for (const k of kinds) delete cache[k];
+  invalidateCaches();
   versions = null;
   await db()
     .collection("meta")
@@ -63,9 +64,24 @@ export async function catalogChanged(...kinds: Kind[]): Promise<void> {
     .set(Object.fromEntries([...kinds.map((k) => [k, FieldValue.increment(1)]), ["updatedAt", FieldValue.serverTimestamp()]]), { merge: true });
 }
 
+const resetters = new Set<() => void>();
+/** Registers a short-lived cache to be emptied by invalidateCaches(). */
+export function onInvalidate(reset: () => void): void {
+  resetters.add(reset);
+}
+/**
+ * Empties every short-lived cache (search results, live activity, running status), so a change an admin just
+ * saved, or a booking just made, shows on the website at once. The train/bus catalogue is refreshed separately
+ * by catalogChanged() when trains or buses themselves change.
+ */
+export function invalidateCaches(): void {
+  for (const r of resetters) r();
+}
+
 /** Short-lived memo for computed results (e.g. search results), keyed by a string. */
 export function memo<T>(ttlMs: number, max = 500) {
   const m = new Map<string, { at: number; value: Promise<T> }>();
+  onInvalidate(() => m.clear());
   return (key: string, compute: () => Promise<T>, now = Date.now()): Promise<T> => {
     const hit = m.get(key);
     const ttl = process.env.SEARCH_CACHE_MS !== undefined ? Number(process.env.SEARCH_CACHE_MS) : ttlMs;

@@ -1,4 +1,5 @@
 import http from "node:http";
+import { invalidateCaches } from "./lib/catalogCache";
 import { adminAuth, ROLE_CLAIM, BLOCK_CLAIM } from "./lib/firebase";
 import { dispatch, type OpMap } from "./lib/dispatcher";
 import { toHttpsError } from "./lib/errors";
@@ -160,6 +161,7 @@ const server = http.createServer(async (req, res) => {
       const rawBody = await readRawBody(req);
       const sig = req.headers["x-razorpay-signature"];
       const out = await handleRazorpayWebhook(rawBody, typeof sig === "string" ? sig : undefined);
+      invalidateCaches();
       res.statusCode = out.status;
       res.end(out.message);
     } catch (e) {
@@ -179,6 +181,7 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const result = { ...(await expireStaleBookings()), ...(await prepareDueCharts()) };
+      invalidateCaches();
       sendJson(res, 200, { data: result });
     } catch (e) {
       console.error("Expiry job failed", e instanceof Error ? e.message : String(e));
@@ -236,6 +239,7 @@ setInterval(() => {
   if (upkeepRunning) return;
   upkeepRunning = true;
   Promise.all([expireStaleBookings(), prepareDueCharts()])
+    .then(() => invalidateCaches())
     .catch((e) => console.error("Upkeep failed", e instanceof Error ? e.message : String(e)))
     .finally(() => (upkeepRunning = false));
 }, UPKEEP_MS).unref();

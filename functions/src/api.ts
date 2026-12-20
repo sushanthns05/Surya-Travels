@@ -33,7 +33,7 @@ import * as S from "./admin/schemas";
 import { seedDemoCatalog } from "./admin/seed";
 import { writeAuditAsync } from "./lib/audit";
 import { getLiveActivity } from "./stats/activity";
-import { catalogChanged } from "./lib/catalogCache";
+import { catalogChanged, invalidateCaches } from "./lib/catalogCache";
 import * as data from "./data/service";
 import { deliverChartStatus, deliverRunChart, deliverTicket, deliverySetup } from "./notifications/messages";
 import { findTrainByNumber, getTrainChart, updateTrainPassenger } from "./trains/chart";
@@ -454,3 +454,20 @@ export const adminOps: OpMap = {
     },
   }),
 };
+
+// Every change made through the API (admin edits, bookings, payments, cancellations) empties the short-lived
+// caches straight after it succeeds, so the website shows it at once. Read-only operations leave them alone.
+const READ_ONLY = /^(get|list|find|verify|quote|validate|check|lookup|deliverySetup|counterQuote|adminQuote)/;
+for (const ops of [customerOps, paymentOps, adminOps]) {
+  for (const [name, def] of Object.entries(ops)) {
+    if (READ_ONLY.test(name)) continue;
+    const run = def.handler;
+    def.handler = async (ctx, input) => {
+      try {
+        return await run(ctx, input);
+      } finally {
+        invalidateCaches();
+      }
+    };
+  }
+}

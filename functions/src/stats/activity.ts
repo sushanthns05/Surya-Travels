@@ -2,6 +2,7 @@
  * Live booking activity shown on the home page. Built only from real confirmed bookings and holds no personal
  * data: just the route, the train or operator, how many travellers and when.
  */
+import { onInvalidate } from "../lib/catalogCache";
 import { FieldValue } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { db } from "../lib/firebase";
@@ -28,6 +29,7 @@ export async function recordBookingActivity(item: ActivityItem): Promise<void> {
 }
 
 let cache: { at: number; value: { today: { bookings: number; travellers: number }; recent: ActivityItem[] } } | null = null;
+onInvalidate(() => (cache = null));
 
 /** Today's confirmed bookings and the latest few from the last 24 hours. Cached for 30 s. */
 export async function getLiveActivity(now = Date.now()) {

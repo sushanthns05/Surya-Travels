@@ -696,3 +696,34 @@ describe("Website data through the API", () => {
     await expectCode(write(ctx("u-data"), "add", ["refunds"], { amountPaise: 1 }), "permission-denied");
   });
 });
+
+describe("Admin changes show on the website at once", () => {
+  it("search reflects admin edits immediately even with the search cache on", async () => {
+    process.env.SEARCH_CACHE_MS = "600000"; // as in production: results are normally shared for a while
+    try {
+      const date = addDays(DATE, 11);
+      const search = async () => (await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date })).results;
+      const first = await search();
+      const t = first[0]!;
+      const ops = ctx("ops-live", "ops_admin");
+
+      // Switching a train off removes it from search straight away; switching it on brings it back.
+      await call(adminOps, ops, "setEntityActive", { collection: "trains", id: t.trainId, active: false });
+      expect((await search()).some((r) => r.trainId === t.trainId)).toBe(false);
+      await call(adminOps, ops, "setEntityActive", { collection: "trains", id: t.trainId, active: true });
+      expect((await search()).some((r) => r.trainId === t.trainId)).toBe(true);
+
+      // Closing booking for a run, and blocking berths, show in availability at once.
+      await call(adminOps, ops, "manageSchedule", { mode: "train", entityId: t.trainId, date: t.startDate, bookingOpen: false });
+      expect((await search()).find((r) => r.trainId === t.trainId)!.classes.every((c) => c.status === "BOOKING_CLOSED")).toBe(true);
+      await call(adminOps, ops, "manageSchedule", { mode: "train", entityId: t.trainId, date: t.startDate, bookingOpen: true });
+      const cls = t.classes[0]!;
+      const before = (await search()).find((r) => r.trainId === t.trainId)!.classes.find((c) => c.classCode === cls.classCode)!;
+      await call(adminOps, ops, "setBlockedBerths", { trainId: t.trainId, classCode: cls.classCode, fromDate: t.startDate, toDate: t.startDate, blocked: 5, reason: "Live check" });
+      const after = (await search()).find((r) => r.trainId === t.trainId)!.classes.find((c) => c.classCode === cls.classCode)!;
+      expect(after.count).toBe((before.count ?? 0) - 5);
+    } finally {
+      process.env.SEARCH_CACHE_MS = "0";
+    }
+  });
+});

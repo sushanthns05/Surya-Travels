@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { ArrowLeftRight, Bus, CalendarDays, MapPin, Search, Train, Users } from "lucide-react";
 import { clsx } from "clsx";
 import { Autocomplete, type Option } from "./Autocomplete";
+import { loadCustomStations } from "@/services/stations";
 import { Button } from "@/components/common/ui";
 import {
   addDays,
@@ -17,7 +18,8 @@ import {
 
 export type SearchMode = "train" | "bus";
 
-const stationOptions = (q: string): Option[] => searchStations(q, 10).map((s) => ({ value: s.code, label: s.name, sublabel: `${s.city}, ${s.state}`, badge: s.code }));
+// Typing also refreshes admin-added stations (at most every 2 minutes), so new stations appear in open tabs.
+const stationOptions = (q: string): Option[] => (void loadCustomStations(), searchStations(q, 10)).map((s) => ({ value: s.code, label: s.name, sublabel: `${s.city}, ${s.state}`, badge: s.code }));
 const stationDisplay = (code: string) => {
   const s = getStation(code);
   return s ? `${s.name} (${s.code})` : code;
