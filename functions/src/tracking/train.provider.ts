@@ -292,11 +292,12 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       }
     }
 
-    // How late (positive) or early (negative) the train is at each stop, including waits for other trains.
+    // Top-level delay reflects only what has ALREADY happened at the current/last station —
+    // never inflate current delay with future planned holds the train hasn't reached yet.
     const lateAt = (x: RunStop | undefined) => (x ? Math.round(((x.expArr ?? x.expDep ?? 0) - (x.schArr ?? x.schDep ?? 0)) / 60_000) : 0);
-    if (runs && !cancelled && state.phase !== "COMPLETED") {
-      const nextLate = lateAt(runStops[state.nextIndex >= 0 ? state.nextIndex : runStops.length - 1]);
-      if (nextLate !== 0 || delayMinutes === 0) delayMinutes = nextLate;
+    if (runs && !cancelled && state.phase !== "COMPLETED" && state.lastIndex >= 0) {
+      const currentLate = lateAt(runStops[state.lastIndex]);
+      if (currentLate !== 0 || delayMinutes === 0) delayMinutes = currentLate;
     }
 
     let liveStatus: TrainLiveRunStatus = "NOT_STARTED";
