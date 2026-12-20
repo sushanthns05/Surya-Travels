@@ -6,6 +6,7 @@ import { NETWORK_CORRIDORS, TRUNK_CORRIDORS } from "./networkCorridors";
 import { buildCityLinks, LINK_CC_BASE } from "./cityLinks";
 import {
   getLayout,
+  getStation,
   minutesToTime,
   timeToMinutes,
   type Bus,
@@ -494,9 +495,44 @@ const LOCAL_CORRIDORS: Corridor[] = [
     ["Surya Mysuru–Hassan Local 5", "Surya Mysuru–Hassan Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
     ["Surya Mysuru–Hassan Local 6", "Surya Mysuru–Hassan Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
   ] },
+  // Bengaluru–Hassan Local via Kunigal and Channarayapatna (the Bengaluru–Karwar line via Kunigal).
+  { cc: 58, stops: [["SBC", 0, 0], ["YPR", 6, 8], ["NMGA", 30, 42], ["SLRU", 50, 70], ["KNGL", 73, 102], ["YDR", 95, 133], ["SBGL", 130, 182], ["CNPT", 147, 206], ["SNGM", 165, 231], ["HAS", 183, 256]], services: [
+    ["Surya Bengaluru–Hassan Local 1", "Surya Bengaluru–Hassan Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
+    ["Surya Bengaluru–Hassan Local 2", "Surya Bengaluru–Hassan Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
+    ["Surya Bengaluru–Hassan Local 3", "Surya Bengaluru–Hassan Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Hassan Local 4", "Surya Bengaluru–Hassan Local 4", "Local", "13:30", "14:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Hassan Local 5", "Surya Bengaluru–Hassan Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Hassan Local 6", "Surya Bengaluru–Hassan Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
+  ] },
 ];
 
 const ALL_CORRIDORS = [...BASE_CORRIDORS, ...LINK_CORRIDORS, ...LOCAL_CORRIDORS];
+
+const haltsCache = new Map<string, { code: string; fraction: number }[]>();
+/**
+ * The halts (substations) a train runs through between two of its consecutive stops a → b, in running order,
+ * each with where it lies on that stretch (0 at a, 1 at b). Empty when the stretch has none, and always empty
+ * for a Local train, which stops at every halt.
+ */
+export function haltsBetween(a: string, b: string): { code: string; fraction: number }[] {
+  const key = `${a}>${b}`;
+  let out = haltsCache.get(key);
+  if (out) return out;
+  const found = new Map<string, number>();
+  for (const c of LOCAL_CORRIDORS) {
+    const i = c.stops.findIndex((s) => s[0] === a);
+    const j = c.stops.findIndex((s) => s[0] === b);
+    if (i < 0 || j < 0 || i === j) continue;
+    const ka = c.stops[i]![1];
+    const kb = c.stops[j]![1];
+    for (const s of c.stops.slice(Math.min(i, j) + 1, Math.max(i, j))) {
+      if (getStation(s[0])?.halt) found.set(s[0], (s[1] - ka) / (kb - ka));
+    }
+  }
+  out = [...found].map(([code, fraction]) => ({ code, fraction })).sort((x, y) => x.fraction - y.fraction);
+  haltsCache.set(key, out);
+  return out;
+}
 
 /** Main corridors use 9CCxx; branch lines (cc ≥ 100) use 8xxx1–8xxx0 and link lines (cc ≥ 2000) 7xxx1–7xxx0, ten numbers per line. */
 const trainNumber = (cc: number, s: number, dir: 0 | 1) =>

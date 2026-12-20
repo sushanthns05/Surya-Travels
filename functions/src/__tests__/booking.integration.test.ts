@@ -788,6 +788,25 @@ describe("Delay reasons", () => {
   });
 });
 
+describe("Substations on tracking", () => {
+  it("lists the halts an Express runs through, and none for a Local that stops at them", async () => {
+    Object.assign(process.env, { TRAIN_TRACKING_PROVIDER: "timetable", ALLOW_TIMETABLE_ESTIMATES: "true" });
+    const { getTrainTrackingProvider } = await import("../tracking/train.provider");
+    const date = addDays(DATE, 4);
+    // 90101 runs KSR Bengaluru – Kengeri – Mandya – Mysuru without stopping at the halts in between.
+    const live = await getTrainTrackingProvider().getLiveStatus("90101", date, Date.now());
+    const kgi = live.stops.find((x) => x.code === "KGI")!;
+    expect(kgi.passThrough!.map((h) => h.code)).toEqual(["HJL", "BID", "MAD"]);
+    const bid = kgi.passThrough![1]!;
+    expect(bid.passed).toBe(false);
+    expect(bid.expectedPass!).toBeGreaterThan(kgi.expectedDeparture!);
+    expect(live.stops.some((x) => x.code === "BID")).toBe(false);
+    const local = await getTrainTrackingProvider().getLiveStatus("95001", date, Date.now());
+    expect(local.stops.some((x) => x.code === "BID")).toBe(true);
+    expect(local.stops.every((x) => (x.passThrough ?? []).length === 0)).toBe(true);
+  });
+});
+
 describe("Train search by station", () => {
   it("lists only trains that stop at the stations searched, and offers nearby stations when there are none", async () => {
     const date = addDays(DATE, 3);

@@ -15,6 +15,7 @@ import {
   todayDateInput,
   trackingApi,
   type TrainLiveStatus,
+  type TrainStationStatus,
   type TrainSearchSuggestion,
 } from "@/services/tracking";
 
@@ -595,6 +596,7 @@ export function TrainTrackingDetailPage() {
                   {livePos && !livePos.halted && livePos.fromIndex === idx && livePos.nextIndex === idx + 1 && (
                     <BetweenRow next={status.stops[idx + 1]!} km={livePos.km} from={s} speed={livePos.speed} />
                   )}
+                  {s.passThrough?.map((h) => <PassThroughRow key={h.code} halt={h} />)}
                 </div>
               );
             })}
@@ -739,6 +741,31 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
 }
 
 /** The moving train between two stops in the timeline. */
+/** A halt (substation) the train runs through without stopping: only Surya Local trains stop there. */
+function PassThroughRow({ halt }: { halt: NonNullable<TrainStationStatus["passThrough"]>[number] }) {
+  const t = halt.expectedPass ?? halt.scheduledPass;
+  return (
+    <div className="flex gap-3">
+      <div className="flex w-5 shrink-0 flex-col items-center">
+        <span className={`w-0.5 flex-1 ${halt.passed ? "bg-emerald-300" : "bg-slate-200"}`} />
+        <span className={`my-0.5 size-2.5 rounded-full border-2 bg-white ${halt.passed ? "border-emerald-400" : "border-slate-300"}`} aria-hidden />
+        <span className={`w-0.5 flex-1 ${halt.passed ? "bg-emerald-300" : "bg-slate-200"}`} />
+      </div>
+      <div className="flex flex-1 items-center justify-between gap-2 py-1.5 text-xs">
+        <div className="min-w-0">
+          <p className={`truncate font-medium ${halt.passed ? "text-slate-500" : "text-slate-700"}`}>
+            {halt.name} <span className="font-normal text-slate-400">({halt.code})</span>
+          </p>
+          <p className="text-[11px] text-slate-400">Passes through, no stop · Surya Local trains only · {halt.distanceKm} km</p>
+        </div>
+        <span className={`shrink-0 tabular-nums ${halt.passed ? "text-emerald-700" : "text-slate-500"}`}>
+          {halt.passed ? "Passed" : "Passes"} ~{formatTimeIST(t)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function BetweenRow({ next, km, from, speed }: { next: { distanceKm: number; name: string }; km: number | null; from: { distanceKm: number; name: string }; speed: number | null }) {
   const span = Math.max(0.1, next.distanceKm - from.distanceKm);
   const f = km !== null ? Math.min(1, Math.max(0, (km - from.distanceKm) / span)) : 0;

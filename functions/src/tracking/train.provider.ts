@@ -6,6 +6,7 @@ import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tr
 import { scheduleId } from "../trains/service";
 import { getStationCoords, interpolatePoint } from "./geo";
 import { getDemoDelayForRun } from "./demoDelays";
+import { haltsBetween } from "../catalog/demoCatalog";
 import { MAX_USABLE_ACCURACY_M, projectOnRoute, readTrainFix, TRAIN_GPS_FRESH_MS } from "./train.gps";
 import type { DataMode, TrainLiveRunStatus, TrainLiveStatus, TrainPositionType, TrainStationStatus } from "./types";
 
@@ -430,6 +431,36 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           : holdReason() ?? { code: null, label: null, note: reported.note, reportedAt: reported.at, fromStation: null, fromName: null }
         : null;
 
+    // Halts this train runs through (only Local trains stop at them): placed on the stretch by distance, with a
+    // passing time worked out from the times at the stops either side.
+    const passThroughAfter = (idx: number): NonNullable<TrainStationStatus["passThrough"]> => {
+      const a = runStops[idx];
+      const b = runStops[idx + 1];
+      if (!a || !b) return [];
+      const at = (x: number | null, y: number | null, f: number) => (x !== null && y !== null ? Math.round(x + (y - x) * f) : null);
+      return haltsBetween(a.code, b.code).map((h) => {
+        const st = getStation(h.code);
+        const coords = getStationCoords(h.code);
+        const km = Math.round((a.distanceKm + (b.distanceKm - a.distanceKm) * h.fraction) * 10) / 10;
+        const expectedPass = at(a.expDep ?? a.expArr, b.expArr ?? b.expDep, h.fraction);
+        const passed =
+          state.phase === "COMPLETED" ||
+          state.lastIndex > idx ||
+          (state.lastIndex === idx && state.phase === "BETWEEN" && state.kmCovered >= km) ||
+          (state.lastIndex === idx && expectedPass !== null && now >= expectedPass);
+        return {
+          code: h.code,
+          name: st?.name ?? h.code,
+          lat: coords?.lat ?? null,
+          lng: coords?.lng ?? null,
+          distanceKm: km,
+          scheduledPass: at(a.schDep ?? a.schArr, b.schArr ?? b.schDep, h.fraction),
+          expectedPass,
+          passed,
+        };
+      });
+    };
+
     const stops: TrainStationStatus[] = runStops.map((rs, idx) => {
       const coords = getStationCoords(rs.code);
       const stState = state.stopStates[idx];
@@ -461,6 +492,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           const h = linePlan?.holds.find((x) => x.stopIndex === idx);
           return h ? { minutes: h.minutes, kind: h.kind, label: HOLD_LABELS[h.kind], toCode: h.toCode, otherNumber: h.other.number, otherName: h.other.name } : null;
         })(),
+        passThrough: passThroughAfter(idx),
         passes: (linePlan?.passes ?? []).filter((x) => x.stopIndex === idx).map((x) => ({ kind: x.kind, at: x.at, otherNumber: x.other.number, otherName: x.other.name })),
       };
     });

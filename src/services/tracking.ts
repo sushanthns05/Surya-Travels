@@ -40,6 +40,8 @@ export interface TrainStationStatus {
   hold?: { minutes: number; kind: string; label: string; toCode: string; otherNumber: string; otherName: string } | null;
   /** Line control: trains that wait here for this one (it crosses or overtakes them here). */
   passes?: { kind: string; at: number; otherNumber: string; otherName: string }[];
+  /** Halts (substations) between this stop and the next that the train runs through without stopping. */
+  passThrough?: { code: string; name: string; lat: number | null; lng: number | null; distanceKm: number; scheduledPass: number | null; expectedPass: number | null; passed: boolean }[];
   delayMinutes: number;
   status: "COMPLETED" | "CURRENT" | "UPCOMING";
 }

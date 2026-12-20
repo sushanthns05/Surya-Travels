@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { STATIONS, getStation } from "../shared";
 import { getStationCoords } from "../tracking/geo";
-import { buildDemoTrains } from "../catalog/demoCatalog";
+import { buildDemoTrains, haltsBetween } from "../catalog/demoCatalog";
 
 describe("substations (halts)", () => {
   const trains = buildDemoTrains();
@@ -21,6 +21,13 @@ describe("substations (halts)", () => {
     expect(calling.length).toBeGreaterThan(0);
     expect(new Set(calling.map((t) => t.type))).toEqual(new Set(["Local"]));
     for (const h of halts) expect(calling.some((t) => t.stationCodes.includes(h.code)), h.code).toBe(true);
+  });
+
+  it("knows which halts a train runs through between two of its stops, in running order", () => {
+    expect(haltsBetween("KGI", "MYA").map((h) => h.code)).toEqual(["HJL", "BID", "MAD"]);
+    expect(haltsBetween("MYA", "KGI").map((h) => h.code)).toEqual(["MAD", "BID", "HJL"]);
+    for (const h of haltsBetween("KGI", "MYA")) expect(h.fraction).toBeGreaterThan(0);
+    expect(haltsBetween("KGI", "HJL")).toEqual([]);
   });
 
   it("puts 1 to 5 halts on each Local line", () => {

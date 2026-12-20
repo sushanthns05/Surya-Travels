@@ -54,6 +54,11 @@ const HALT_ROWS: HaltRow[] = [
   ["BGLA", "Belagola", "Mysuru", ["MYS", "KRNR", 0.263]],
   ["SGKT", "Sagarakatte", "Krishnarajanagara", ["MYS", "KRNR", 0.658]],
   ["CNKT", "Chunchanakatte", "Krishnarajanagara", ["KRNR", "HLN", 0.37]],
+  ["NMGA", "Nelamangala", "Nelamangala", ["YPR", "KNGL", 0.358]],
+  ["SLRU", "Solur", "Magadi", ["YPR", "KNGL", 0.657]],
+  ["YDR", "Yediyur", "Kunigal", ["KNGL", "CNPT", 0.297]],
+  ["SBGL", "Shravanabelagola", "Channarayapatna", ["KNGL", "CNPT", 0.77]],
+  ["SNGM", "Shantigrama", "Hassan", ["CNPT", "HAS", 0.5]],
 ];
 const HALTS: Station[] = HALT_ROWS.map(([code, name, city, between]) => ({ code, name: `${name} Halt`, city, state: "Karnataka", halt: true, between }));
 
