@@ -393,6 +393,13 @@ export const adminOps: OpMap = {
   upsertAnnouncement: op({ schema: S.announcementSchema, access: OPS, handler: (ctx, i) => admin.upsertAnnouncement(ctx, i) }),
   upsertFaq: op({ schema: S.faqSchema, access: OPS, handler: (ctx, i) => admin.upsertFaq(ctx, i) }),
   updatePublicSettings: op({ schema: S.publicSettingsSchema, access: OPS, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "public", i) }),
+  getExpressRetime: op({ schema: z.object({}).optional(), access: OPS, handler: (ctx) => import("./trains/retime").then((m) => m.getExpressRetime(ctx.now)) }),
+  setExpressRetime: op({
+    schema: z.object({ enabled: z.boolean(), emailPassengers: z.boolean().default(false) }),
+    access: SUPER,
+    rate: { limit: 6, windowSec: 300 },
+    handler: (ctx, i) => import("./trains/retime").then((m) => m.setExpressRetime(ctx, i)),
+  }),
   updateOperationsSettings: op({ schema: S.operationsSettingsSchema, access: SUPER, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "operations", i) }),
   getTatkalSettings: op({ schema: z.object({}).optional(), access: ALL_ADMINS, handler: () => tatkal.getTatkalSettings() }),
   updateTatkalSettings: op({ schema: S.tatkalSettingsSchema, access: SUPER, rate: { limit: 20, windowSec: 300 }, handler: (ctx, i) => tatkal.updateTatkalSettings(ctx, i) }),

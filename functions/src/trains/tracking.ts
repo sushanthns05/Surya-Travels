@@ -4,8 +4,9 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { writeAudit } from "../lib/audit";
 import type { CallContext } from "../lib/context";
-import { addDays, buildRunStops, getStation, runsOn, todayIST, TRAIN_DELAY_REASONS, type DelayUpdate, type Train, type TrainDelayReason } from "../shared";
+import { addDays, buildRunStops, getStation, runsOn, todayIST, TRAIN_DELAY_REASONS, type DelayUpdate, type Train, trainOn, type TrainDelayReason } from "../shared";
 import { loadTrain, scheduleId } from "./service";
+import { getRetimeFrom } from "../lib/timetable";
 
 export const runStatusId = (trainId: string, startDate: string) => `${trainId}_${startDate}`;
 
@@ -41,15 +42,14 @@ function namedStops(train: Train) {
 }
 
 /** The run to show when no date is given: the oldest run still on the move, else the next departure. */
-export function pickStartDate(train: Train, now: number): string {
+export function pickStartDate(train: Train, now: number, retimeFrom: string | null = null): string {
   const today = todayIST(now);
   const spanDays = train.stops[train.stops.length - 1].dayOffset + 1;
-  const named = namedStops(train);
   let upcoming: string | null = null;
   for (let back = spanDays; back >= -7; back--) {
     const d = addDays(today, -back);
     if (!runsOn(train, d)) continue;
-    const stops = buildRunStops(d, named);
+    const stops = buildRunStops(d, namedStops(trainOn(train, d, retimeFrom)));
     const dep = stops[0].schDep!;
     const arr = stops[stops.length - 1].schArr!;
     if (dep <= now && now < arr) return d;
@@ -61,14 +61,15 @@ export function pickStartDate(train: Train, now: number): string {
 export async function getRunningStatus(trainId: string, startDate: string | undefined, now: number) {
   const train = await loadTrain(trainId);
   if (!train.active) fail("not-found", "This train is not currently in service.");
-  const date = startDate ?? pickStartDate(train, now);
+  const retimeFrom = await getRetimeFrom();
+  const date = startDate ?? pickStartDate(train, now, retimeFrom);
   const runs = runsOn(train, date);
   const [statusSnap, schedSnap] = await Promise.all([
     db().collection("trainRunStatus").doc(runStatusId(train.id, date)).get(),
     db().collection("schedules").doc(scheduleId("train", train.id, date)).get(),
   ]);
   const status = statusSnap.exists ? (statusSnap.data() as RunStatusDoc) : null;
-  const named = namedStops(train);
+  const named = namedStops(trainOn(train, date, retimeFrom));
   const fromIndex = status ? Math.max(0, named.findIndex((s) => s.code === status.fromStation)) : 0;
   return {
     train: { id: train.id, number: train.number, name: train.name, type: train.type, isDemo: train.isDemo, runningDays: train.runningDays },

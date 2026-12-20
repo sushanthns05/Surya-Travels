@@ -7,6 +7,7 @@ import { db } from "@/services/store";
 import { adminApi, ApiError, errorMessage } from "@/services/api";
 import { TRAIN_CLASSES, TRAIN_CLASS_NAMES, runningDaysLabel, type Train, type TrainClass, type TrainStop } from "@shared";
 import { useCanEdit } from "./AdminApp";
+import { FasterTimetableCard } from "@/components/admin/FasterTimetableCard";
 import { StationInput, moveItem, useRowDrag } from "@/components/admin/StopsPicker";
 import { AdminSection, DayPicker, FieldErrors, TableWrap, usePagedQuery } from "./adminCommon";
 
@@ -33,6 +34,7 @@ export function AdminTrains() {
     <div className="space-y-4">
       <PageHeader title="Trains" subtitle="Trains, stops, running days, classes, fares and per-journey capacity." actions={canEdit && <Button icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>Add train</Button>} />
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+      <FasterTimetableCard />
       <AdminSection
         title={`${rows.length} trains`}
         actions={<div className="relative"><Search className="absolute left-2.5 top-2.5 size-4 text-muted" /><input className="input h-9 pl-8" placeholder="Search number, name, station" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search trains" /></div>}

@@ -4,6 +4,7 @@ import type { Transaction, DocumentSnapshot } from "firebase-admin/firestore";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { cachedSettings, getSettings } from "../lib/settings";
+import { getRetimeFrom } from "../lib/timetable";
 import {
   addDays,
   getStation,
@@ -33,6 +34,7 @@ import {
   type TrainSearchResult,
   type TrainStop,
   CHART_LEAD_MS,
+  trainForJourney,
 } from "../shared";
 
 export const WL_QUOTA = 40;
@@ -220,8 +222,11 @@ export async function buildResults(
   bookingWindowDays: number,
 ): Promise<TrainSearchResult[]> {
   void trains;
+  const retimeFrom = await getRetimeFrom();
   const rows: { m: (typeof matches)[number]; times: ReturnType<typeof journeyTimes>; seg: NonNullable<ReturnType<typeof segment>> }[] = [];
-  for (const m of matches) {
+  for (const match of matches) {
+    // Times as this trip runs (the faster Express timetable once it is switched on for the trip's start date).
+    const m = { ...match, train: trainForJourney(match.train, match.from, journeyDate, retimeFrom) };
     const seg = segment(m.train, m.from, m.to)!;
     const times = journeyTimes(m.train, seg.a, seg.b, journeyDate);
     if (!runsOn(m.train, times.startDate)) continue;

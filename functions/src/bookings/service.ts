@@ -5,6 +5,7 @@ import { db } from "../lib/firebase";
 import { fail, AppError } from "../lib/errors";
 import { bookingReference, idempotentId } from "../lib/ids";
 import { getSettings } from "../lib/settings";
+import { getRetimeFrom } from "../lib/timetable";
 import { recordBookingActivity } from "../stats/activity";
 import { CHART_LEAD_MS, notifyMovements, promoteQueue, queueFields, readQueue, writeQueue, type Movement } from "../trains/waitlist";
 import type { CallContext } from "../lib/context";
@@ -40,6 +41,7 @@ import {
   type Train,
   type TrainClass,
   type TransportMode,
+  trainForJourney,
 } from "../shared";
 import {
   allocatePassengers,
@@ -189,7 +191,7 @@ export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { 
   let basePaise = 0;
   let label = "Base fare";
   if (input.mode === "train") {
-    const train = await loadTrain(input.trainId!);
+    const train = trainForJourney(await loadTrain(input.trainId!), input.from!, input.date ?? todayIST(ctx.now), await getRetimeFrom());
     if (!train.classes[input.classCode!]) fail("invalid-argument", "This class is not available on the selected train.");
     const seg = segment(train, input.from!, input.to!);
     if (!seg) return fail("invalid-argument", "Invalid journey for this train.");
@@ -371,7 +373,7 @@ type BuiltBooking = Omit<
 /** counter: sold by Surya staff (no convenience fee); useBlocked: confirm from berths held back for the counter. */
 async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: TrainBookingInput, opts: { counter?: boolean; useBlocked?: boolean } = {}): Promise<BuiltBooking> {
   const { fees, smartFare: smartRules } = await getSettings();
-  const train = await loadTrain(input.trainId, tx);
+  const train = trainForJourney(await loadTrain(input.trainId, tx), input.from, input.date, await getRetimeFrom());
   if (!train.active) fail("failed-precondition", "This train is not accepting bookings.");
   if (input.passengers.length > fees.maxTrainPassengers) fail("invalid-argument", `Maximum ${fees.maxTrainPassengers} passengers per booking.`);
   if (!train.classes[input.classCode]) fail("invalid-argument", "This class is not available on the selected train.");

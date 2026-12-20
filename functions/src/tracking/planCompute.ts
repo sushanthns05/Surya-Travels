@@ -15,6 +15,7 @@ import {
   type PlanRun,
   type Tracks,
   type Train,
+  trainOn,
 } from "../shared";
 
 export interface SectionInfo {
@@ -38,6 +39,8 @@ export interface PlanInput {
   delays: [string, { minutes: number; fromStation: string }][];
   /** `${trainId}_${startDate}` of cancelled runs. */
   cancelled: string[];
+  /** First start date on the faster Express timetable, or null while it is off. */
+  retimeFrom?: string | null;
   /** Section key → tracks set by an admin. */
   overrides: [string, Tracks][];
 }
@@ -64,8 +67,9 @@ export function computePlan(input: PlanInput): PlanOutput {
       const key = `${t.id}_${date}`;
       if (cancelled.has(key)) continue;
       const d = delays.get(key);
-      const named = t.stops.map((s) => ({ ...s, name: s.code, city: "" }));
-      const fromIdx = d ? Math.max(0, t.stops.findIndex((s) => s.code === d.fromStation)) : 0;
+      const tt = trainOn(t, date, input.retimeFrom ?? null);
+      const named = tt.stops.map((s) => ({ ...s, name: s.code, city: "" }));
+      const fromIdx = d ? Math.max(0, tt.stops.findIndex((s) => s.code === d.fromStation)) : 0;
       const rs = buildRunStops(date, named, d?.minutes ?? 0, fromIdx);
       runs.push({ key, trainId: t.id, number: t.number, name: t.name, type: t.type, startDate: date, stops: rs.map((s) => ({ code: s.code, km: s.distanceKm, arr: s.expArr, dep: s.expDep })) });
     }

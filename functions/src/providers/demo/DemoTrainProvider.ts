@@ -1,7 +1,8 @@
 import type { TrainProvider, TrainSearchQuery } from "../types";
 import { getSettings } from "../../lib/settings";
 import { buildResults, loadTrain, searchTrains, segment } from "../../trains/service";
-import { getStation, trainSegmentFarePaise, type TrainClass } from "../../shared";
+import { getStation, todayIST, trainForJourney, trainOn, trainSegmentFarePaise, type TrainClass } from "../../shared";
+import { getRetimeFrom } from "../../lib/timetable";
 import { fail } from "../../lib/errors";
 
 /** Serves Surya Travels' own train timetable and seat inventory from Firestore. */
@@ -15,8 +16,10 @@ export class DemoTrainProvider implements TrainProvider {
   }
 
   async getTrainDetails(trainId: string, q?: Partial<TrainSearchQuery>, now = Date.now()) {
-    const train = await loadTrain(trainId);
-    if (!train.active) fail("not-found", "Train not found.");
+    const base = await loadTrain(trainId);
+    if (!base.active) fail("not-found", "Train not found.");
+    const retimeFrom = await getRetimeFrom();
+    const train = q?.from && q?.date ? trainForJourney(base, q.from, q.date, retimeFrom) : trainOn(base, todayIST(now), retimeFrom);
     const stops = train.stops.map((s) => ({ ...s, name: getStation(s.code)?.name ?? s.code, city: getStation(s.code)?.city ?? "" }));
     let journey = null;
     if (q?.from && q?.to && q?.date && segment(train, q.from, q.to)) {

@@ -1,7 +1,8 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
-import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, sectionMotion, isGhatSection, applyEarlyRunning } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotion, isGhatSection, applyEarlyRunning } from "../shared";
 import { runPlanFor } from "./lineControl";
+import { getRetimeFrom } from "../lib/timetable";
 import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
 import { getStationCoords, interpolatePoint } from "./geo";
@@ -113,7 +114,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     const cached = statusCache.get(cacheKey);
     if (cached && now - cached.at < CACHE_TTL_MS) return cached.value;
 
-    const train = await resolveTrainByNumber(trainNumber);
+    let train = await resolveTrainByNumber(trainNumber);
     if (!train) {
       return {
         trainNumber,
@@ -170,6 +171,9 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         }
       }
     }
+
+    // The timetable this run keeps (the faster Express timetable from its start date, once switched on).
+    train = trainOn(train, date, await getRetimeFrom());
 
     let delayMinutes = 0;
     let fromStation = train.stops[0]!.code;

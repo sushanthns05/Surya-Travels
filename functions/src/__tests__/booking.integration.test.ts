@@ -955,3 +955,36 @@ describe("Admin changes show on the website at once", () => {
     }
   });
 });
+
+describe("Faster Express timetable", () => {
+  it("lists the booked journeys that move, moves them when switched on, and restores them when switched off", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "UD", date: DATE });
+    const t = s.results.find((r) => ["Express", "Superfast"].includes(r.type) && r.from === "SBC")!;
+    expect(t).toBeTruthy();
+    const c = await call<{ bookingId: string; reference: string }>(customerOps, ctx("u-retime"), "createBooking", {
+      mode: "train", trainId: t.trainId, date: DATE, from: t.from, to: t.to, classCode: t.classes[0]!.classCode,
+      passengers: [{ name: "Meera Shet", age: 41, gender: "F" }], contact, idempotencyKey: key(),
+    });
+    const before = await call<{ retimeFrom: string | null; affected: { bookingId: string; old: { arrival: string }; next: { departure: string; arrival: string } }[] }>(adminOps, ctx("ops", "ops_admin"), "getExpressRetime", {});
+    expect(before.retimeFrom).toBeNull();
+    const mine = before.affected.find((a) => a.bookingId === c.bookingId)!;
+    expect(mine.old.arrival).toBe(t.arrival);
+    expect(mine.next.arrival).not.toBe(t.arrival);
+
+    await expectCode(call(adminOps, ctx("ops", "ops_admin"), "setExpressRetime", { enabled: true }), "permission-denied");
+    const on = await call<{ moved: number }>(adminOps, ctx("root", "super_admin"), "setExpressRetime", { enabled: true, emailPassengers: false });
+    expect(on.moved).toBeGreaterThanOrEqual(1);
+    const booked = (await db().collection("bookings").doc(c.bookingId).get()).data()!;
+    expect(booked.journey.arrival).toBe(mine.next.arrival);
+    expect(booked.journey.departure).toBe(mine.next.departure);
+    const s2 = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "UD", date: DATE });
+    const t2 = s2.results.find((r) => r.trainId === t.trainId)!;
+    expect(t2.arrival).toBe(mine.next.arrival);
+    expect(t2.arrivalEpoch).toBeLessThan(t.arrivalEpoch);
+
+    await call(adminOps, ctx("root", "super_admin"), "setExpressRetime", { enabled: false, emailPassengers: false });
+    expect((await db().collection("bookings").doc(c.bookingId).get()).data()!.journey.arrival).toBe(t.arrival);
+    const s3 = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "UD", date: DATE });
+    expect(s3.results.find((r) => r.trainId === t.trainId)!.arrival).toBe(t.arrival);
+  });
+});
