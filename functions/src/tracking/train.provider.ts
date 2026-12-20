@@ -215,7 +215,33 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       const off = holdOffsets(rs.length, holds);
       return rs.map((x, k) => ({ ...x, expArr: x.expArr === null ? null : x.expArr + off.arr[k]!, expDep: x.expDep === null ? null : x.expDep + off.dep[k]! }));
     };
-    let runStops = runs ? withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0) : [];
+    /**
+     * Delay recovery (make-up running): when a superfast train is behind schedule, it runs up to
+     * 20% faster on each subsequent section (max 4 min recovered per section) so it catches back up
+     * toward its scheduled arrival times. Never runs before scheduled time due to recovery alone.
+     */
+    const applyDelayRecovery = (rs: RunStop[], fromIdx: number): RunStop[] => {
+      if (rs.length < 2) return rs;
+      const out = rs.map((x) => ({ ...x }));
+      let recoveredMs = 0;
+      for (let k = Math.max(1, fromIdx + 1); k < out.length; k++) {
+        const prev = out[k - 1]!;
+        const cur = out[k]!;
+        if (prev.expDep === null || prev.schDep === null || cur.expArr === null || cur.schArr === null) continue;
+        const currentDelayMs = cur.expArr - recoveredMs - cur.schArr;
+        if (currentDelayMs <= 0) continue;
+        const secMs = Math.max(0, cur.schArr - prev.schDep);
+        const maxRecover = Math.min(240_000, Math.round(secMs * 0.2));
+        const gain = Math.min(currentDelayMs, maxRecover);
+        recoveredMs += gain;
+        cur.expArr = cur.expArr - recoveredMs;
+        if (cur.expDep !== null) cur.expDep = cur.expDep - recoveredMs;
+      }
+      return out;
+    };
+    let runStops = runs
+      ? applyDelayRecovery(withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0), delayFromIndex)
+      : [];
     let state = computeRunState(runStops, now, cancelled || !runs);
 
     // Live GPS from the train crew, when it is coming in: real position and speed, and the delay worked out from
