@@ -202,21 +202,38 @@ export function TrainTrackingDetailPage() {
   const timelineRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
 
+  // A refresh that fails keeps the last good status on screen (with a small "reconnecting" note) and tries again;
+  // only a first load that fails shows the error card.
+  const [reconnecting, setReconnecting] = useState(false);
+  const inFlight = useRef(false);
+  const hasStatus = useRef(false);
   const load = useCallback(async () => {
-    setError(null);
+    if (inFlight.current) return;
+    inFlight.current = true;
     try {
       const data = await trackingApi.getTrainStatus(trainNumber, journeyDate);
       setStatus(data);
+      hasStatus.current = true;
+      setError(null);
+      setReconnecting(false);
       setCountdown(REFRESH_SEC);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load train status.");
+      if (hasStatus.current) {
+        setReconnecting(true);
+        setCountdown(5);
+      } else {
+        setError(e instanceof Error ? e.message : "Could not load train status.");
+      }
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   }, [trainNumber, journeyDate]);
 
   useEffect(() => {
     setLoading(true);
+    setError(null);
+    hasStatus.current = false;
     void load();
   }, [load]);
 
@@ -350,7 +367,15 @@ export function TrainTrackingDetailPage() {
           <h2 className="mt-2 text-lg font-semibold text-red-900">Unable to load train status</h2>
           <p className="mt-1 text-sm text-red-700">{error || "No data returned."}</p>
           <div className="mt-4 flex justify-center gap-2">
-            <Button onClick={() => void load()}>Retry</Button>
+            <Button
+              onClick={() => {
+                setError(null);
+                setLoading(true);
+                void load();
+              }}
+            >
+              Retry
+            </Button>
             <Link to="/tracking/trains"><Button variant="outline">Back to search</Button></Link>
           </div>
         </div>
@@ -381,6 +406,11 @@ export function TrainTrackingDetailPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {reconnecting && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200" role="status">
+                <RefreshCw className="size-3 animate-spin motion-reduce:animate-none" /> Reconnecting…
+              </span>
+            )}
             <Button variant="outline" size="sm" onClick={() => void load()}>
               <RefreshCw className="mr-1.5 size-3.5" /> Refresh ({countdown}s)
             </Button>
@@ -431,7 +461,7 @@ export function TrainTrackingDetailPage() {
         <div className="mt-4">
           <div className="flex justify-between text-xs text-muted">
             <span>Progress: {livePos?.km !== null && livePos?.km !== undefined && status.totalDistanceKm ? Math.min(100, Math.round((livePos.km / status.totalDistanceKm) * 100)) : status.progressPercent}%</span>
-            <span>{status.stationsCompleted}/{status.totalStations} stations</span>
+            <span>{routeSummary?.done ?? status.stationsCompleted}/{status.totalStations} stations</span>
           </div>
           <div className="mt-1 h-2 overflow-hidden rounded-full bg-canvas">
             <div className="h-full rounded-full bg-gradient-to-r from-navy-900 to-amber-500 transition-all duration-1000" style={{ width: `${livePos?.km !== null && livePos?.km !== undefined && status.totalDistanceKm ? Math.min(100, (livePos.km / status.totalDistanceKm) * 100) : status.progressPercent}%` }} />

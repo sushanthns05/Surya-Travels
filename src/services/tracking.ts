@@ -161,7 +161,13 @@ async function requestJson<T>(path: string, init: RequestInit = {}, authRequired
   } else if (authRequired) {
     throw new Error("Please sign in to continue.");
   }
-  const res = await fetch(`${TRACKING_API_BASE}${path}`, { ...init, headers, signal: AbortSignal.timeout(20_000) });
+  let res: Response;
+  try {
+    res = await fetch(`${TRACKING_API_BASE}${path}`, { ...init, headers, signal: AbortSignal.timeout(45_000) });
+  } catch {
+    // Timeouts and network drops come through as browser errors ("signal timed out", "Failed to fetch").
+    throw new Error("We could not reach Surya Travels servers just now. Please check your connection and try again.");
+  }
   const data = (await res.json().catch(() => null)) as T & { error?: { message?: string } };
   if (!res.ok) {
     throw new Error(data?.error?.message || `Request failed (${res.status})`);

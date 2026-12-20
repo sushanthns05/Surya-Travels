@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Bus, Copy, RefreshCw, Share2 } from "lucide-react";
 import { Badge, Button, Spinner } from "@/components/common/ui";
@@ -108,22 +108,35 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
 
+  // A refresh that fails keeps the last good location on screen and tries again; only a failed first load shows
+  // the error card.
+  const [reconnecting, setReconnecting] = useState(false);
+  const inFlight = useRef(false);
+  const hasLoc = useRef(false);
   const load = useCallback(async () => {
-    setError(null);
+    if (inFlight.current) return;
+    inFlight.current = true;
     try {
       const data = shareMode
         ? await trackingApi.resolveShareLink(shareToken)
         : await trackingApi.getBusLocation(busId, tripId);
       setLoc(data);
+      hasLoc.current = true;
+      setError(null);
+      setReconnecting(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load bus location.");
+      if (hasLoc.current) setReconnecting(true);
+      else setError(e instanceof Error ? e.message : "Could not load bus location.");
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   }, [busId, tripId, shareMode, shareToken]);
 
   useEffect(() => {
     setLoading(true);
+    setError(null);
+    hasLoc.current = false;
     void load();
     const id = setInterval(() => void load(), 30_000);
     return () => clearInterval(id);
@@ -222,6 +235,11 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
             <p className="text-sm text-muted">{loc.operatorName} · {loc.routeLabel} · Trip {loc.tripId}</p>
           </div>
           <div className="flex items-center gap-2">
+            {reconnecting && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200" role="status">
+                <RefreshCw className="size-3 animate-spin motion-reduce:animate-none" /> Reconnecting…
+              </span>
+            )}
             <Button variant="outline" size="sm" onClick={() => void load()}>
               <RefreshCw className="mr-1.5 size-3.5" /> Refresh
             </Button>
