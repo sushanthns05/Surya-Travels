@@ -463,7 +463,7 @@ export function TrainTrackingDetailPage() {
           <div className="bg-gradient-to-br from-navy-900 via-navy-900 to-navy-800 px-5 pb-4 pt-4 text-white">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="font-semibold tracking-tight">Route timeline</h2>
+                <h2 className="font-semibold tracking-tight text-white">Route timeline</h2>
                 <p className="text-[11px] text-white/65">Tap a station for scheduled and expected times</p>
               </div>
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white/90">
@@ -538,7 +538,7 @@ export function TrainTrackingDetailPage() {
               return (
                 <div key={s.code} data-stop={s.code}>
                   <div className="flex">
-                    <div className="w-[68px] shrink-0 pr-2 pt-2 text-right">
+                    <div className="w-[78px] shrink-0 whitespace-nowrap pr-2 pt-2 text-right">
                       <p className={`text-[13px] font-semibold leading-4 tabular-nums ${isReached ? timeColor : "text-navy-900"}`}>
                         {formatTimeIST(isReached ? actual : scheduled)}
                       </p>
@@ -777,7 +777,7 @@ function PassThroughRow({ halt, passed }: { halt: NonNullable<TrainStationStatus
   const rail = passed ? "bg-emerald-400" : "bg-slate-200";
   return (
     <div className="flex" title="Halt: only Surya Local trains stop here">
-      <div className="w-[68px] shrink-0 pr-2 pt-1 text-right">
+      <div className="w-[78px] shrink-0 whitespace-nowrap pr-2 pt-1 text-right">
         <p className="text-[11px] tabular-nums text-slate-400">{formatTimeIST(t)}</p>
       </div>
       <div className="flex w-6 shrink-0 flex-col items-center">
@@ -815,7 +815,7 @@ function BetweenRow({
   const eta = next.expectedArrival ?? next.scheduledArrival;
   return (
     <div className="flex">
-      <div className="w-[68px] shrink-0" />
+      <div className="w-[78px] shrink-0" />
       <div className="flex w-6 shrink-0 justify-center">
         <span className="w-0.5 bg-gradient-to-b from-emerald-400 to-amber-300" />
       </div>
