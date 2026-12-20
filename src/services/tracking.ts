@@ -118,6 +118,12 @@ export interface BusStopPoint {
   eta: number | null;
   distanceKmFromStart: number;
   status: "COMPLETED" | "UPCOMING";
+  scheduledArrival?: number | null;
+  scheduledDeparture?: number | null;
+  actualArrival?: number | null;
+  actualDeparture?: number | null;
+  expectedArrival?: number | null;
+  expectedDeparture?: number | null;
 }
 
 export interface BusLiveLocation {

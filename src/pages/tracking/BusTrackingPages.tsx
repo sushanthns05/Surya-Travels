@@ -4,6 +4,7 @@ import { AlertTriangle, Bus, Copy, RefreshCw, Share2 } from "lucide-react";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
+import { TimeCell } from "@/components/tracking/TimeCell";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicUrl } from "@/native/platform";
@@ -288,21 +289,65 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
           heightClass="h-[460px]"
         />
 
-        <div className="rounded-2xl border border-line bg-white p-5 shadow-sm">
-          <h2 className="mb-4 font-semibold text-navy-900">Stops &amp; Boarding Points</h2>
-          <div className="max-h-[410px] space-y-3 overflow-y-auto pr-1">
-            {loc.stops.map((s) => (
-              <div key={s.id} className="flex items-start justify-between gap-3 border-b border-line pb-3 last:border-b-0">
-                <div>
-                  <p className="text-sm font-semibold text-navy-900">{s.name}</p>
-                  <p className="text-xs text-muted">{s.kind} · {s.distanceKmFromStart} km</p>
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-sm">
+          <div className="bg-navy-900 px-5 py-4 text-white">
+            <h2 className="font-semibold tracking-tight text-white">Stops &amp; boarding points</h2>
+            <p className="text-[11px] text-white/65">
+              Arrival on the left, departure on the right · <span className="text-emerald-300">on time</span> ·{" "}
+              <span className="text-red-300">late</span>
+            </p>
+          </div>
+          <div className="max-h-[400px] overflow-y-auto px-3 py-3">
+            {loc.stops.map((s, idx) => {
+              const isFirst = idx === 0;
+              const isLast = idx === loc.stops.length - 1;
+              const done = s.status === "COMPLETED";
+              const isNext = loc.nextStop?.id === s.id;
+              const nextDone = !isLast && loc.stops[idx + 1]!.status === "COMPLETED";
+              const left = Boolean(s.actualDeparture) || nextDone;
+              return (
+                <div key={s.id} className="flex">
+                  <TimeCell
+                    className="w-[78px] pr-2 text-right"
+                    scheduled={s.scheduledArrival ?? null}
+                    actual={!isFirst && done ? (s.actualArrival ?? null) : null}
+                    expected={s.expectedArrival}
+                    empty={isFirst ? "Starts" : null}
+                  />
+                  <div className="flex w-6 shrink-0 flex-col items-center">
+                    <span className={`h-2.5 w-0.5 ${isFirst ? "bg-transparent" : done ? "bg-emerald-400" : "bg-slate-200"}`} />
+                    <span
+                      className={`shrink-0 rounded-full ${
+                        isNext
+                          ? "size-4 bg-amber-400 ring-4 ring-amber-100"
+                          : done
+                            ? "size-3 bg-emerald-500"
+                            : isLast
+                              ? "size-3 border-2 border-navy-900 bg-white"
+                              : "size-3 border-2 border-slate-300 bg-white"
+                      }`}
+                    />
+                    <span className={`w-0.5 flex-1 ${isLast ? "bg-transparent" : left ? "bg-emerald-400" : "bg-slate-200"}`} />
+                  </div>
+                  <div className={`min-w-0 flex-1 pl-1.5 ${isLast ? "pb-1" : "pb-3"}`}>
+                    <div className={`rounded-xl px-2.5 py-1.5 ${isNext ? "bg-amber-50 ring-1 ring-amber-200" : ""}`}>
+                      <p className={`text-sm font-semibold leading-5 ${done ? "text-navy-900/80" : "text-navy-900"}`}>{s.name}</p>
+                      <p className="mt-0.5 text-[11px] text-muted">
+                        {isFirst ? "Starts" : isLast ? "Ends" : s.kind === "BOARDING" ? "Boarding" : s.kind === "DROPPING" ? "Dropping" : "Stop"} ·{" "}
+                        {s.distanceKmFromStart} km{isNext && loc.nextStop ? ` · next, ${loc.nextStop.distanceKm} km away` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <TimeCell
+                    className="w-[70px] pl-1 text-right"
+                    scheduled={s.scheduledDeparture ?? null}
+                    actual={!isLast && left ? (s.actualDeparture ?? null) : null}
+                    expected={s.expectedDeparture}
+                    empty={isLast ? "Ends" : null}
+                  />
                 </div>
-                <div className="text-right text-xs">
-                  <Badge tone={s.status === "COMPLETED" ? "green" : "neutral"}>{s.status}</Badge>
-                  {s.eta && <p className="mt-1 font-medium text-navy-900">ETA {formatTimeIST(s.eta)}</p>}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

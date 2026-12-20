@@ -46,6 +46,49 @@ interface BusTrackingDoc {
   dataMode: "LIVE" | "SCHEDULE";
 }
 
+/** When the bus actually reached (arr) and left (dep) each stop of a trip, by stop id, from its GPS. */
+type StopTimes = Record<string, { arr?: number | null; dep?: number | null }>;
+
+async function readStopTimes(id: string): Promise<StopTimes> {
+  try {
+    const snap = await db().collection("busStopTimes").doc(id).get();
+    return ((snap.exists ? (snap.data() as { stops?: StopTimes }).stops : null) ?? {}) as StopTimes;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Records the moment the bus reaches a stop (within 0.5 km of it along the route) and the moment it leaves
+ * (more than 0.5 km past it), from a GPS fix. Times already recorded are kept. Returns the updated times.
+ */
+async function recordStopTimes(id: string, stops: Array<{ id: string }>, cum: number[], travelledKm: number, at: number): Promise<StopTimes> {
+  const times = await readStopTimes(id);
+  let changed = false;
+  stops.forEach((s, idx) => {
+    const km = cum[idx] ?? 0;
+    const t = { ...(times[s.id] ?? {}) };
+    if (idx > 0 && t.arr == null && travelledKm >= km - 0.5) {
+      t.arr = at;
+      changed = true;
+    }
+    if (idx < stops.length - 1 && t.dep == null && travelledKm > km + 0.5) {
+      t.dep = at;
+      if (idx > 0 && t.arr == null) t.arr = at;
+      changed = true;
+    }
+    times[s.id] = t;
+  });
+  if (changed) {
+    await db()
+      .collection("busStopTimes")
+      .doc(id)
+      .set({ stops: times, updatedAt: at }, { merge: true })
+      .catch(() => undefined);
+  }
+  return times;
+}
+
 function defaultStopsForBus(
   bus: Bus,
 ): Array<{
@@ -54,6 +97,8 @@ function defaultStopsForBus(
   kind: "BOARDING" | "DROPPING" | "STOP";
   lat: number;
   lng: number;
+  time?: string;
+  dayOffset?: number;
 }> {
   const from = getCityCoords(bus.fromCityId) ?? { lat: 12.9716, lng: 77.5946 };
   const to = getCityCoords(bus.toCityId) ?? { lat: 12.2958, lng: 76.6394 };
@@ -62,6 +107,8 @@ function defaultStopsForBus(
       id: p.id,
       name: p.name,
       kind: "BOARDING" as const,
+      time: p.time,
+      dayOffset: p.dayOffset ?? 0,
       ...interpolatePoint(
         from,
         to,
@@ -72,6 +119,8 @@ function defaultStopsForBus(
       id: p.id,
       name: p.name,
       kind: "DROPPING" as const,
+      time: p.time,
+      dayOffset: p.dayOffset ?? 0,
       ...interpolatePoint(
         from,
         to,
@@ -134,11 +183,12 @@ function buildPolylineMetrics(stops: Array<{ lat: number; lng: number }>) {
   return { cum, totalKm: cum[cum.length - 1] ?? 0 };
 }
 
-function formatBusLocation(
+export function formatBusLocation(
   meta: NonNullable<Awaited<ReturnType<typeof resolveBusMeta>>>,
   tripId: string,
   doc: BusTrackingDoc | null,
   now: number,
+  stopTimes: StopTimes = {},
 ): BusLiveLocation {
   const stopsRaw = meta.stops;
   const polyline: GeoPoint[] = stopsRaw.map((s) => ({
@@ -196,26 +246,81 @@ function formatBusLocation(
       ? estimateBusEtaEpoch(remainingKm, doc?.speed ?? null, now)
       : null;
 
-  const stops: BusStopPoint[] = stopsRaw.map((s, idx) => ({
-    id: s.id,
-    name: s.name,
-    kind: s.kind,
-    lat: s.lat,
-    lng: s.lng,
-    scheduledTime:
-      idx === 0 ? schDep : idx === stopsRaw.length - 1 ? schArr : null,
-    eta:
-      idx === nextStopIdx && nextEtaInfo
-        ? nextEtaInfo.eta
-        : idx === stopsRaw.length - 1 && finalEtaInfo
-          ? finalEtaInfo.eta
-          : null,
-    distanceKmFromStart: cum[idx] ?? 0,
-    status:
-      hasLiveDoc && (cum[idx] ?? 0) <= travelledKm + 0.5
-        ? "COMPLETED"
-        : "UPCOMING",
-  }));
+  // Timetable at each stop: a boarding point's time is when the bus leaves it (it pulls in 2 min before); a
+  // dropping point's time is when it arrives (it stops 2 min).
+  const HALT = 2 * 60_000;
+  const last = stopsRaw.length - 1;
+  const sched = stopsRaw.map((s, idx) => {
+    const t =
+      s.time !== undefined
+        ? istToEpoch(datePart, s.time, s.dayOffset ?? 0)
+        : idx === 0
+          ? schDep
+          : idx === last
+            ? schArr
+            : null;
+    if (t === null) return { arr: null, dep: null };
+    if (s.kind === "DROPPING" || idx === last) return { arr: t, dep: idx === last ? null : t + HALT };
+    return { arr: idx === 0 ? null : t - HALT, dep: t };
+  });
+  const reachedKm = (idx: number) => cum[idx] ?? 0;
+  // How late the bus is running now: from its ETA at the next stop when live, else from the last stop it reached.
+  let lateMs = 0;
+  const nextSch = sched[nextStopIdx]?.arr ?? sched[nextStopIdx]?.dep ?? null;
+  if (nextEtaInfo && nextSch !== null) {
+    lateMs = nextEtaInfo.eta - nextSch;
+  } else {
+    for (let i = last; i >= 0; i--) {
+      const at = stopTimes[stopsRaw[i]!.id];
+      const done = at?.dep ?? at?.arr ?? null;
+      const ref = at?.dep != null ? sched[i]!.dep : sched[i]!.arr ?? sched[i]!.dep;
+      if (done != null && ref != null) {
+        lateMs = done - ref;
+        break;
+      }
+    }
+  }
+
+  const stops: BusStopPoint[] = stopsRaw.map((s, idx) => {
+    const at = stopTimes[s.id] ?? {};
+    const sc = sched[idx]!;
+    const actualArrival = idx === 0 ? null : (at.arr ?? null);
+    const actualDeparture = idx === last ? null : (at.dep ?? null);
+    const expectedArrival = actualArrival ?? (sc.arr === null ? null : sc.arr + lateMs);
+    // A bus never leaves a boarding point before its time, so passengers are not left behind.
+    const expectedDeparture =
+      actualDeparture ??
+      (sc.dep === null
+        ? null
+        : s.kind === "BOARDING"
+          ? Math.max(sc.dep, (expectedArrival ?? sc.dep) + 60_000)
+          : Math.max(sc.dep + Math.min(0, lateMs), (expectedArrival ?? sc.dep) + HALT));
+    return {
+      id: s.id,
+      name: s.name,
+      kind: s.kind,
+      lat: s.lat,
+      lng: s.lng,
+      scheduledTime: idx === 0 ? schDep : idx === last ? schArr : (sc.dep ?? sc.arr),
+      eta:
+        idx === nextStopIdx && nextEtaInfo
+          ? nextEtaInfo.eta
+          : idx === last && finalEtaInfo
+            ? finalEtaInfo.eta
+            : null,
+      distanceKmFromStart: reachedKm(idx),
+      status:
+        (hasLiveDoc && reachedKm(idx) <= travelledKm + 0.5) || at.arr != null || at.dep != null
+          ? "COMPLETED"
+          : "UPCOMING",
+      scheduledArrival: sc.arr,
+      scheduledDeparture: sc.dep,
+      actualArrival,
+      actualDeparture,
+      expectedArrival,
+      expectedDeparture,
+    };
+  });
 
   return {
     busId: meta.id,
@@ -390,7 +495,8 @@ export async function getBusLiveLocation(
     }
   }
 
-  return formatBusLocation(meta!, tripId, doc, now);
+  const stopTimes = doc ? await readStopTimes(`${busId}_${tripId}`) : {};
+  return formatBusLocation(meta!, tripId, doc, now, stopTimes);
 }
 
 export async function getBusRouteAndStops(busId: string) {
@@ -620,7 +726,16 @@ export async function ingestBusLocation(
       });
   }
 
-  const loc = formatBusLocation(meta!, input.tripId, doc, ctx.now);
+  // Record arrivals and departures at stops from this fix, then build the location with them.
+  const first = formatBusLocation(meta!, input.tripId, doc, ctx.now);
+  const stopTimes = await recordStopTimes(
+    id,
+    meta!.stops,
+    first.stops.map((s) => s.distanceKmFromStart),
+    first.distanceTravelledKm ?? 0,
+    doc.lastUpdatedAt,
+  );
+  const loc = formatBusLocation(meta!, input.tripId, doc, ctx.now, stopTimes);
   // Look up active share tokens for this trip
   const shareSnap = await db()
     .collection("trackingSubscriptions")

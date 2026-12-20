@@ -103,6 +103,15 @@ export interface BusStopPoint {
   eta: number | null;
   distanceKmFromStart: number;
   status: "COMPLETED" | "UPCOMING";
+  /** Timetable arrival / departure at this stop (null at the first stop's arrival and the last stop's departure). */
+  scheduledArrival: number | null;
+  scheduledDeparture: number | null;
+  /** When the bus's GPS actually reached / left this stop, once it has. */
+  actualArrival: number | null;
+  actualDeparture: number | null;
+  /** Expected times from where the bus is now (timetable when there is no live GPS). */
+  expectedArrival: number | null;
+  expectedDeparture: number | null;
 }
 
 export interface BusLiveLocation {
