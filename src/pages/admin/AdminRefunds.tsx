@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { collection, orderBy, query, where } from "firebase/firestore";
+import { collection, orderBy, query, where } from "@/services/store";
 import { Alert, Button, DemoBadge, Money, PageHeader, Spinner, StatusBadge } from "@/components/common/ui";
-import { db } from "@/firebase/config";
+import { db } from "@/services/store";
 import { adminApi, errorMessage } from "@/services/api";
 import { formatDateTimeIST } from "@shared";
 import { useCanEdit } from "./AdminApp";

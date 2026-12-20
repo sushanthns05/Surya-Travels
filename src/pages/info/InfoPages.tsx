@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import { addDoc, collection, serverTimestamp } from "@/services/store";
 import { Bus, CircleHelp, FileText, Search, Train } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, PageHeader, Spinner, StatusBadge, Tabs, TextInput } from "@/components/common/ui";
 import { SearchWidget } from "@/components/booking/SearchWidget";
@@ -10,7 +10,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { errorMessage, publicApi } from "@/services/api";
 import { getPublicSettings } from "@/services/content";
-import { db } from "@/firebase/config";
+import { db } from "@/services/store";
 import { formatDateIST } from "@shared";
 
 export function ModeLandingPage({ mode }: { mode: "train" | "bus" }) {

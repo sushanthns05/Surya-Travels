@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
-import { collection, orderBy, query, where } from "firebase/firestore";
+import { collection, orderBy, query, where } from "@/services/store";
 import { Alert, Badge, PageHeader, Spinner } from "@/components/common/ui";
-import { db } from "@/firebase/config";
+import { db } from "@/services/store";
 import { formatDateTimeIST } from "@shared";
 import { AdminSection, LoadMore, TableWrap, tsToMillis, usePagedQuery } from "./adminCommon";
 

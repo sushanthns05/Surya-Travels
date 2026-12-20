@@ -1,5 +1,5 @@
-import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, where, type Unsubscribe } from "firebase/firestore";
-import { db } from "@/firebase/config";
+import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, where, type Unsubscribe } from "@/services/store";
+import { db } from "@/services/store";
 import type { FareBreakdown, TransportMode } from "@shared";
 
 export interface Allocation {

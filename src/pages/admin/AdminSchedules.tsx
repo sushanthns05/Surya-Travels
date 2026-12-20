@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, doc, getDoc, getDocs, orderBy, query } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, orderBy, query } from "@/services/store";
 import { CalendarClock, Eye, Radio, Timer } from "lucide-react";
 import { Alert, Badge, Button, EmptyState, Modal, PageHeader, SelectInput, Spinner, StatusBadge, TextInput, Tabs } from "@/components/common/ui";
 import { SeatMap, type DeckView, type SeatView } from "@/components/seats/SeatMap";
-import { db } from "@/firebase/config";
+import { db } from "@/services/store";
 import { adminApi, errorMessage } from "@/services/api";
 import { addDays, dayOfWeek, formatDateIST, getCity, todayIST, type Bus, type ClassAvailability, type Train, type TrainClass } from "@shared";
 import { useCanEdit } from "./AdminApp";

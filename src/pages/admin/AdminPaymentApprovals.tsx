@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { collection, query, where } from "firebase/firestore";
+import { collection, query, where } from "@/services/store";
 import { Alert, EmptyState, Money, PageHeader, Spinner } from "@/components/common/ui";
-import { db } from "@/firebase/config";
+import { db } from "@/services/store";
 import type { Booking } from "@/services/bookings";
 import { bookingTitle } from "@/utils/bookingText";
 import { formatDateIST, formatDateTimeIST } from "@shared";

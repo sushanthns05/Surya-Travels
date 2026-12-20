@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, updateDoc, deleteDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, updateDoc, deleteDoc } from "@/services/store";
 import { updatePassword, EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
 import { Bell, Bus, CreditCard, Download, KeyRound, LayoutGrid, Pencil, Plus, Ticket, Train, Trash2, User, Users, History, Ban } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, Modal, Money, PageHeader, SelectInput, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsync } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
-import { db } from "@/firebase/config";
+import { db } from "@/services/store";
 import { listMyBookings, listMyPayments, type Booking } from "@/services/bookings";
 import { addSavedPassenger, deleteSavedPassenger, listSavedPassengers, updateSavedPassenger, type SavedPassenger } from "@/services/savedPassengers";
 import { authErrorMessage } from "@/services/authErrors";

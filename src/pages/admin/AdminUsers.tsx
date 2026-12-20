@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { collection, getDocs, limit, orderBy, query, where } from "firebase/firestore";
+import { collection, getDocs, limit, orderBy, query, where } from "@/services/store";
 import { Eye, Search, ShieldCheck } from "lucide-react";
 import { Alert, Badge, Button, Modal, Money, PageHeader, SelectInput, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
-import { db } from "@/firebase/config";
+import { db } from "@/services/store";
 import { useAuth } from "@/contexts/AuthContext";
 import { adminApi, errorMessage } from "@/services/api";
 import type { Booking } from "@/services/bookings";

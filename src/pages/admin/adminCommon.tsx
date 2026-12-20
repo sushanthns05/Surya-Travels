@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { getDocs, limit, query, startAfter, type DocumentSnapshot, type Query } from "firebase/firestore";
+import { getDocs, limit, query, startAfter, type DocumentSnapshot, type Query } from "@/services/store";
 import { clsx } from "clsx";
 import { Button } from "@/components/common/ui";
 import { errorMessage } from "@/services/api";

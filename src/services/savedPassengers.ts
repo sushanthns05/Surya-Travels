@@ -1,5 +1,5 @@
-import { addDoc, collection, deleteDoc, doc, getDocs, serverTimestamp, updateDoc } from "firebase/firestore";
-import { db } from "@/firebase/config";
+import { addDoc, collection, deleteDoc, doc, getDocs, serverTimestamp, updateDoc } from "@/services/store";
+import { db } from "@/services/store";
 import type { Gender } from "@shared";
 
 export interface SavedPassenger {

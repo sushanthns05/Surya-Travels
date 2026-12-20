@@ -647,3 +647,52 @@ describe("Ticket and chart emails", () => {
     }
   });
 });
+
+describe("Website data through the API", () => {
+  it("applies the old Firestore access rules per caller", async () => {
+    const get = (c: CallContext, path: string[]) => call<{ exists: boolean; data: any }>(publicOps, c, "dataGet", { path });
+    const list = (c: CallContext, path: string[], where: unknown[] = [], extra: object = {}) => call<{ docs: { id: string; data: any }[] }>(publicOps, c, "dataQuery", { path, where, ...extra });
+    const write = (c: CallContext, action: string, path: string[], data?: object) => call<{ id: string }>(publicOps, c, "dataWrite", { action, path, data });
+    await db().collection("bookings").doc("data-b1").set({ uid: "u-data", reference: "STT-DATA1", status: "CONFIRMED", createdAt: new Date(1_800_000_000_000) });
+    await db().collection("users").doc("u-data").set({ email: "data@example.com", fullName: "Data User" });
+    await db().collection("users").doc("u-data").collection("notifications").doc("n1").set({ title: "Hi", read: false, createdAt: new Date() });
+
+    // Bookings: own only, timestamps come back as { __ts }.
+    expect((await get(ctx("u-data"), ["bookings", "data-b1"])).data).toMatchObject({ reference: "STT-DATA1", createdAt: { __ts: 1_800_000_000_000 } });
+    await expectCode(get(ctx("u-other"), ["bookings", "data-b1"]), "permission-denied");
+    await expectCode(get(ctx(null), ["bookings", "data-b1"]), "unauthenticated");
+    expect((await get(ctx("sup", "support"), ["bookings", "data-b1"])).exists).toBe(true);
+    await expectCode(list(ctx("u-data"), ["bookings"]), "permission-denied"); // must ask for own bookings only
+    expect((await list(ctx("u-data"), ["bookings"], [["uid", "==", "u-data"]])).docs.map((d) => d.id)).toEqual(["data-b1"]);
+    await expectCode(list(ctx("u-other"), ["bookings"], [["uid", "==", "u-data"]]), "permission-denied");
+    // Payments are for ops admins, not support; audit logs likewise.
+    await expectCode(list(ctx("sup", "support"), ["adminAuditLogs"]), "permission-denied");
+    expect((await list(ctx("ops-d", "ops_admin"), ["adminAuditLogs"], [], { limit: 5 })).docs.length).toBeLessThanOrEqual(5);
+    // Public catalogue and content without signing in; server-only collections never.
+    expect((await list(ctx(null), ["trains"], [], { limit: 3 })).docs).toHaveLength(3);
+    expect((await get(ctx(null), ["appSettings", "public"])).exists).toBe(true);
+    await expectCode(get(ctx(null), ["appSettings", "operations"]), "unauthenticated");
+    await expectCode(list(ctx("ops-d", "super_admin"), ["rateLimits"]), "permission-denied");
+    await expectCode(get(ctx("u-data"), ["users", "u-other"]), "permission-denied");
+
+    // Writes: profile name/phone only, validated.
+    await write(ctx("u-data"), "update", ["users", "u-data"], { fullName: "Data Person", phone: "9876500000" });
+    expect((await get(ctx("u-data"), ["users", "u-data"])).data).toMatchObject({ fullName: "Data Person", phone: "9876500000", email: "data@example.com" });
+    await expect(write(ctx("u-data"), "update", ["users", "u-data"], { fullName: "X Y", role: "super_admin" })).rejects.toThrow(); // rejected by validation (sent to the browser as invalid-argument)
+    await expectCode(write(ctx("u-other"), "update", ["users", "u-data"], { fullName: "Hijack" }), "permission-denied");
+    await expectCode(write(ctx("u-data", null, { blocked: true }), "update", ["users", "u-data"], { fullName: "Blocked User" }), "permission-denied");
+    // Saved passengers and notifications.
+    const sp = await write(ctx("u-data"), "add", ["users", "u-data", "savedPassengers"], { name: "Kid One", age: 9, gender: "M" });
+    expect((await list(ctx("u-data"), ["users", "u-data", "savedPassengers"])).docs.map((d) => d.id)).toEqual([sp.id]);
+    await expect(write(ctx("u-data"), "add", ["users", "u-data", "savedPassengers"], { name: "Old", age: 200, gender: "M" })).rejects.toThrow(); // rejected by validation (sent to the browser as invalid-argument)
+    await expectCode(list(ctx("sup", "support"), ["users", "u-data", "savedPassengers"]), "permission-denied");
+    await write(ctx("u-data"), "update", ["users", "u-data", "notifications", "n1"], { read: true });
+    await expect(write(ctx("u-data"), "update", ["users", "u-data", "notifications", "n1"], { title: "Changed" })).rejects.toThrow(); // rejected by validation (sent to the browser as invalid-argument)
+    expect((await get(ctx("u-data"), ["users", "u-data", "notifications", "n1"])).data).toMatchObject({ read: true, title: "Hi" });
+    // Support tickets: created as the caller, OPEN; nothing else is writable.
+    const t = await write(ctx("u-data", null, { email: "data@example.com" }), "add", ["supportTickets"], { subject: "Refund help", message: "Where is my refund please?", category: "refund", uid: "someone-else", status: "CLOSED" });
+    expect((await db().collection("supportTickets").doc(t.id).get()).data()).toMatchObject({ uid: "u-data", email: "data@example.com", status: "OPEN" });
+    await expectCode(write(ctx("u-data"), "update", ["bookings", "data-b1"], { status: "CANCELLED" }), "permission-denied");
+    await expectCode(write(ctx("u-data"), "add", ["refunds"], { amountPaise: 1 }), "permission-denied");
+  });
+});

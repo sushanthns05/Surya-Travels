@@ -1,5 +1,5 @@
-import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
-import { db } from "@/firebase/config";
+import { collection, doc, getDoc, getDocs, query, where } from "@/services/store";
+import { db } from "@/services/store";
 import { SURYA_CONTACT, SURYA_FAQS, SURYA_POLICIES, SURYA_SUPPORT, isPlaceholderText } from "@shared";
 
 export interface Announcement { id: string; title: string; body: string; kind: "info" | "warning" | "promo"; active: boolean; order: number }

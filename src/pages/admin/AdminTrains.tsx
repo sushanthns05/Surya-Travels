@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
-import { collection, orderBy, query } from "firebase/firestore";
+import { collection, orderBy, query } from "@/services/store";
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, GripVertical, Plus, Pencil, Power, Trash2, Search } from "lucide-react";
 import { Alert, Badge, Button, DemoBadge, Modal, PageHeader, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
-import { db } from "@/firebase/config";
+import { db } from "@/services/store";
 import { adminApi, ApiError, errorMessage } from "@/services/api";
 import { TRAIN_CLASSES, TRAIN_CLASS_NAMES, runningDaysLabel, type Train, type TrainClass, type TrainStop } from "@shared";
 import { useCanEdit } from "./AdminApp";

@@ -34,6 +34,7 @@ import { seedDemoCatalog } from "./admin/seed";
 import { writeAuditAsync } from "./lib/audit";
 import { getLiveActivity } from "./stats/activity";
 import { catalogChanged } from "./lib/catalogCache";
+import * as data from "./data/service";
 import { deliverChartStatus, deliverRunChart, deliverTicket, deliverySetup } from "./notifications/messages";
 import { findTrainByNumber, getTrainChart, updateTrainPassenger } from "./trains/chart";
 import { setBlockedBerths } from "./trains/blocking";
@@ -58,6 +59,10 @@ const SUPER: AdminRole[] = ["super_admin"];
 
 // ───────────── Public (no sign-in required) ─────────────
 export const publicOps: OpMap = {
+  // Website data (replaces direct Firestore access); access rules are applied per caller inside.
+  dataGet: op({ schema: data.getSchema, access: "public", rate: { limit: 600, windowSec: 300 }, handler: (ctx, q) => data.dataGet(ctx, q) }),
+  dataQuery: op({ schema: data.querySchema, access: "public", rate: { limit: 300, windowSec: 300 }, handler: (ctx, q) => data.dataQuery(ctx, q) }),
+  dataWrite: op({ schema: data.writeSchema, access: "user", rate: { limit: 60, windowSec: 300 }, handler: (ctx, w) => data.dataWrite(ctx, w) }),
   searchTrains: op({
     schema: z.object({ from: stationCode, to: stationCode, date: dateSchema, classCode: trainClassSchema.optional() }).refine((q) => q.from !== q.to, "Origin and destination must differ"),
     access: "public",

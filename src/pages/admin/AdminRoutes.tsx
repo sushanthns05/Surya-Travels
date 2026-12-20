@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { collection, orderBy, query } from "firebase/firestore";
+import { collection, orderBy, query } from "@/services/store";
 import { Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { Alert, Button, DemoBadge, Modal, PageHeader, SelectInput, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
-import { db } from "@/firebase/config";
+import { db } from "@/services/store";
 import { adminApi, ApiError, errorMessage } from "@/services/api";
 import { formatDuration } from "@shared";
 import { useCanEdit } from "./AdminApp";
