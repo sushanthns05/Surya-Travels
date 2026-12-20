@@ -768,8 +768,8 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
 /** The moving train between two stops in the timeline. */
 /**
  * One side of a station's timings (arrival or departure). On top, the timetable time; under it, once it has
- * happened, the actual time: green when on time or early, red when late. Before then, a later expected time
- * shows in amber.
+ * happened, the actual time: green when on time or early, red when late. Before then, an expected time that
+ * differs from the timetable shows in amber (late) or green (early).
  */
 function TimeCell({
   scheduled,
@@ -803,8 +803,11 @@ function TimeCell({
         >
           {formatTimeIST(actual)}
         </p>
-      ) : expLate > 0 ? (
-        <p className="mt-1 text-[11px] font-medium leading-4 tabular-nums text-amber-600" title={`Expected ${expLate} min late`}>
+      ) : expLate !== 0 ? (
+        <p
+          className={`mt-1 text-[11px] font-medium leading-4 tabular-nums ${expLate > 0 ? "text-amber-600" : "text-emerald-600"}`}
+          title={expLate > 0 ? `Expected ${expLate} min late` : `Expected ${-expLate} min early`}
+        >
           exp {formatTimeIST(expected!)}
         </p>
       ) : null}

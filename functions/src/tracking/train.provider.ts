@@ -1,6 +1,6 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
-import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, sectionMotion, isGhatSection } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, sectionMotion, isGhatSection, applyEarlyRunning } from "../shared";
 import { runPlanFor } from "./lineControl";
 import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
@@ -244,7 +244,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       return out;
     };
     let runStops = runs
-      ? applyDelayRecovery(withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0), delayFromIndex)
+      ? applyEarlyRunning(applyDelayRecovery(withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0), delayFromIndex))
       : [];
     let state = computeRunState(runStops, now, cancelled || !runs);
 
@@ -301,17 +301,20 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     // Two exceptions show straight away: a delay measured from live GPS (it is where the train is now), and a
     // delay reported by Surya operations (a late start shows before the train leaves its first station).
     const lateAt = (x: RunStop | undefined) => (x ? Math.round(((x.expArr ?? x.expDep ?? 0) - (x.schArr ?? x.schDep ?? 0)) / 60_000) : 0);
+    // Once the train has left a stop, how late it is there is how late it left (an early arrival does not count).
+    const lateNow = (x: RunStop | undefined) =>
+      x && state.phase === "BETWEEN" && x.expDep !== null && x.schDep !== null ? Math.round((x.expDep - x.schDep) / 60_000) : lateAt(x);
     const opsReported = reported.at !== null && reported.minutes > 0 && !reported.reason?.startsWith("DEMO_");
     if (gps) {
       // delayMinutes already holds the GPS-measured delay.
     } else if (opsReported && runs && !cancelled && state.phase !== "COMPLETED") {
       delayMinutes =
         state.lastIndex >= delayFromIndex
-          ? lateAt(runStops[state.lastIndex])
-          : Math.max(state.lastIndex >= 0 ? lateAt(runStops[state.lastIndex]) : 0, reported.minutes);
+          ? lateNow(runStops[state.lastIndex])
+          : Math.max(state.lastIndex >= 0 ? lateNow(runStops[state.lastIndex]) : 0, reported.minutes);
     } else if (runs && !cancelled && state.phase !== "COMPLETED") {
       if (state.lastIndex >= 0 && state.lastIndex >= delayFromIndex) {
-        delayMinutes = lateAt(runStops[state.lastIndex]);
+        delayMinutes = lateNow(runStops[state.lastIndex]);
       } else if (state.lastIndex < delayFromIndex) {
         delayMinutes = 0;
       }

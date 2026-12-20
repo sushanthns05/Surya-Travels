@@ -410,7 +410,7 @@ describe("timetable speed profile", () => {
     const T = 25 * 60_000;
     const start = sectionMotion(38, T, 0);
     expect(start).toMatchObject({ km: 0, speedKmh: 0, phase: "ACCELERATING" });
-    expect(sectionMotion(38, T, 60_000).speedKmh).toBeLessThan(sectionMotion(38, T, 10 * 60_000).speedKmh);
+    expect(sectionMotion(38, T, 30_000).speedKmh).toBeLessThan(sectionMotion(38, T, 10 * 60_000).speedKmh);
     expect(sectionMotion(38, T, 10 * 60_000).phase).toBe("CRUISING");
     expect(sectionMotion(38, T, T - 60_000).phase).toBe("BRAKING");
     const end = sectionMotion(38, T, T);
