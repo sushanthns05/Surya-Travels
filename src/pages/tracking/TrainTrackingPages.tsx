@@ -873,9 +873,10 @@ function LiveStretch({
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-navy-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white shadow">
             <Gauge className="size-2.5 text-amber-400" /> {speed ?? 0} km/h
           </span>
-          <span className="min-w-0 truncate whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium tabular-nums text-amber-900 ring-1 ring-amber-200">
-            {remaining} km to {next.name}
-            {eta ? ` · ${formatTimeIST(eta)}` : ""}
+          <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium tabular-nums text-amber-900 ring-1 ring-amber-200">
+            <span className="shrink-0">{remaining} km to</span>
+            <span className="min-w-0 truncate">{next.name}</span>
+            {eta ? <span className="shrink-0 font-semibold">· {formatTimeIST(eta)}</span> : null}
           </span>
         </div>
       </div>
