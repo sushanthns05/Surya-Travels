@@ -773,11 +773,14 @@ describe("Delay reasons", () => {
     expect(live.delayReason?.label).toBe("Track change / diverted route");
     expect(live.delayReason?.note).toBe("Diverted via the loop line");
     expect(live.delayUpdates.map((u) => [u.delayMinutes, u.reason])).toEqual([[35, "TRACK_CHANGE"], [20, "SIGNAL"]]);
-    // Stops ahead carry the delay: 35 minutes, less what catch-up running wins back, plus any planned waits for
-    // crossing trains (at most 30 minutes each).
+    // The train leaves SBC 35 minutes late; running at line speed it wins time back, so it is never later
+    // at the end than when it left (plus any planned wait for a crossing train, at most 30 minutes).
+    const sbc = live.stops.find((x) => x.code === "SBC")!;
+    const lateAtSbc = Math.round((sbc.expectedDeparture! - sbc.scheduledDeparture!) / 60_000);
+    expect(lateAtSbc).toBeGreaterThanOrEqual(35);
+    expect(lateAtSbc).toBeLessThanOrEqual(35 + 30);
     const last = live.stops[live.stops.length - 1]!;
     const lateAtEnd = Math.round((last.expectedArrival! - last.scheduledArrival!) / 60_000);
-    expect(lateAtEnd).toBeGreaterThan(0);
     expect(lateAtEnd).toBeLessThanOrEqual(35 + 30);
     // Clearing the delay needs no reason.
     await call(adminOps, { ...ops, now: Date.now() + 1000 }, "reportTrainDelay", { trainId: t.trainId, startDate: t.startDate, delayMinutes: 0, fromStation: "SBC" });

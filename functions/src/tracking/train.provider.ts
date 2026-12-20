@@ -244,7 +244,11 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       return out;
     };
     let runStops = runs
-      ? applyEarlyRunning(applyDelayRecovery(withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0), delayFromIndex))
+      ? applyEarlyRunning(
+          applyDelayRecovery(withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0), delayFromIndex),
+          0,
+          delayMinutes > 0 ? delayFromIndex : -1,
+        )
       : [];
     let state = computeRunState(runStops, now, cancelled || !runs);
 

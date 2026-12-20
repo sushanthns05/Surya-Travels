@@ -219,7 +219,11 @@ export function isGhatSection(fromCode: string, toCode: string): boolean {
  * time again. A planned wait for another train (line control) is kept. `fromIndex` is the first stop whose times
  * may change.
  */
-export function applyEarlyRunning(stops: RunStop[], fromIndex = 0): RunStop[] {
+/**
+ * `delayedAt` is the station where Surya operations reported a delay: the train leaves there late as reported,
+ * however early it gets there.
+ */
+export function applyEarlyRunning(stops: RunStop[], fromIndex = 0, delayedAt = -1): RunStop[] {
   const out = stops.map((x) => ({ ...x }));
   for (let k = Math.max(1, fromIndex); k < out.length; k++) {
     const prev = out[k - 1]!;
@@ -233,7 +237,7 @@ export function applyEarlyRunning(stops: RunStop[], fromIndex = 0): RunStop[] {
     if (arr >= cur.expArr) continue;
     const oldArr = cur.expArr;
     cur.expArr = arr;
-    if (cur.expDep !== null && cur.schDep !== null) {
+    if (cur.expDep !== null && cur.schDep !== null && k !== delayedAt) {
       const halt = cur.schArr !== null ? Math.max(60_000, cur.schDep - cur.schArr) : 60_000;
       // A planned wait (the train stays longer than its halt) keeps its departure time.
       const held = cur.expDep - oldArr > halt + 30_000;

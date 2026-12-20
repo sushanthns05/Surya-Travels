@@ -31,6 +31,15 @@ describe("running at line speed", () => {
     expect(out[1]!.expDep).toBe(out[1]!.schDep);
   });
 
+  it("leaves a station late as reported there, however early it arrives", () => {
+    // Delay of 35 min reported at HAS: the train still gets there early, but leaves 35 min late.
+    const hasLate = stop("HAS", 183, 53, 55);
+    hasLate.expDep! += 35 * MIN;
+    const out = applyEarlyRunning([stop("CNPT", 147, -2, 0), hasLate], 0, 1);
+    expect(out[1]!.expArr!).toBeLessThan(out[1]!.schArr!);
+    expect(out[1]!.expDep).toBe(out[1]!.schDep! + 35 * MIN);
+  });
+
   it("keeps a planned wait for another train, and runs a ghat slowly", () => {
     // Waits 20 min at HAS for a crossing (departure 20 min after its time, arrival on time).
     const held = stop("HAS", 183, 53, 55);
