@@ -21,7 +21,8 @@ const DEMO_REASONS = [
   { code: "DEMO_CONGESTION", label: "Platform Congestion", note: "Awaiting platform clearance at the upcoming major junction" },
 ] as const;
 
-const DEMO_DELAY_MINUTES = [6, 9, 12, 15, 18, 22] as const;
+const NORMAL_DELAY_MINUTES = [1, 2, 3, 4] as const;
+const WORST_CASE_DELAY_MINUTES = [12, 18, 25, 30] as const;
 
 function hashString(input: string): number {
   let h = 2166136261;
@@ -45,7 +46,11 @@ export function getDemoDelayForRun(
   if (h % 20 >= 3) return null;
 
   const reason = DEMO_REASONS[(h >>> 4) % DEMO_REASONS.length]!;
-  const delayMinutes = DEMO_DELAY_MINUTES[(h >>> 8) % DEMO_DELAY_MINUTES.length]!;
+  // Almost always < 5 min; only rare worst-case incidents (10% of delayed runs) go up to 30 min max.
+  const isWorstCase = (h >>> 16) % 10 === 0;
+  const delayMinutes = isWorstCase
+    ? WORST_CASE_DELAY_MINUTES[(h >>> 8) % WORST_CASE_DELAY_MINUTES.length]!
+    : NORMAL_DELAY_MINUTES[(h >>> 8) % NORMAL_DELAY_MINUTES.length]!;
   const fromIndex = stopCount > 2 ? 1 + ((h >>> 12) % Math.max(1, stopCount - 2)) : 0;
 
   return {

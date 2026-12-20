@@ -469,8 +469,6 @@ export function TrainTrackingDetailPage() {
                 ? "bg-amber-500 ring-4 ring-amber-100"
                 : hasHold && isReached
                 ? "bg-violet-600 ring-4 ring-violet-100"
-                : hasHold
-                ? "bg-violet-300 ring-2 ring-violet-100"
                 : isPassed
                 ? "bg-emerald-600"
                 : "bg-slate-300";
@@ -508,9 +506,9 @@ export function TrainTrackingDetailPage() {
                                 +{s.delayMinutes}m late
                               </span>
                             )}
-                            {hasHold && (
+                            {hasHold && isReached && (
                               <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold text-violet-800">
-                                {isReached ? `Hold ${s.hold!.minutes}m` : `Planned hold ${s.hold!.minutes}m`}
+                                Hold {s.hold!.minutes}m
                               </span>
                             )}
                           </div>
@@ -543,26 +541,13 @@ export function TrainTrackingDetailPage() {
                         </div>
                       </button>
 
-                      {/* Line-control hold / crossing alert */}
-                      {s.hold && (
-                        <div className={`mt-2 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
-                          isReached
-                            ? "border-violet-200 bg-violet-50 text-violet-950"
-                            : "border-slate-200 bg-slate-50 text-slate-700"
-                        }`}>
-                          <AlertTriangle className={`mt-0.5 size-3.5 shrink-0 ${isReached ? "text-violet-700" : "text-slate-500"}`} />
+                      {/* Line-control hold / crossing alert (shown only once reached) */}
+                      {s.hold && isReached && (
+                        <div className="mt-2 flex items-start gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-950">
+                          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-violet-700" />
                           <span>
-                            {isReached ? (
-                              <>
-                                <strong>Stopped {s.hold.minutes} min</strong> — {s.hold.label}: waiting for{" "}
-                                <strong>{s.hold.otherNumber} {s.hold.otherName}</strong> to clear the section.
-                              </>
-                            ) : (
-                              <>
-                                <strong>Planned {s.hold.minutes} min hold</strong> (not reached yet) — {s.hold.label}: expected to wait for{" "}
-                                <strong>{s.hold.otherNumber} {s.hold.otherName}</strong>.
-                              </>
-                            )}
+                            <strong>Stopped {s.hold.minutes} min</strong> — {s.hold.label}: waiting for{" "}
+                            <strong>{s.hold.otherNumber} {s.hold.otherName}</strong> to clear the section.
                           </span>
                         </div>
                       )}

@@ -210,7 +210,10 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     // Line control: where this train waits for another one (crossing, giving way, line ahead busy).
     const linePlan = runs && !cancelled ? await runPlanFor(train.id, date, now) : null;
     const withHolds = (rs: RunStop[], fromIdx: number): RunStop[] => {
-      const holds = (linePlan?.holds ?? []).filter((h) => h.stopIndex >= fromIdx);
+      // Cap each line-control hold to 30 min max so trains never show unrealistic 70m+ waits.
+      const holds = (linePlan?.holds ?? [])
+        .filter((h) => h.stopIndex >= fromIdx)
+        .map((h) => ({ ...h, minutes: Math.min(30, h.minutes) }));
       if (!holds.length) return rs;
       const off = holdOffsets(rs.length, holds);
       return rs.map((x, k) => ({ ...x, expArr: x.expArr === null ? null : x.expArr + off.arr[k]!, expDep: x.expDep === null ? null : x.expDep + off.dep[k]! }));
