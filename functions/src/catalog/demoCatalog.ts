@@ -245,6 +245,14 @@ const CORRIDORS: Corridor[] = [
     ["Surya Kumaradhara Superfast", "Surya Kali Nadi Superfast", "Superfast", "09:00", "08:00", ["CC", "3A", "SL", "2S"], 0.9],
     ["Surya Bisle Ghat Night Mail", "Surya Gokarna Night Mail", "Mail", "16:30", "15:30", ["1A", "2A", "3A", "SL"], 1.08],
   ] },
+  // Surya Kaveri–Konkan line: Bengaluru – Kengeri – Mandya – Mysuru – Krishnarajanagara – Holenarasipur – Hassan –
+  // Sakleshpur ghat – Subrahmanya Road – Puttur – Bantwal – Surathkal – Mulki – Udupi – Barkur – Kundapura – Byndoor –
+  // Bhatkal – Murdeshwar – Honnavar – Kumta – Gokarna – Ankola – Karwar. Serves Kengeri, Mandya and Mysuru directly.
+  { cc: 38, stops: [["SBC", 0, 0], ["KGI", 12, 20], ["MYA", 93, 90], ["MYS", 138, 140], ["KRNR", 176, 178], ["HLN", 222, 220], ["HAS", 256, 252], ["SKLR", 298, 302], ["SBHR", 408, 482], ["PUT", 451, 530], ["BANT", 475, 561], ["SL", 513, 617], ["MULK", 525, 628], ["UD", 571, 658], ["BKJ", 594, 682], ["KUDA", 616, 707], ["BYNR", 663, 728], ["BTJL", 685, 750], ["MRDW", 706, 766], ["HNA", 742, 786], ["KT", 762, 804], ["GOK", 788, 819], ["ANKL", 799, 832], ["KAWR", 839, 907]], services: [
+    ["Surya Kaveri Konkan Express", "Surya Konkan Kaveri Express", "Express", "21:30", "20:15", ["2A", "3A", "SL", "2S"], 1.0],
+    ["Surya Hemavathi Superfast", "Surya Souparnika Superfast", "Superfast", "06:40", "06:20", ["CC", "3A", "SL", "2S"], 0.9],
+    ["Surya Kollur Mookambika Mail", "Surya Chamundeshwari Mail", "Mail", "17:20", "16:40", ["1A", "2A", "3A", "SL"], 1.08],
+  ] },
   // Surya Malnad line: Bengaluru – Shivamogga – Sagar – Siddapur – Sirsi – Yellapur – Hubballi
   { cc: 29, stops: [["SBC", 0, 0], ["TK", 70, 75], ["ASK", 165, 160], ["SMET", 275, 275], ["SAGR", 345, 350], ["SDPR", 385, 395], ["SRSI", 415, 430], ["YLP", 465, 485], ["UBL", 535, 560]], services: [
     ["Surya Sirsi Marikamba Express", "Surya Malnad Bengaluru Express", "Express", "22:00", "21:15", ["2A", "3A", "SL", "2S"], 1.0],

@@ -97,10 +97,13 @@ describe("demo train catalogue", () => {
     const direct = new Set(["SBC-MRDW", "MRDW-SBC"]); // dedicated single-train services
     for (const [k, n] of pairs) if (!direct.has(k)) expect(n).toBeGreaterThanOrEqual(5);
     expect(pairs.get("SBC-MRDW")).toBe(1);
-    expect(pairs.get("SBC-KAWR")).toBe(16); // 10 via the coast corridor + 1 direct + 5 via Subrahmanya Road
+    expect(pairs.get("SBC-KAWR")).toBe(21); // 10 via the coast corridor + 1 direct + 5 via Subrahmanya Road + 5 via Kengeri–Mysuru
     const karwar = trains.filter((t) => t.stops[0].code === "SBC" && t.stops[t.stops.length - 1].code === "KAWR");
-    for (const t of karwar) for (const c of ["KNGL", "CNPT", "GOK"]) expect(t.stationCodes).toContain(c);
-    expect(karwar.filter((t) => t.stationCodes.includes("SBHR"))).toHaveLength(5);
+    const viaMysuru = karwar.filter((t) => t.stationCodes.includes("KGI"));
+    expect(viaMysuru).toHaveLength(5);
+    for (const t of viaMysuru) for (const c of ["KGI", "MYA", "MYS", "HAS", "SBHR", "UD", "KUDA", "BYNR", "GOK"]) expect(t.stationCodes).toContain(c);
+    for (const t of karwar.filter((x) => !viaMysuru.includes(x))) for (const c of ["KNGL", "CNPT", "GOK"]) expect(t.stationCodes).toContain(c);
+    expect(karwar.filter((t) => t.stationCodes.includes("SBHR") && !t.stationCodes.includes("KGI"))).toHaveLength(5);
     expect(pairs.get("SBC-MYS")).toBeGreaterThanOrEqual(10);
     expect(pairs.get("CSMT-PUNE")).toBeGreaterThanOrEqual(10);
   });

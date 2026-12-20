@@ -1,4 +1,5 @@
 import { FieldValue, type Transaction, type DocumentReference } from "firebase-admin/firestore";
+import { deliverCancellation } from "../notifications/messages";
 import { logger } from "firebase-functions";
 import { db } from "../lib/firebase";
 import { fail, AppError } from "../lib/errors";
@@ -1001,6 +1002,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
           : "No refund is applicable for this cancellation.",
       bookingId,
     });
+    await deliverCancellation(bookingId).catch(() => undefined);
   }
   return { status: "CANCELLED", refundPaise: res.refundPaise, refundId: res.refundId };
 }

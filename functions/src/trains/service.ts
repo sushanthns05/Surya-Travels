@@ -315,14 +315,9 @@ export function searchTrains(q: { from: string; to: string; date: string; classC
   return searchMemo(`${q.from}|${q.to}|${q.date}|${q.classCode ?? ""}|${bookingWindowDays}`, () => searchTrainsNow(q, now, bookingWindowDays), now);
 }
 
-async function searchTrainsNow(q: { from: string; to: string; date: string; classCode?: TrainClass }, now: number, bookingWindowDays: number) {
-  // Searching nearby stations is only useful between cities: inside one city (Bengaluru -> Whitefield) widening
-  // both ends would match unrelated trips such as Yesvantpur -> KSR Bengaluru, so match the exact stations.
-  const sameCity = getStation(q.from) && getStation(q.from)?.city === getStation(q.to)?.city;
-  const fromCodes = sameCity ? [q.from] : sameCityCodes(q.from);
-  const toCodes = new Set(sameCity ? [q.to] : sameCityCodes(q.to));
-  const all = await catalog<Omit<Train, "id">>("trains", now);
-  const trains = (all as Train[]).filter((t) => t.active && t.stationCodes?.some((c) => fromCodes.includes(c)));
+/** Trains that stop at exactly these stations, in this order (boarding stop must have a departure). */
+function matchTrains(all: Train[], fromCodes: string[], toCodes: Set<string>, classCode?: TrainClass) {
+  const trains = all.filter((t) => t.active && t.stationCodes?.some((c) => fromCodes.includes(c)));
   const matches: { train: Train; from: string; to: string }[] = [];
   for (const train of trains) {
     const fromStop = train.stops.find((s) => fromCodes.includes(s.code) && s.departure);
@@ -330,9 +325,38 @@ async function searchTrainsNow(q: { from: string; to: string; date: string; clas
     const fi = train.stops.indexOf(fromStop);
     const toStop = train.stops.slice(fi + 1).find((s) => toCodes.has(s.code));
     if (!toStop) continue;
-    if (q.classCode && !train.classes[q.classCode]) continue;
+    if (classCode && !train.classes[classCode]) continue;
     matches.push({ train, from: fromStop.code, to: toStop.code });
   }
+  return { trains, matches };
+}
+
+/**
+ * When no train runs between the exact stations searched, the other stations of the same cities that do have
+ * trains (e.g. no train stops at Kengeri for Byndoor, but 16 run from KSR Bengaluru). Offered as a separate
+ * search, never mixed into the results.
+ */
+export async function nearbyTrainStations(q: { from: string; to: string; classCode?: TrainClass }, now: number): Promise<{ from: string; to: string; trains: number }[]> {
+  const fromSt = getStation(q.from);
+  const toSt = getStation(q.to);
+  if (!fromSt || !toSt || fromSt.city === toSt.city) return [];
+  const all = (await catalog<Omit<Train, "id">>("trains", now)) as Train[];
+  const { matches } = matchTrains(all, sameCityCodes(q.from), new Set(sameCityCodes(q.to)), q.classCode);
+  const counts = new Map<string, number>();
+  for (const m of matches) counts.set(`${m.from}|${m.to}`, (counts.get(`${m.from}|${m.to}`) ?? 0) + 1);
+  return [...counts.entries()]
+    .map(([k, trains]) => ({ from: k.split("|")[0]!, to: k.split("|")[1]!, trains }))
+    .sort((a, b) => b.trains - a.trains)
+    .slice(0, 4);
+}
+
+async function searchTrainsNow(q: { from: string; to: string; date: string; classCode?: TrainClass }, now: number, bookingWindowDays: number) {
+  // Only trains that stop at the stations searched: a search from Kengeri must not list trains that leave from
+  // KSR Bengaluru and never call at Kengeri. Other stations in the same city are offered separately.
+  const fromCodes = [q.from];
+  const toCodes = new Set([q.to]);
+  const all = await catalog<Omit<Train, "id">>("trains", now);
+  const { trains, matches } = matchTrains(all as Train[], fromCodes, toCodes, q.classCode);
   const results = await buildResults(trains, matches, q.date, now, bookingWindowDays);
   return results.sort((a, b) => a.departureEpoch - b.departureEpoch);
 }

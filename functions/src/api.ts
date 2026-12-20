@@ -2,6 +2,7 @@
  * Operation registry. Each callable Cloud Function dispatches to one of these maps; every operation declares
  * its input schema, who may call it and its rate limit (see lib/dispatcher.ts).
  */
+import { nearbyTrainStations } from "./trains/service";
 import * as live from "./realtime/tatkal";
 import * as tatkal from "./tatkal/service";
 import { reserveBusTatkal } from "./buses/tatkal";
@@ -38,7 +39,7 @@ import { writeAuditAsync } from "./lib/audit";
 import { getLiveActivity } from "./stats/activity";
 import { catalogChanged, invalidateCaches } from "./lib/catalogCache";
 import * as data from "./data/service";
-import { deliverChartStatus, deliverRunChart, deliverTicket, deliverySetup } from "./notifications/messages";
+import { deliverCancellation, deliverChartStatus, deliverRefundUpdate, deliverRunChart, deliverTicket, deliverySetup } from "./notifications/messages";
 import { findTrainByNumber, getTrainChart, updateTrainPassenger } from "./trains/chart";
 import { setBlockedBerths } from "./trains/blocking";
 import { deleteStation, listAllStations, listCustomStations, stationInputSchema, upsertStation } from "./stations/service";
@@ -70,7 +71,10 @@ export const publicOps: OpMap = {
     schema: z.object({ from: stationCode, to: stationCode, date: dateSchema, classCode: trainClassSchema.optional() }).refine((q) => q.from !== q.to, "Origin and destination must differ"),
     access: "public",
     rate: { limit: 60, windowSec: 60 },
-    handler: async (ctx, q) => ({ results: await getTrainProvider().searchTrains(q, ctx.now), simulated: getTrainProvider().isDemo }),
+    handler: async (ctx, q) => {
+      const results = await getTrainProvider().searchTrains(q, ctx.now);
+      return { results, simulated: getTrainProvider().isDemo, nearby: results.length ? [] : await nearbyTrainStations(q, ctx.now) };
+    },
   }),
   getTrainDetails: op({
     schema: z.object({ trainId: docId, from: stationCode.optional(), to: stationCode.optional(), date: dateSchema.optional() }),
@@ -393,11 +397,16 @@ export const adminOps: OpMap = {
 
   deliverySetup: op({ schema: z.object({}).optional(), access: ALL_ADMINS, handler: async () => deliverySetup() }),
   resendBookingMessage: op({
-    schema: z.object({ bookingId: docId, kind: z.enum(["ticket", "chart"]) }),
+    schema: z.object({ bookingId: docId, kind: z.enum(["ticket", "chart", "cancellation", "refund"]) }),
     access: ALL_ADMINS,
     rate: { limit: 30, windowSec: 300 },
     handler: async (ctx, q) => {
-      const r = q.kind === "ticket" ? await deliverTicket(q.bookingId) : await deliverChartStatus(q.bookingId);
+      const refundId = async () => ((await db().collection("bookings").doc(q.bookingId).get()).data()?.refund?.refundId as string | undefined) ?? "";
+      const r =
+        q.kind === "ticket" ? await deliverTicket(q.bookingId)
+        : q.kind === "chart" ? await deliverChartStatus(q.bookingId)
+        : q.kind === "cancellation" ? await deliverCancellation(q.bookingId)
+        : await deliverRefundUpdate(await refundId(), { force: true });
       await writeAuditAsync(ctx, { action: `booking.message.${q.kind}`, entityType: "booking", entityId: q.bookingId, after: r as unknown as Record<string, unknown> });
       return r;
     },

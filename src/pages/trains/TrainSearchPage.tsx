@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { clsx } from "clsx";
 import { Train, TriangleAlert } from "lucide-react";
 import { SearchWidget } from "@/components/booking/SearchWidget";
@@ -24,7 +24,7 @@ export function TrainSearchPage() {
   useDocumentTitle(valid ? `Trains ${from} → ${to}` : "Search trains");
 
   const { data, loading, error, reload, refresh } = useAsync(
-    () => (valid ? publicApi<{ results: TrainSearchResult[]; simulated: boolean }>("searchTrains", { from, to, date }) : Promise.resolve(null)),
+    () => (valid ? publicApi<{ results: TrainSearchResult[]; simulated: boolean; nearby?: { from: string; to: string; trains: number }[] }>("searchTrains", { from, to, date }) : Promise.resolve(null)),
     [from, to, date, valid],
   );
   // Seats are sold continuously: keep availability current without a page reload.
@@ -100,7 +100,24 @@ export function TrainSearchPage() {
               <EmptyState icon={<TriangleAlert className="size-6" />} title="We couldn't load trains" action={<button className="text-sm font-semibold text-royal-700" onClick={() => void reload()}>Try again</button>}>{error}</EmptyState>
             ) : results.length === 0 ? (
               <EmptyState icon={<Train className="size-6" />} title={data?.results.length ? "No trains match your filters" : "No trains found on this route"} action={active ? <button className="text-sm font-semibold text-royal-700" onClick={() => setFilters(emptyTrainFilters())}>Clear filters</button> : undefined}>
-                {data?.results.length ? "Try removing some filters." : "Try a different date or nearby stations. Searching a city includes all its stations."}
+                {data?.results.length ? (
+                  "Try removing some filters."
+                ) : data?.nearby?.length ? (
+                  <span className="block space-y-2">
+                    <span className="block">No Surya train stops at both {getStation(from)?.name} ({from}) and {getStation(to)?.name} ({to}) on this date. Trains do run between these nearby stations:</span>
+                    {data.nearby.map((n) => (
+                      <Link
+                        key={`${n.from}-${n.to}`}
+                        className="block font-semibold text-royal-700 hover:underline"
+                        to={`/trains/search?${new URLSearchParams({ from: n.from, to: n.to, date, ...(cls ? { class: cls } : {}), ...(quota === "TQ" ? { quota } : {}) }).toString()}`}
+                      >
+                        {getStation(n.from)?.name} ({n.from}) → {getStation(n.to)?.name} ({n.to}) · {n.trains} train{n.trains === 1 ? "" : "s"}
+                      </Link>
+                    ))}
+                  </span>
+                ) : (
+                  "Try a different date, or a nearby station."
+                )}
               </EmptyState>
             ) : (
               <div className="space-y-4">

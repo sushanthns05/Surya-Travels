@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { deliverRefundUpdate } from "../notifications/messages";
 import { FieldValue } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { db } from "../lib/firebase";
@@ -312,6 +313,8 @@ export async function setRefundStatus(refundId: string, status: RefundStatus, ex
         : `Your refund of ${formatINR(r.amountPaise)} for ${r.reference} is ${label}.${r.isDemo ? " This booking was paid with a test payment, so no money was charged or returned." : ""}`,
     bookingId: r.bookingId,
   });
+  // Email the customer once the money has gone (or the attempt failed). Never blocks the refund itself.
+  if (status === "SUCCESSFUL" || status === "FAILED") await deliverRefundUpdate(refundId).catch(() => undefined);
   return { refundId, status };
 }
 

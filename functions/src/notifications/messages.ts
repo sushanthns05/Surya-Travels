@@ -172,6 +172,111 @@ export async function deliverNotConfirmed(bookingId: string, refundPaise: number
   }
 }
 
+interface RefundData {
+  bookingId: string;
+  reference: string;
+  amountPaise: number;
+  status: "PENDING" | "PROCESSING" | "SUCCESSFUL" | "FAILED";
+  provider?: string;
+  isDemo?: boolean;
+  refundUtr?: string;
+  refundNote?: string;
+  providerRefundId?: string;
+}
+
+const PROVIDER_WAY: Record<string, string> = {
+  razorpay: "to the card, UPI app or bank account you paid with",
+  upi_direct: "by UPI to the account you paid from",
+  counter: "as arranged at the Surya Travels counter",
+};
+
+const moneyTable = (rows: [string, string][]) =>
+  `<table style="border-collapse:collapse;margin:14px 0 0;font-size:14px">${rows.map(([k, v]) => `<tr><td style="padding:4px 16px 4px 0;color:#667085">${esc(k)}</td><td style="padding:4px 0"><b>${esc(v)}</b></td></tr>`).join("")}</table>`;
+
+/** Booking cancelled: what was paid, the cancellation charge and the refund due (or that none is due). */
+export async function deliverCancellation(bookingId: string): Promise<Outcome> {
+  try {
+    const b = (await load(bookingId)) as (BookingData & { status: string; fare: { totalPaise: number }; payment?: { provider?: string } | null; cancellation?: { refundPaise?: number; refundPercent?: number; at?: number; byRole?: string } | null; refund?: { amountPaise?: number } | null }) | null;
+    if (!b) return { skipped: "Booking not found" };
+    if (b.status !== "CANCELLED") return { skipped: "The booking is not cancelled." };
+    const sup = await support();
+    const paid = b.payment ? b.fare.totalPaise : 0;
+    const refund = Number(b.refund?.amountPaise ?? b.cancellation?.refundPaise ?? 0);
+    const way = PROVIDER_WAY[b.payment?.provider ?? ""] ?? "to your original payment method";
+    const byUs = b.cancellation?.byRole && b.cancellation.byRole !== "customer";
+    const intro = byUs ? "Surya Travels has cancelled this booking. You cannot travel on it." : "Your booking has been cancelled as you asked. You cannot travel on it.";
+    const refundText = !paid
+      ? "No payment was taken for this booking, so there is nothing to refund."
+      : refund > 0
+        ? `A refund of ${formatINR(refund)} has been started. It will be returned ${way}, and we will email you again as soon as the money has been sent.`
+        : "Under the cancellation policy no refund is due for this cancellation.";
+    const rows: [string, string][] = paid ? [["Amount paid", formatINR(paid)], ["Cancellation charge", formatINR(Math.max(0, paid - refund))], ["Refund", formatINR(refund)]] : [];
+    const email = await sendEmail({
+      to: b.contact.email,
+      subject: `Cancelled: ${b.reference} · ${refund > 0 ? `refund ${formatINR(refund)}` : "no refund due"}`,
+      text: `${intro}\n\nBooking ${b.reference}\n${journeyLine(b)}\n\n${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}${rows.length ? "\n\n" : ""}${refundText}\n\nHelp: ${sup.email} | ${sup.phone}`,
+      html: html("Booking cancelled", intro, b, `${rows.length ? moneyTable(rows) : ""}<p style="margin:14px 0 0">${esc(refundText)}</p>`, sup),
+    });
+    return await record(bookingId, "cancellation", email, attemptsOf(b, "cancellation"));
+  } catch (e) {
+    logger.warn("Cancellation email failed", { bookingId, err: (e as Error).message });
+    return { email: "FAILED", error: (e as Error).message };
+  }
+}
+
+/**
+ * Refund sent (or failed): emailed whenever a refund reaches SUCCESSFUL or FAILED, whatever the reason for it
+ * (cancellation, waitlist not confirmed, failed or duplicate payment). Sent once per refund and status.
+ */
+export async function deliverRefundUpdate(refundId: string, opts: { force?: boolean } = {}): Promise<Outcome> {
+  try {
+    const rs = await db().collection("refunds").doc(refundId).get();
+    if (!rs.exists) return { skipped: "Refund not found" };
+    const r = rs.data() as RefundData;
+    if (r.status !== "SUCCESSFUL" && r.status !== "FAILED") return { skipped: "The refund has not been sent yet." };
+    const b = (await load(r.bookingId)) as (BookingData & { delivery?: Record<string, { email?: string; refundId?: string; refundStatus?: string }> }) | null;
+    if (!b) return { skipped: "Booking not found" };
+    const prev = b.delivery?.refund;
+    if (!opts.force && prev?.email === "SENT" && prev.refundId === refundId && prev.refundStatus === r.status) return { skipped: "Already emailed." };
+    const sup = await support();
+    const amount = formatINR(r.amountPaise);
+    const way = PROVIDER_WAY[r.provider ?? ""] ?? "to your original payment method";
+    let title: string;
+    let intro: string;
+    let detail: string;
+    if (r.status === "SUCCESSFUL") {
+      title = "Your refund has been sent";
+      intro = r.isDemo ? `The refund of ${amount} for this booking is complete. This booking was paid with a test payment, so no money was charged or returned.` : `We have sent your refund of ${amount} ${way}.`;
+      const ref = r.refundUtr ? `UPI reference (UTR): ${r.refundUtr}` : r.providerRefundId ? `Refund ID: ${r.providerRefundId}` : r.refundNote ? `Details: ${r.refundNote}` : "";
+      detail = `${ref ? `${ref}. ` : ""}${r.provider === "razorpay" ? "Banks usually show it within 5–7 working days." : r.provider === "upi_direct" ? "UPI refunds usually show within a few minutes; check your bank app." : ""} If you can't see it, reply with your booking reference.`;
+    } else {
+      title = "Your refund could not be sent yet";
+      intro = `We tried to send your refund of ${amount}, but it did not go through. Nothing is lost: our team will retry and email you when it has been sent.`;
+      detail = "If you have changed bank accounts or UPI IDs since paying, contact us so we can send it to the right place.";
+    }
+    const rows: [string, string][] = [["Refund amount", amount], ["Status", r.status === "SUCCESSFUL" ? "Sent" : "Not sent yet"]];
+    if (r.refundUtr) rows.push(["UPI reference (UTR)", r.refundUtr]);
+    else if (r.providerRefundId) rows.push(["Refund ID", r.providerRefundId]);
+    const email = await sendEmail({
+      to: b.contact.email,
+      subject: r.status === "SUCCESSFUL" ? `Refund sent: ${amount} for ${b.reference}` : `Refund pending: ${b.reference}`,
+      text: `${intro}\n\nBooking ${b.reference}\n${journeyLine(b)}\n\n${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${detail}\n\nHelp: ${sup.email} | ${sup.phone}`,
+      html: html(title, intro, b, `${moneyTable(rows)}<p style="margin:14px 0 0">${esc(detail)}</p>`, sup),
+    });
+    const result = { email: email.status, error: email.error ?? null };
+    const attempts = email.status === "FAILED" ? attemptsOf(b, "refund") + 1 : 0;
+    await db()
+      .collection("bookings")
+      .doc(r.bookingId)
+      .set({ delivery: { refund: { email: email.status, error: result.error, at: Date.now(), attempts, refundId, refundStatus: r.status } }, emailStatus: email.status, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
+      .catch(() => undefined);
+    return result;
+  } catch (e) {
+    logger.warn("Refund email failed", { refundId, err: (e as Error).message });
+    return { email: "FAILED", error: (e as Error).message };
+  }
+}
+
 /** Full reservation chart for one train run, emailed once to operations (CHART_EMAIL_TO, comma-separated). */
 export async function deliverRunChart(trainId: string, startDate: string, now = Date.now(), opts: { force?: boolean; to?: string[] } = {}): Promise<"SENT" | "SKIPPED" | "FAILED" | "DISABLED"> {
   const to = opts.to?.length ? opts.to : (process.env.CHART_EMAIL_TO ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -269,7 +374,7 @@ export async function retryFailedEmails(now = Date.now()): Promise<{ retried: nu
     const snap = await db().collection("bookings").where("emailStatus", "==", status).get();
     for (const d of snap.docs) {
       const b = d.data() as BookingData & { delivery?: Record<string, { email: string; at?: number; attempts?: number }>; journey: { departureEpoch?: number } };
-      if (typeof b.journey.departureEpoch === "number" && b.journey.departureEpoch < now) continue;
+      const departed = typeof b.journey.departureEpoch === "number" && b.journey.departureEpoch < now;
       const due = (key: string) => {
         const r = b.delivery?.[key];
         if (!r || (r.email !== "FAILED" && r.email !== "DISABLED")) return false;
@@ -277,6 +382,19 @@ export async function retryFailedEmails(now = Date.now()): Promise<{ retried: nu
         return r.email === "DISABLED" || (n < MAX_ATTEMPTS && now - (r.at ?? 0) >= backoffMs(n));
       };
       try {
+        // Refund and cancellation emails matter after departure too; ticket and chart emails do not.
+        const refund = (b as { refund?: { refundId?: string; status?: string } | null }).refund;
+        if (refund?.refundId && (refund.status === "SUCCESSFUL" || refund.status === "FAILED") && due("refund")) {
+          await deliverRefundUpdate(refund.refundId);
+          retried++;
+          continue;
+        }
+        if (b.status === "CANCELLED" && due("cancellation")) {
+          await deliverCancellation(d.id);
+          retried++;
+          continue;
+        }
+        if (departed) continue;
         if (b.status === "CANCELLED" && due("notConfirmed")) {
           await deliverNotConfirmed(d.id, Number((b as { refund?: { amountPaise?: number } }).refund?.amountPaise ?? 0));
           retried++;

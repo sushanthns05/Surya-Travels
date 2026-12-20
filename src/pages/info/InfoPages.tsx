@@ -19,7 +19,7 @@ export function ModeLandingPage({ mode }: { mode: "train" | "bus" }) {
     <div className="container-page py-8">
       <PageHeader
         title={mode === "train" ? "Book train tickets" : "Book bus tickets"}
-        subtitle={mode === "train" ? "Search by station name, code or city. Searching a city includes all its stations." : "Compare AC, non-AC, sleeper and seater buses and pick your exact seat."}
+        subtitle={mode === "train" ? "Search by station name, code or city. Results list the trains that stop at the stations you choose." : "Compare AC, non-AC, sleeper and seater buses and pick your exact seat."}
       />
       <SearchWidget initialMode={mode} />
       <div className="mt-8 grid gap-4 md:grid-cols-3">

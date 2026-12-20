@@ -222,26 +222,30 @@ export const deliveryText = (r: Delivery) =>
 
 /** Shows what was emailed for a booking and lets any admin send the ticket or chart status again. */
 function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: boolean) => void | Promise<void> }) {
-  const [busy, setBusy] = useState<"ticket" | "chart" | null>(null);
+  type Kind = "ticket" | "chart" | "cancellation" | "refund";
+  const [busy, setBusy] = useState<Kind | null>(null);
   const delivery = (b as Booking & { delivery?: Record<string, Delivery> }).delivery ?? {};
-  if (b.status !== "CONFIRMED" && !Object.keys(delivery).length) return null;
-  const send = async (kind: "ticket" | "chart") => {
+  const refund = (b as Booking & { refund?: { status?: string } | null }).refund;
+  const refundDone = refund?.status === "SUCCESSFUL" || refund?.status === "FAILED";
+  if (b.status !== "CONFIRMED" && b.status !== "CANCELLED" && !Object.keys(delivery).length) return null;
+  const NAMES: Record<Kind, string> = { ticket: "Ticket", chart: "Chart status", cancellation: "Cancellation", refund: "Refund" };
+  const send = async (kind: Kind) => {
     setBusy(kind);
     try {
       const r = await adminApi<Delivery | { skipped: string }>("resendBookingMessage", { bookingId: b.id, kind });
       if ("skipped" in r) await onDone(r.skipped, false);
-      else await onDone(`${kind === "ticket" ? "Ticket" : "Chart status"} to ${b.contact.email}: ${deliveryText(r)}.`, r.email === "SENT");
+      else await onDone(`${NAMES[kind]} email to ${b.contact.email}: ${deliveryText(r)}.`, r.email === "SENT");
     } catch (e) {
       await onDone(errorMessage(e), false);
     } finally {
       setBusy(null);
     }
   };
-  const labels: Record<string, string> = { ticket: "Ticket", chart: "Chart status", notConfirmed: "Not confirmed" };
+  const labels: Record<string, string> = { ticket: "Ticket", chart: "Chart status", notConfirmed: "Not confirmed", cancellation: "Cancellation", refund: "Refund" };
   return (
     <div className="rounded-lg border border-line p-3 text-sm">
       <h3 className="font-semibold">Emails</h3>
-      <p className="mt-0.5 text-xs text-muted">The ticket email goes automatically when the booking is confirmed, and the chart email 4 hours before departure. Use these buttons only to send again.</p>
+      <p className="mt-0.5 text-xs text-muted">Emails go automatically: the ticket when the booking is confirmed, the chart status 4 hours before departure, the cancellation when it is cancelled, and the refund email when the refund is sent. Use these buttons only to send again.</p>
       {Object.keys(delivery).length ? (
         <ul className="mt-1 space-y-0.5 text-xs text-muted">
           {Object.entries(delivery).map(([k, r]) => (
@@ -255,6 +259,12 @@ function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: b
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" variant="outline" loading={busy === "ticket"} onClick={() => send("ticket")}>Send ticket email</Button>
           {b.mode === "train" && <Button size="sm" variant="outline" loading={busy === "chart"} disabled={!b.chartPrepared} title={b.chartPrepared ? undefined : "Available once the chart is prepared (4 hours before departure)"} onClick={() => send("chart")}>Send chart email</Button>}
+        </div>
+      )}
+      {b.status === "CANCELLED" && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" loading={busy === "cancellation"} onClick={() => send("cancellation")}>Send cancellation email</Button>
+          {refund && <Button size="sm" variant="outline" loading={busy === "refund"} disabled={!refundDone} title={refundDone ? undefined : "Available once the refund is marked sent (or failed)"} onClick={() => send("refund")}>Send refund email</Button>}
         </div>
       )}
     </div>

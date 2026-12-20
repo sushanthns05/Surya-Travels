@@ -694,6 +694,72 @@ describe("Automatic email retry", () => {
   });
 });
 
+describe("Train search by station", () => {
+  it("lists only trains that stop at the stations searched, and offers nearby stations when there are none", async () => {
+    const date = addDays(DATE, 3);
+    const kgi = await call<{ results: TrainSearchResult[]; nearby: unknown[] }>(publicOps, ctx(null), "searchTrains", { from: "KGI", to: "BYNR", date });
+    expect(kgi.results.length).toBeGreaterThanOrEqual(5);
+    expect(kgi.results.every((r) => r.from === "KGI" && r.to === "BYNR")).toBe(true);
+    const sbc = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "BYNR", date });
+    expect(sbc.results.every((r) => r.from === "SBC")).toBe(true);
+    // No train stops at Bengaluru Cantonment for Byndoor: none listed, nearby Bengaluru stations offered instead.
+    const bnc = await call<{ results: TrainSearchResult[]; nearby: { from: string; to: string; trains: number }[] }>(publicOps, ctx(null), "searchTrains", { from: "BNC", to: "BYNR", date });
+    expect(bnc.results).toHaveLength(0);
+    expect(bnc.nearby.length).toBeGreaterThan(0);
+    expect(bnc.nearby.every((n) => n.to === "BYNR" && n.from !== "BNC" && n.trains > 0)).toBe(true);
+  });
+});
+
+describe("Cancellation and refund emails", () => {
+  it("emails the cancellation with the refund due, then the refund once it is sent, once each", async () => {
+    const mails: { to: string; subject: string; text: string }[] = [];
+    setDeliveryFetch(async (_url, init) => {
+      const m = JSON.parse(init.body) as { to: { email: string }[]; subject: string; textContent: string };
+      mails.push({ to: m.to[0]!.email, subject: m.subject, text: m.textContent });
+      return { ok: true, status: 201, text: async () => "{}" };
+    });
+    Object.assign(process.env, { EMAIL_PROVIDER: "brevo", EMAIL_FROM: "Surya Travels <tickets@example.com>", BREVO_API_KEY: "k" });
+    try {
+      const uid = "u-refund-mail";
+      const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: addDays(DATE, 12) });
+      const t = s.results[0]!;
+      const c = await call<{ bookingId: string; reference: string }>(customerOps, ctx(uid), "createBooking", {
+        mode: "train", trainId: t.trainId, date: t.journeyDate, from: t.from, to: t.to, classCode: t.classes[0]!.classCode,
+        passengers: [{ name: "Refund Rider", age: 34, gender: "F" }], contact: { phone: "9876512347", email: "refund.rider@example.com" }, idempotencyKey: key(),
+      });
+      await call(paymentOps, ctx(uid), "completeDemoPayment", { bookingId: c.bookingId, outcome: "success" });
+      const cancelled = await call<{ refundPaise: number; refundId: string }>(customerOps, ctx(uid), "cancelBooking", { bookingId: c.bookingId, reason: "Plans changed" });
+      expect(cancelled.refundPaise).toBeGreaterThan(0);
+
+      const cancelMail = mails.filter((m) => m.subject.startsWith(`Cancelled: ${c.reference}`));
+      expect(cancelMail).toHaveLength(1);
+      expect(cancelMail[0]!.to).toBe("refund.rider@example.com");
+      expect(cancelMail[0]!.text).toContain("Refund:");
+      expect(cancelMail[0]!.text).toContain("has been started");
+      const ref = db().collection("bookings").doc(c.bookingId);
+      expect((await ref.get()).data()!.delivery.cancellation.email).toBe("SENT");
+
+      // Nothing about the refund itself until it is sent.
+      await call(adminOps, ctx("ops-refund", "ops_admin"), "updateRefund", { refundId: cancelled.refundId, action: "mark_processing" });
+      expect(mails.filter((m) => m.subject.startsWith("Refund"))).toHaveLength(0);
+      await call(adminOps, ctx("ops-refund", "ops_admin"), "updateRefund", { refundId: cancelled.refundId, action: "mark_successful" });
+      const sentMail = mails.filter((m) => m.subject.startsWith("Refund sent:") && m.subject.includes(c.reference));
+      expect(sentMail).toHaveLength(1);
+      expect((await ref.get()).data()!.delivery.refund).toMatchObject({ email: "SENT", refundId: cancelled.refundId, refundStatus: "SUCCESSFUL" });
+
+      // Retries and repeated updates never send it twice; an admin can still resend on purpose.
+      await retryFailedEmails(Date.now() + 3_600_000);
+      expect(mails.filter((m) => m.subject.includes(c.reference))).toHaveLength(3); // ticket, cancellation, refund
+      const again = await call<{ email: string }>(adminOps, ctx("sup-refund", "support"), "resendBookingMessage", { bookingId: c.bookingId, kind: "refund" });
+      expect(again.email).toBe("SENT");
+      expect(mails.filter((m) => m.subject.startsWith("Refund sent:") && m.subject.includes(c.reference))).toHaveLength(2);
+    } finally {
+      setDeliveryFetch(null);
+      for (const k of ["EMAIL_PROVIDER", "EMAIL_FROM", "BREVO_API_KEY"]) delete process.env[k];
+    }
+  });
+});
+
 describe("Website data through the API", () => {
   it("applies the old Firestore access rules per caller", async () => {
     const get = (c: CallContext, path: string[]) => call<{ exists: boolean; data: any }>(publicOps, c, "dataGet", { path });
