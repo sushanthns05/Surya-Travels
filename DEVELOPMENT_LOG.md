@@ -62,6 +62,9 @@
 - Crew phones send train GPS (`POST /api/tracking/trains/location`); the map shows the real position, speed in km/h, delay measured from GPS, and expected times at every stop.
 - Delay reasons (required) for trains and buses, with a timeline of updates on the tracking page.
 - Tracking page: live speed, next-station countdown, train gliding along the line between updates, delay banner, current stop kept in view.
+- Timetable speed profile (speeds up, cruises, brakes; ghats slower), worked out every second on the page.
+- Admin delay form: On time / Delayed switch with required reason.
+- Three dedicated SMVT Bengaluru coastal trains via Mysuru (to Karwar 93901/02, Honnavar 94001/02, Murdeshwar 94101/02); new stations Ramanagaram (RMGM) and Channapatna (CPT).
 
 ## Known limitations
 

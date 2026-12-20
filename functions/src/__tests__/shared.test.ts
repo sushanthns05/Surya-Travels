@@ -94,7 +94,8 @@ describe("demo train catalogue", () => {
       const k = `${t.stops[0].code}-${t.stops[t.stops.length - 1].code}`;
       pairs.set(k, (pairs.get(k) ?? 0) + 1);
     }
-    const direct = new Set(["SBC-MRDW", "MRDW-SBC"]); // dedicated single-train services
+    // dedicated single-train services
+    const direct = new Set(["SBC-MRDW", "MRDW-SBC", "SMVB-KAWR", "KAWR-SMVB", "SMVB-HNA", "HNA-SMVB", "SMVB-MRDW", "MRDW-SMVB"]);
     for (const [k, n] of pairs) if (!direct.has(k)) expect(n).toBeGreaterThanOrEqual(5);
     expect(pairs.get("SBC-MRDW")).toBe(1);
     expect(pairs.get("SBC-KAWR")).toBe(21); // 10 via the coast corridor + 1 direct + 5 via Subrahmanya Road + 5 via Kengeri–Mysuru
@@ -105,6 +106,14 @@ describe("demo train catalogue", () => {
     for (const t of karwar.filter((x) => !viaMysuru.includes(x))) for (const c of ["KNGL", "CNPT", "GOK"]) expect(t.stationCodes).toContain(c);
     expect(karwar.filter((t) => t.stationCodes.includes("SBHR") && !t.stationCodes.includes("KGI"))).toHaveLength(5);
     expect(pairs.get("SBC-MYS")).toBeGreaterThanOrEqual(10);
+    // SMVT coastal trains via Mysuru: one each to Karwar, Honnavar and Murdeshwar, with returns.
+    const smvt = ["SMVB", "BNC", "SBC", "KGI", "RMGM", "CPT", "MYA", "MYS", "KRNR", "HLN", "HAS", "SKLR", "SBHR", "PUT", "BANT", "MAJN", "MAQ", "SL", "MULK", "UD", "BKJ", "KUDA", "BYNR", "BTJL", "MRDW", "HNA", "KT", "GOK", "ANKL", "KAWR"];
+    for (const [end, n] of [["KAWR", 30], ["HNA", 26], ["MRDW", 25]] as const) {
+      expect(pairs.get(`SMVB-${end}`)).toBe(1);
+      expect(pairs.get(`${end}-SMVB`)).toBe(1);
+      const out = trains.find((t) => t.stops[0].code === "SMVB" && t.stops[t.stops.length - 1].code === end)!;
+      expect(out.stationCodes).toEqual(smvt.slice(0, n));
+    }
     expect(pairs.get("CSMT-PUNE")).toBeGreaterThanOrEqual(10);
   });
   it("has unique station codes and covers coastal Karnataka", () => {
@@ -392,5 +401,35 @@ describe("Tatkal charge, Smart Fare and Surya running times", () => {
     expect(SURYA_FARE_FACTOR).toBe(0.8);
     const t = buildDemoTrains("2026-12-20").find((x) => x.number === "90101")!; // 138 km, CC: normal max(350, 1.5 × 138) = ₹350
     expect(t.classes.CC!.fareRupees).toBe(280);
+  });
+});
+
+describe("timetable speed profile", () => {
+  it("speeds up, cruises, slows down, and arrives exactly on time", async () => {
+    const { sectionMotion } = await import("../shared");
+    const T = 25 * 60_000;
+    const start = sectionMotion(38, T, 0);
+    expect(start).toMatchObject({ km: 0, speedKmh: 0, phase: "ACCELERATING" });
+    expect(sectionMotion(38, T, 60_000).speedKmh).toBeLessThan(sectionMotion(38, T, 10 * 60_000).speedKmh);
+    expect(sectionMotion(38, T, 10 * 60_000).phase).toBe("CRUISING");
+    expect(sectionMotion(38, T, T - 60_000).phase).toBe("BRAKING");
+    const end = sectionMotion(38, T, T);
+    expect(end.km).toBeCloseTo(38, 6);
+    expect(end.speedKmh).toBe(0);
+    // Distance only ever grows, and the speed varies during the cruise.
+    let prev = -1;
+    const speeds = new Set<number>();
+    for (let ms = 0; ms <= T; ms += 15_000) {
+      const m = sectionMotion(38, T, ms);
+      expect(m.km).toBeGreaterThanOrEqual(prev);
+      prev = m.km;
+      if (m.phase === "CRUISING") speeds.add(m.speedKmh);
+    }
+    expect(speeds.size).toBeGreaterThan(3);
+    // A ghat (110 km in 3 h) is recognised and stays slow.
+    const ghat = sectionMotion(110, 180 * 60_000, 90 * 60_000);
+    expect(ghat.ghat).toBe(true);
+    expect(ghat.speedKmh).toBeLessThan(50);
+    expect(sectionMotion(110, 180 * 60_000, 180 * 60_000).km).toBeCloseTo(110, 6);
   });
 });

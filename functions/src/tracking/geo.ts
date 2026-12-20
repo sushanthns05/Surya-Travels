@@ -9,7 +9,7 @@ export const STATION_COORDS: Record<string, GeoPoint> = {
   // Karnataka
   SBC: { lat: 12.9784, lng: 77.5693 }, YPR: { lat: 13.0238, lng: 77.5504 }, SMVB: { lat: 13.0012, lng: 77.6516 },
   KJM: { lat: 13.0016, lng: 77.6746 }, BNC: { lat: 12.9936, lng: 77.5980 }, BAND: { lat: 13.0056, lng: 77.6285 },
-  KGI: { lat: 12.9078, lng: 77.4765 }, KRNR: { lat: 12.4425, lng: 76.3826 }, HLN: { lat: 12.7862, lng: 76.2431 }, MYA: { lat: 12.5269, lng: 76.8981 }, MYS: { lat: 12.3168, lng: 76.6458 },
+  KGI: { lat: 12.9078, lng: 77.4765 }, KRNR: { lat: 12.4425, lng: 76.3826 }, RMGM: { lat: 12.7209, lng: 77.2799 }, CPT: { lat: 12.6544, lng: 77.2071 }, HLN: { lat: 12.7862, lng: 76.2431 }, MYA: { lat: 12.5269, lng: 76.8981 }, MYS: { lat: 12.3168, lng: 76.6458 },
   TK: { lat: 13.3409, lng: 77.1010 }, ASK: { lat: 13.3144, lng: 76.2564 }, HAS: { lat: 13.0068, lng: 76.1023 },
   SKLR: { lat: 12.9442, lng: 75.7866 }, MAQ: { lat: 12.8648, lng: 74.8427 }, MAJN: { lat: 12.8712, lng: 74.8768 },
   UD: { lat: 13.3292, lng: 74.7697 }, DVG: { lat: 14.4644, lng: 75.9218 }, UBL: { lat: 15.3510, lng: 75.1436 },

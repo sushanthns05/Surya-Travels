@@ -35,7 +35,7 @@ export const STATIONS: Station[] = [
     ["BIDR", "Bidar", "Bidar"], ["RNR", "Ranibennur", "Ranibennur"], ["CTA", "Chitradurga", "Chitradurga"],
     // Coastal Karnataka (Konkan Railway)
     ["SL", "Surathkal", "Surathkal"], ["MULK", "Mulki", "Mulki"], ["PADD", "Padubidri", "Padubidri"], ["BKJ", "Barkur", "Barkur"],
-    ["KRNR", "Krishnarajanagara", "Krishnarajanagara"], ["HLN", "Holenarasipur", "Holenarasipur"], ["KUDA", "Kundapura", "Kundapura"], ["BYNR", "Byndoor Mookambika Road", "Byndoor"], ["BTJL", "Bhatkal", "Bhatkal"],
+    ["KRNR", "Krishnarajanagara", "Krishnarajanagara"], ["RMGM", "Ramanagaram", "Ramanagara"], ["CPT", "Channapatna", "Channapatna"], ["HLN", "Holenarasipur", "Holenarasipur"], ["KUDA", "Kundapura", "Kundapura"], ["BYNR", "Byndoor Mookambika Road", "Byndoor"], ["BTJL", "Bhatkal", "Bhatkal"],
     ["MRDW", "Murdeshwar", "Murdeshwar"], ["HNA", "Honnavar", "Honnavar"], ["KT", "Kumta", "Kumta"], ["GOK", "Gokarna Road", "Gokarna"],
     ["ANKL", "Ankola", "Ankola"], ["KAWR", "Karwar", "Karwar"],
     // Surya Travels network: North Karnataka, Malnad and Kalyana-Karnataka stations

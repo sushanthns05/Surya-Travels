@@ -244,17 +244,43 @@ function DelayEditor({ train, trainId, date, onClose }: { train: Train; trainId:
     }
   };
   return (
-    <Modal open onClose={onClose} title={`Running delay — ${train.number}, run of ${formatDateIST(date)}`} footer={<><Button variant="outline" onClick={onClose}>Close</Button>{canEdit && <Button loading={busy} onClick={save}>Publish delay</Button>}</>}>
+    <Modal open onClose={onClose} title={`Running delay — ${train.number}, run of ${formatDateIST(date)}`} footer={<><Button variant="outline" onClick={onClose}>Close</Button>{canEdit && <Button loading={busy} onClick={save}>{Number(minutes) > 0 ? "Publish delay" : "Publish: on time"}</Button>}</>}>
       <div className="space-y-3 text-sm">
-        <p className="text-xs text-muted">The delay and its reason show on the public live tracking page, and expected times from the chosen station onwards move with it. GPS from the train corrects the delay as it runs. Set 0 to clear it. Every change is audit-logged.</p>
+        <p className="text-xs text-muted">The delay and its reason show on the public live tracking page, and expected times from the chosen station onwards move with it. Use this when the train has no crew GPS on board; when live GPS is on, the delay measured from GPS is shown instead and your reason stays on the page. Set 0 to clear it. Every change is audit-logged.</p>
+        <OnTimeSwitch delayed={Number(minutes) > 0} disabled={!canEdit} onChange={(d) => setMinutes(d ? (Number(minutes) > 0 ? minutes : "15") : "0")} />
+        {Number(minutes) > 0 && (
+          <>
         <TextInput label="Delay (minutes)" type="number" min={0} max={1440} value={minutes} disabled={!canEdit} onChange={(e) => setMinutes(e.target.value)} />
         <SelectInput label="Reason for the delay" value={reason} disabled={!canEdit} onChange={(e) => setReason(e.target.value)} options={[{ value: "", label: "Choose a reason…" }, ...Object.entries(TRAIN_DELAY_REASONS).map(([value, label]) => ({ value, label }))]} />
+          </>
+        )}
         <SelectInput label="Late from station" value={fromStation} disabled={!canEdit} onChange={(e) => setFromStation(e.target.value)} options={train.stops.map((s) => ({ value: s.code, label: `${s.code}${s.departure ? ` (dep ${s.departure})` : ` (arr ${s.arrival})`}` }))} />
         <TextInput label="Public note (optional, e.g. diverted via Hassan)" value={note} maxLength={200} disabled={!canEdit} onChange={(e) => setNote(e.target.value)} />
         {saved && <Alert kind="success">Delay published. Customers tracking this train see it now.</Alert>}
         {error && <Alert kind="error">{error}</Alert>}
       </div>
     </Modal>
+  );
+}
+
+/** The first choice in a delay form: is the run on time or late? */
+function OnTimeSwitch({ delayed, disabled, onChange }: { delayed: boolean; disabled: boolean; onChange: (delayed: boolean) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-1 rounded-xl bg-canvas p-1" role="radiogroup" aria-label="Running status">
+      {[false, true].map((d) => (
+        <button
+          key={String(d)}
+          type="button"
+          role="radio"
+          aria-checked={delayed === d}
+          disabled={disabled}
+          onClick={() => onChange(d)}
+          className={`rounded-lg py-2 text-sm font-semibold ${delayed === d ? (d ? "bg-red-600 text-white shadow" : "bg-emerald-600 text-white shadow") : "text-muted"}`}
+        >
+          {d ? "Delayed" : "On time"}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -298,11 +324,16 @@ function BusDelayEditor({ bus, busId, date, onClose }: { bus: Bus; busId: string
     }
   };
   return (
-    <Modal open onClose={onClose} title={`Running delay — ${bus.fleetNo}, ${formatDateIST(date)}`} footer={<><Button variant="outline" onClick={onClose}>Close</Button>{canEdit && <Button loading={busy} onClick={save}>Publish delay</Button>}</>}>
+    <Modal open onClose={onClose} title={`Running delay — ${bus.fleetNo}, ${formatDateIST(date)}`} footer={<><Button variant="outline" onClick={onClose}>Close</Button>{canEdit && <Button loading={busy} onClick={save}>{Number(minutes) > 0 ? "Publish delay" : "Publish: on time"}</Button>}</>}>
       <div className="space-y-3 text-sm">
         <p className="text-xs text-muted">Shifts expected times from the chosen point onwards on the public live bus status page. Set 0 to clear. Audit-logged.</p>
+        <OnTimeSwitch delayed={Number(minutes) > 0} disabled={!canEdit} onChange={(d) => setMinutes(d ? (Number(minutes) > 0 ? minutes : "15") : "0")} />
+        {Number(minutes) > 0 && (
+          <>
         <TextInput label="Delay (minutes)" type="number" min={0} max={1440} value={minutes} disabled={!canEdit} onChange={(e) => setMinutes(e.target.value)} />
         <SelectInput label="Reason for the delay" value={reason} disabled={!canEdit} onChange={(e) => setReason(e.target.value)} options={[{ value: "", label: "Choose a reason…" }, ...Object.entries(BUS_DELAY_REASONS).map(([value, label]) => ({ value, label }))]} />
+          </>
+        )}
         <SelectInput label="Late from point" value={fromPointId} disabled={!canEdit} onChange={(e) => setFromPointId(e.target.value)} options={points.map((p) => ({ value: p.id, label: `${p.name} (${p.time})` }))} />
         <TextInput label="Public note (optional)" value={note} maxLength={200} disabled={!canEdit} onChange={(e) => setNote(e.target.value)} />
         {saved && <Alert kind="success">Delay published. The live status page picks it up within a minute.</Alert>}

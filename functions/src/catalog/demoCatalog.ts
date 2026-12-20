@@ -253,6 +253,18 @@ const CORRIDORS: Corridor[] = [
     ["Surya Hemavathi Superfast", "Surya Souparnika Superfast", "Superfast", "06:40", "06:20", ["CC", "3A", "SL", "2S"], 0.9],
     ["Surya Kollur Mookambika Mail", "Surya Chamundeshwari Mail", "Mail", "17:20", "16:40", ["1A", "2A", "3A", "SL"], 1.08],
   ] },
+  // Surya SMVT coastal line via Mysuru: SMVT Bengaluru – Cantonment – KSR – Kengeri – Ramanagaram – Channapatna – Mandya –
+  // Mysuru – Hassan – Sakleshpur ghat – Subrahmanya Road – Puttur – Mangaluru – Udupi – Kundapura – Byndoor – Bhatkal –
+  // Murdeshwar – Honnavar – Kumta – Gokarna Road – Ankola – Karwar. One dedicated train each to Karwar, Honnavar and Murdeshwar.
+  { cc: 39, stops: [["SMVB", 0, 0], ["BNC", 6, 12], ["SBC", 11, 24], ["KGI", 23, 42], ["RMGM", 56, 72], ["CPT", 67, 83], ["MYA", 104, 113], ["MYS", 149, 160], ["KRNR", 187, 198], ["HLN", 233, 240], ["HAS", 267, 272], ["SKLR", 309, 322], ["SBHR", 419, 502], ["PUT", 462, 550], ["BANT", 486, 581], ["MAJN", 506, 604], ["MAQ", 511, 616], ["SL", 531, 640], ["MULK", 543, 651], ["UD", 589, 681], ["BKJ", 612, 705], ["KUDA", 634, 730], ["BYNR", 681, 751], ["BTJL", 703, 773], ["MRDW", 724, 789], ["HNA", 760, 809], ["KT", 780, 827], ["GOK", 806, 842], ["ANKL", 817, 855], ["KAWR", 857, 930]], services: [
+    ["Surya SMVT Karwar Coastal Express", "Surya Karwar SMVT Coastal Express", "Express", "20:00", "17:30", ["2A", "3A", "SL", "2S"], 1.0],
+  ] },
+  { cc: 40, stops: [["SMVB", 0, 0], ["BNC", 6, 12], ["SBC", 11, 24], ["KGI", 23, 42], ["RMGM", 56, 72], ["CPT", 67, 83], ["MYA", 104, 113], ["MYS", 149, 160], ["KRNR", 187, 198], ["HLN", 233, 240], ["HAS", 267, 272], ["SKLR", 309, 322], ["SBHR", 419, 502], ["PUT", 462, 550], ["BANT", 486, 581], ["MAJN", 506, 604], ["MAQ", 511, 616], ["SL", 531, 640], ["MULK", 543, 651], ["UD", 589, 681], ["BKJ", 612, 705], ["KUDA", 634, 730], ["BYNR", 681, 751], ["BTJL", 703, 773], ["MRDW", 724, 789], ["HNA", 760, 809]], services: [
+    ["Surya SMVT Honnavar Sharavathi Express", "Surya Honnavar SMVT Sharavathi Express", "Express", "21:15", "19:10", ["2A", "3A", "SL", "2S"], 1.0],
+  ] },
+  { cc: 41, stops: [["SMVB", 0, 0], ["BNC", 6, 12], ["SBC", 11, 24], ["KGI", 23, 42], ["RMGM", 56, 72], ["CPT", 67, 83], ["MYA", 104, 113], ["MYS", 149, 160], ["KRNR", 187, 198], ["HLN", 233, 240], ["HAS", 267, 272], ["SKLR", 309, 322], ["SBHR", 419, 502], ["PUT", 462, 550], ["BANT", 486, 581], ["MAJN", 506, 604], ["MAQ", 511, 616], ["SL", 531, 640], ["MULK", 543, 651], ["UD", 589, 681], ["BKJ", 612, 705], ["KUDA", 634, 730], ["BYNR", 681, 751], ["BTJL", 703, 773], ["MRDW", 724, 789]], services: [
+    ["Surya SMVT Murudeshwara Express", "Surya Murudeshwara SMVT Express", "Express", "22:20", "20:00", ["3A", "SL", "2S"], 1.0],
+  ] },
   // Surya Malnad line: Bengaluru – Shivamogga – Sagar – Siddapur – Sirsi – Yellapur – Hubballi
   { cc: 29, stops: [["SBC", 0, 0], ["TK", 70, 75], ["ASK", 165, 160], ["SMET", 275, 275], ["SAGR", 345, 350], ["SDPR", 385, 395], ["SRSI", 415, 430], ["YLP", 465, 485], ["UBL", 535, 560]], services: [
     ["Surya Sirsi Marikamba Express", "Surya Malnad Bengaluru Express", "Express", "22:00", "21:15", ["2A", "3A", "SL", "2S"], 1.0],
@@ -297,7 +309,7 @@ const CORRIDORS: Corridor[] = [
 
 const BUSY_CORRIDORS = new Set([1, 2, 3, 4, 5, 8, 12, 13, 15, 18, 26, 31]);
 /** Dedicated single-train services: not expanded to the usual 5 per corridor. */
-const SINGLE_SERVICE_CORRIDORS = new Set([27, 28]);
+const SINGLE_SERVICE_CORRIDORS = new Set([27, 28, 39, 40, 41]);
 
 const NAME_POOL = (
   "Peacock Hornbill Myna Bulbul Sarus Flamingo Koel Oriole Hoopoe Drongo Barbet Egret Heron Ibis Kite Falcon Eagle Swift Swallow Sparrow " +

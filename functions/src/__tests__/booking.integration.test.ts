@@ -777,7 +777,7 @@ describe("Delay reasons", () => {
     const last = live.stops[live.stops.length - 1]!;
     expect(Math.round((last.expectedArrival! - last.scheduledArrival!) / 60_000)).toBe(35);
     // Clearing the delay needs no reason.
-    await call(adminOps, ops, "reportTrainDelay", { trainId: t.trainId, startDate: t.startDate, delayMinutes: 0, fromStation: "SBC" });
+    await call(adminOps, { ...ops, now: Date.now() + 1000 }, "reportTrainDelay", { trainId: t.trainId, startDate: t.startDate, delayMinutes: 0, fromStation: "SBC" });
     forgetTrainStatus(t.number);
     const clear = await getTrainTrackingProvider().getLiveStatus(t.number, t.startDate, Date.now());
     expect(clear.delayReason).toBeNull();
@@ -793,11 +793,11 @@ describe("Train search by station", () => {
     expect(kgi.results.every((r) => r.from === "KGI" && r.to === "BYNR")).toBe(true);
     const sbc = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "BYNR", date });
     expect(sbc.results.every((r) => r.from === "SBC")).toBe(true);
-    // No train stops at Bengaluru Cantonment for Byndoor: none listed, nearby Bengaluru stations offered instead.
-    const bnc = await call<{ results: TrainSearchResult[]; nearby: { from: string; to: string; trains: number }[] }>(publicOps, ctx(null), "searchTrains", { from: "BNC", to: "BYNR", date });
+    // No train stops at Krishnarajapuram for Byndoor: none listed, nearby Bengaluru stations offered instead.
+    const bnc = await call<{ results: TrainSearchResult[]; nearby: { from: string; to: string; trains: number }[] }>(publicOps, ctx(null), "searchTrains", { from: "KJM", to: "BYNR", date });
     expect(bnc.results).toHaveLength(0);
     expect(bnc.nearby.length).toBeGreaterThan(0);
-    expect(bnc.nearby.every((n) => n.to === "BYNR" && n.from !== "BNC" && n.trains > 0)).toBe(true);
+    expect(bnc.nearby.every((n) => n.to === "BYNR" && n.from !== "KJM" && n.trains > 0)).toBe(true);
   });
 });
 

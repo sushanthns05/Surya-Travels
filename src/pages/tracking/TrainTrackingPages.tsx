@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, ChevronDown, ChevronUp, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
 import { formatLeft, useNow } from "@/components/booking/TatkalCountdown";
+import { sectionMotion, type SectionPhase } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
@@ -27,31 +28,66 @@ const REFRESH_SEC = 20;
 function useLivePosition(status: TrainLiveStatus | null, now: number) {
   return useMemo(() => {
     if (!status || status.estimatedLatitude === null || status.estimatedLongitude === null) return null;
-    const base = { lat: status.estimatedLatitude, lng: status.estimatedLongitude, km: status.distanceCoveredKm };
     const stops = status.stops;
-    const last = stops.find((x) => x.status === "CURRENT");
-    const next = status.nextStation ? stops.find((x) => x.code === status.nextStation!.code) : undefined;
-    if (!last || !next || last.lat === null || last.lng === null || next.lat === null || next.lng === null) return base;
-    const span = next.distanceKm - last.distanceKm;
-    if (span <= 0) return base;
-    const at = (km: number) => {
-      const f = Math.min(1, Math.max(0, (km - last.distanceKm) / span));
-      return { lat: last.lat! + (next.lat! - last.lat!) * f, lng: last.lng! + (next.lng! - last.lng!) * f };
+    const ci = stops.findIndex((x) => x.status === "CURRENT");
+    const serverNext = status.nextStation ? stops.findIndex((x) => x.code === status.nextStation!.code) : -1;
+    const base = {
+      lat: status.estimatedLatitude,
+      lng: status.estimatedLongitude,
+      km: status.distanceCoveredKm,
+      speed: status.speedKmh ?? null,
+      halted: status.speedKmh === 0,
+      departsAt: null as number | null,
+      phase: null as SectionPhase | null,
+      ghat: false,
+      fromIndex: ci,
+      nextIndex: serverNext >= 0 ? serverNext : ci >= 0 && ci + 1 < stops.length ? ci + 1 : -1,
     };
-    if (status.positionType === "GPS" && status.gps && status.speedKmh && status.distanceCoveredKm !== null) {
+    const between = (i: number, km: number) => {
+      const a = stops[i]!;
+      const z = stops[i + 1]!;
+      const span = z.distanceKm - a.distanceKm;
+      const f = span > 0 ? Math.min(1, Math.max(0, (km - a.distanceKm) / span)) : 0;
+      return { lat: a.lat! + (z.lat! - a.lat!) * f, lng: a.lng! + (z.lng! - a.lng!) * f };
+    };
+    const hasCoords = (i: number) => stops[i]?.lat !== null && stops[i]?.lat !== undefined && stops[i]?.lng !== null && stops[i]?.lng !== undefined;
+
+    // Live GPS: carry on from the last fix at the train's GPS speed (up to 90 s, never past the next station).
+    // Every new fix arrives over the live connection and replaces this straight away, speed included.
+    if (status.positionType === "GPS") {
+      if (!status.gps || !status.speedKmh || status.distanceCoveredKm === null || ci < 0 || base.nextIndex !== ci + 1 || !hasCoords(ci) || !hasCoords(ci + 1)) return base;
       const secs = Math.min(90, Math.max(0, (now - status.gps.updatedAt) / 1000));
-      const km = Math.min(next.distanceKm, status.distanceCoveredKm + (status.speedKmh * secs) / 3600);
-      const p0 = at(status.distanceCoveredKm);
-      const p1 = at(km);
-      return { lat: base.lat + p1.lat - p0.lat, lng: base.lng + p1.lng - p0.lng, km };
+      const km = Math.min(stops[ci + 1]!.distanceKm, status.distanceCoveredKm + (status.speedKmh * secs) / 3600);
+      const p0 = between(ci, status.distanceCoveredKm);
+      const p1 = between(ci, km);
+      return { ...base, lat: base.lat + p1.lat - p0.lat, lng: base.lng + p1.lng - p0.lng, km };
     }
-    if (status.positionType === "SECTION_ESTIMATE") {
-      const dep = last.expectedDeparture ?? last.actualDeparture;
-      const arr = next.expectedArrival ?? next.scheduledArrival;
-      if (!dep || !arr || arr <= dep) return base;
-      const f = Math.min(1, Math.max(0, (now - dep) / (arr - dep)));
-      const km = last.distanceKm + f * span;
-      return { ...at(km), km };
+
+    // Timetable: work out where the train is from the expected times of every stop, each second. The train leaves
+    // a halt at its expected departure and the speed changes the moment it enters a new section, without waiting
+    // for the server.
+    if (status.status === "NOT_STARTED" || status.status === "COMPLETED" || status.status === "CANCELLED" || ci < 0) return base;
+    const arrOf = (i: number) => stops[i]!.actualArrival ?? stops[i]!.expectedArrival ?? stops[i]!.scheduledArrival;
+    const depOf = (i: number) => stops[i]!.actualDeparture ?? stops[i]!.expectedDeparture ?? stops[i]!.scheduledDeparture;
+    for (let i = ci; i < stops.length; i++) {
+      const dep = depOf(i);
+      if (dep === null) return i === ci ? base : { ...base, lat: stops[i]!.lat ?? base.lat, lng: stops[i]!.lng ?? base.lng, km: stops[i]!.distanceKm, speed: 0, halted: true, fromIndex: i, nextIndex: -1 };
+      if (now < dep) {
+        // Halted at stop i until its departure.
+        if (i === ci && status.positionType !== "STATION_ESTIMATE") return base;
+        if (!hasCoords(i)) return base;
+        return { ...base, lat: stops[i]!.lat!, lng: stops[i]!.lng!, km: stops[i]!.distanceKm, speed: 0, halted: true, departsAt: dep, fromIndex: i, nextIndex: i + 1 < stops.length ? i + 1 : -1 };
+      }
+      if (i + 1 >= stops.length) return base;
+      const arr = arrOf(i + 1);
+      if (arr === null || arr <= dep) return base;
+      if (now < arr) {
+        if (!hasCoords(i) || !hasCoords(i + 1)) return base;
+        const span = stops[i + 1]!.distanceKm - stops[i]!.distanceKm;
+        const m = sectionMotion(span, arr - dep, now - dep);
+        const km = stops[i]!.distanceKm + m.km;
+        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: null, phase: m.phase, ghat: m.ghat, fromIndex: i, nextIndex: i + 1 };
+      }
     }
     return base;
   }, [status, now]);
@@ -208,7 +244,7 @@ export function TrainTrackingDetailPage() {
       }
       socket.emit("tracking:subscribe", { type: "train", trainNumber, journeyDate });
       socket.on("train:status", (next: TrainLiveStatus) => {
-        if (next.trainNumber === trainNumber) setStatus(next);
+        if (next.trainNumber === trainNumber && (!next.journeyDate || next.journeyDate === journeyDate)) setStatus(next);
       });
       cleanup = () => {
         socket.emit("tracking:unsubscribe", { type: "train", trainNumber, journeyDate });
@@ -252,7 +288,7 @@ export function TrainTrackingDetailPage() {
         id: "train-current",
         lat: livePos.lat,
         lng: livePos.lng,
-        badge: status.speedKmh === 0 ? "Halted" : status.speedKmh ? `${status.speedKmh} km/h` : undefined,
+        badge: livePos.halted ? "Halted" : livePos.speed ? `${livePos.speed} km/h` : undefined,
         pulse: status.positionType === "GPS",
         label: `${status.trainNumber} ${status.trainName}`,
         sublabel:
@@ -342,7 +378,7 @@ export function TrainTrackingDetailPage() {
         {(status.delayMinutes ?? 0) > 0 && <DelayBanner status={status} />}
 
         {/* Live strip: speed, next station countdown, position source */}
-        <LiveStrip status={status} now={now} km={livePos?.km ?? status.distanceCoveredKm} />
+        <LiveStrip status={status} now={now} km={livePos?.km ?? status.distanceCoveredKm} live={livePos} />
 
         {/* Stats Row */}
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -395,10 +431,11 @@ export function TrainTrackingDetailPage() {
               const isExpanded = expandedStop === s.code;
               const isFirst = idx === 0;
               const isLast = idx === status.stops.length - 1;
+              const liveCurrent = livePos && livePos.fromIndex >= 0 ? idx === livePos.fromIndex : s.status === "CURRENT";
               const dotClass =
-                s.status === "CURRENT"
+                liveCurrent
                   ? "bg-amber-500 ring-4 ring-amber-100"
-                  : s.status === "COMPLETED"
+                  : s.status === "COMPLETED" || (livePos && livePos.fromIndex > idx)
                   ? "bg-emerald-600"
                   : "bg-slate-300";
               return (
@@ -449,8 +486,8 @@ export function TrainTrackingDetailPage() {
                     )}
                   </div>
                 </div>
-                {s.status === "CURRENT" && status.nextStation && status.positionType !== "STATION_ESTIMATE" && status.status !== "REACHED_STATION" && (
-                  <BetweenRow status={status} km={livePos?.km ?? status.distanceCoveredKm} from={s} />
+                {livePos && !livePos.halted && livePos.fromIndex === idx && livePos.nextIndex === idx + 1 && (
+                  <BetweenRow next={status.stops[idx + 1]!} km={livePos.km} from={s} speed={livePos.speed} />
                 )}
                 </div>
               );
@@ -511,12 +548,14 @@ function DelayBanner({ status }: { status: TrainLiveStatus }) {
 }
 
 /** Speed, next station countdown and where the position comes from, ticking every second. */
-function LiveStrip({ status, now, km }: { status: TrainLiveStatus; now: number; km: number | null }) {
-  const next = status.nextStation;
+function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: number; km: number | null; live: ReturnType<typeof useLivePosition> }) {
+  const nx = live && live.nextIndex >= 0 ? status.stops[live.nextIndex] : undefined;
+  const next = nx ? { code: nx.code, name: nx.name, eta: nx.actualArrival ?? nx.expectedArrival ?? nx.scheduledArrival, kmAway: 0 } : status.nextStation;
   const etaLeft = next?.eta ? next.eta - now : null;
-  const kmAway = next && km !== null ? Math.max(0, Math.round((status.stops.find((x) => x.code === next.code)!.distanceKm - km) * 10) / 10) : next?.kmAway ?? null;
-  const speed = status.speedKmh;
-  const halted = speed === 0;
+  const nextStop = next ? status.stops.find((x) => x.code === next.code) : undefined;
+  const kmAway = nextStop && km !== null ? Math.max(0, Math.round((nextStop.distanceKm - km) * 10) / 10) : next?.kmAway ?? null;
+  const speed = live ? live.speed : status.speedKmh;
+  const halted = live ? live.halted : speed === 0;
   const gpsAge = status.gps ? Math.max(0, Math.round((now - status.gps.updatedAt) / 1000)) : null;
   if (status.status === "NOT_STARTED" || status.status === "COMPLETED" || status.status === "CANCELLED" || status.status === "DATA_UNAVAILABLE") {
     return (
@@ -538,9 +577,19 @@ function LiveStrip({ status, now, km }: { status: TrainLiveStatus; now: number; 
       <div className="flex items-center gap-3 rounded-xl bg-navy-900 p-3 text-white">
         <Gauge className="size-8 shrink-0 text-amber-400" />
         <div>
-          <p className="text-[11px] uppercase tracking-wide text-white/70">{status.speedSource === "GPS" ? "Live speed" : "Average speed (timetable)"}</p>
+          <p className="text-[11px] uppercase tracking-wide text-white/70">{status.speedSource === "GPS" ? "Live speed" : "Estimated speed (timetable)"}</p>
           <p className="text-2xl font-bold tabular-nums leading-tight">{halted ? "Halted" : speed !== null && speed !== undefined ? `${speed} km/h` : "—"}</p>
-          {halted && status.currentStationName && <p className="text-[11px] text-white/70">at {status.currentStationName}</p>}
+          {!halted && live?.phase && (
+            <p className="text-[11px] text-white/80">
+              {live.phase === "ACCELERATING" ? "▲ Picking up speed" : live.phase === "BRAKING" ? `▼ Slowing for ${nx?.name ?? "the next stop"}` : live.ghat ? "Ghat section · slow running" : "Cruising"}
+            </p>
+          )}
+          {halted && (
+            <p className="text-[11px] text-white/70">
+              {status.currentStationName ? `at ${status.currentStationName}` : ""}
+              {live?.departsAt ? <> · departs in <b className="tabular-nums text-white">{formatLeft(live.departsAt - now)}</b></> : null}
+            </p>
+          )}
         </div>
       </div>
       <div className="flex items-center gap-3 rounded-xl border border-line bg-white p-3">
@@ -571,9 +620,7 @@ function LiveStrip({ status, now, km }: { status: TrainLiveStatus; now: number; 
 }
 
 /** The moving train between two stops in the timeline. */
-function BetweenRow({ status, km, from }: { status: TrainLiveStatus; km: number | null; from: { distanceKm: number; name: string } }) {
-  const next = status.stops.find((x) => x.code === status.nextStation!.code);
-  if (!next) return null;
+function BetweenRow({ next, km, from, speed }: { next: { distanceKm: number; name: string }; km: number | null; from: { distanceKm: number; name: string }; speed: number | null }) {
   const span = Math.max(0.1, next.distanceKm - from.distanceKm);
   const f = km !== null ? Math.min(1, Math.max(0, (km - from.distanceKm) / span)) : 0;
   return (
@@ -582,7 +629,7 @@ function BetweenRow({ status, km, from }: { status: TrainLiveStatus; km: number 
       <div className="mb-4 flex-1 rounded-lg border border-amber-200 bg-amber-50 p-2.5">
         <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
           <Train className="size-3.5" /> On the way to {next.name}
-          {status.speedKmh ? <span className="font-normal">· {status.speedKmh} km/h</span> : null}
+          {speed ? <span className="font-normal">· {speed} km/h</span> : null}
         </p>
         <div className="relative mt-2 h-1.5 rounded-full bg-amber-200">
           <div className="absolute inset-y-0 left-0 rounded-full bg-amber-500 transition-all duration-1000" style={{ width: `${f * 100}%` }} />

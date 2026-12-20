@@ -157,3 +157,45 @@ export interface DelayUpdate {
   fromStation: string | null;
   fromName: string | null;
 }
+
+export type SectionPhase = "ACCELERATING" | "CRUISING" | "BRAKING";
+
+/**
+ * How a train moves through one section on its timetable when no GPS is available: it picks up speed after
+ * leaving the station, cruises (with gentle rises and dips, larger on a ghat), and brakes for the next stop.
+ * The profile is built so the train covers exactly `spanKm` in exactly the timetabled time, so it always reaches
+ * the next station at its timetable (or delay-adjusted) time. Speeds are estimates, not measurements.
+ */
+export function sectionMotion(spanKm: number, durationMs: number, elapsedMs: number): { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean } {
+  const T = Math.max(1, durationMs) / 3_600_000; // hours
+  const t = Math.min(Math.max(0, elapsedMs), durationMs) / 3_600_000;
+  const avg = spanKm / T;
+  // Ghat: a slow, winding climb — a long section with a low timetable average.
+  const ghat = spanKm >= 15 && avg < 50;
+  // Time to reach line speed and to stop: ~3 min (4 on a ghat), never more than a quarter of the section each.
+  const ramp = Math.min(T * 0.25, (ghat ? 4 : 3) / 60);
+  const cruise = T - 2 * ramp;
+  const vc = spanKm / (T - ramp); // cruise speed that makes the distance come out exact
+  const amp = ghat ? 0.12 : spanKm > 20 ? 0.05 : 0.02;
+  const cycles = Math.max(1, Math.round((cruise * 60) / (ghat ? 4 : 9))); // whole cycles, so the dips and rises cancel out
+  const w = (2 * Math.PI * cycles) / Math.max(cruise, 1e-9);
+  let km: number;
+  let v: number;
+  let phase: SectionPhase;
+  if (t < ramp) {
+    v = (vc * t) / ramp;
+    km = (vc * t * t) / (2 * ramp);
+    phase = "ACCELERATING";
+  } else if (t <= ramp + cruise) {
+    const u = t - ramp;
+    v = vc * (1 + amp * Math.sin(w * u));
+    km = (vc * ramp) / 2 + vc * u + (vc * amp * (1 - Math.cos(w * u))) / w;
+    phase = "CRUISING";
+  } else {
+    const left = T - t;
+    v = (vc * left) / ramp;
+    km = spanKm - (vc * left * left) / (2 * ramp);
+    phase = "BRAKING";
+  }
+  return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.max(0, Math.round(v)), phase, ghat };
+}
