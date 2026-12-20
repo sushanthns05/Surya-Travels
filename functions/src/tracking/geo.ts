@@ -1,5 +1,5 @@
 import type { GeoPoint, TrackingFreshness } from "./types";
-import { getStation } from "../shared";
+import { getStation, pointOnSection } from "../shared";
 
 /**
  * Public reference coordinates for major Indian railway stations and bus cities.
@@ -11,7 +11,7 @@ export const STATION_COORDS: Record<string, GeoPoint> = {
   KJM: { lat: 13.0016, lng: 77.6746 }, BNC: { lat: 12.9936, lng: 77.5980 }, BAND: { lat: 13.0056, lng: 77.6285 },
   KGI: { lat: 12.9078, lng: 77.4765 }, KRNR: { lat: 12.4425, lng: 76.3826 }, RMGM: { lat: 12.7209, lng: 77.2799 }, CPT: { lat: 12.6544, lng: 77.2071 }, HLN: { lat: 12.7862, lng: 76.2431 }, MYA: { lat: 12.5269, lng: 76.8981 }, MYS: { lat: 12.3168, lng: 76.6458 },
   TK: { lat: 13.3409, lng: 77.1010 }, ASK: { lat: 13.3144, lng: 76.2564 }, HAS: { lat: 13.0068, lng: 76.1023 },
-  SKLR: { lat: 12.9442, lng: 75.7866 }, MAQ: { lat: 12.8648, lng: 74.8427 }, MAJN: { lat: 12.8712, lng: 74.8768 },
+  SKLR: { lat: 12.9454, lng: 75.7791 }, MAQ: { lat: 12.8648, lng: 74.8427 }, MAJN: { lat: 12.8712, lng: 74.8768 },
   UD: { lat: 13.3292, lng: 74.7697 }, DVG: { lat: 14.4644, lng: 75.9218 }, UBL: { lat: 15.3510, lng: 75.1436 },
   DWR: { lat: 15.4589, lng: 75.0078 }, BGM: { lat: 15.8497, lng: 74.4977 }, KLBG: { lat: 17.3193, lng: 76.8343 },
   WADI: { lat: 17.0493, lng: 76.9937 }, BWT: { lat: 12.9912, lng: 78.1774 }, BAY: { lat: 15.1394, lng: 76.9214 },
@@ -122,7 +122,7 @@ export const STATION_COORDS: Record<string, GeoPoint> = {
   KGG: { lat: 12.44, lng: 76.38 }, KBG: { lat: 16.63, lng: 74.85 }, LWR: { lat: 15.465, lng: 74.513 },
   NTW: { lat: 12.12, lng: 76.68 }, PUT: { lat: 12.76, lng: 75.2 }, RBG: { lat: 16.49, lng: 74.78 },
   SRF: { lat: 14.17, lng: 75.02 }, SPT: { lat: 13.43, lng: 76.69 }, SDT: { lat: 17.18, lng: 77.29 },
-  DMM2: { lat: 13.34, lng: 78.21 }, SBHR: { lat: 12.66, lng: 75.61 }, KNGL: { lat: 13.0236, lng: 77.0297 }, CNPT: { lat: 12.9046, lng: 76.3886 }, TLGP: { lat: 14.214, lng: 74.88 },
+  DMM2: { lat: 13.34, lng: 78.21 }, SBHR: { lat: 12.7315, lng: 75.5579 }, KNGL: { lat: 13.0236, lng: 77.0297 }, CNPT: { lat: 12.9046, lng: 76.3886 }, TLGP: { lat: 14.214, lng: 74.88 },
   TK2: { lat: 13.257, lng: 76.478 }, TNGL: { lat: 15.19, lng: 76.66 }, WFD: { lat: 12.996, lng: 77.761 },
   YLM: { lat: 13.1, lng: 77.596 }, AFK: { lat: 10.19, lng: 76.386 }, CKI: { lat: 10.3, lng: 76.336 },
   CGY: { lat: 9.444, lng: 76.54 }, CNGR: { lat: 9.318, lng: 76.611 }, GUV: { lat: 10.594, lng: 76.041 },
@@ -322,7 +322,11 @@ export function getStationCoords(code: string): GeoPoint | null {
     const [a, b, f] = st.between;
     const pa = STATION_COORDS[a];
     const pb = STATION_COORDS[b];
-    if (pa && pb) return { lat: pa.lat + (pb.lat - pa.lat) * f, lng: pa.lng + (pb.lng - pa.lng) * f };
+    if (pa && pb) {
+      // On the drawn track, so a halt on a ghat sits on its bends.
+      const [lat, lng] = pointOnSection(a, b, [pa.lat, pa.lng], [pb.lat, pb.lng], 100, f * 100);
+      return { lat, lng };
+    }
   }
   return st && typeof st.lat === "number" && typeof st.lng === "number" ? { lat: st.lat, lng: st.lng } : null;
 }

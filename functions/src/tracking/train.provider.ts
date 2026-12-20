@@ -1,11 +1,11 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
-import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, type LineStop } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, type LineStop, routePath, pointOnSection } from "../shared";
 import { runPlanFor } from "./lineControl";
 import { getRetimeFrom } from "../lib/timetable";
 import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
-import { getStationCoords, interpolatePoint } from "./geo";
+import { getStationCoords } from "./geo";
 import { getDemoDelayForRun } from "./demoDelays";
 import { haltsBetween } from "../catalog/demoCatalog";
 import { MAX_USABLE_ACCURACY_M, projectOnRoute, readTrainFix, TRAIN_GPS_FRESH_MS } from "./train.gps";
@@ -61,13 +61,14 @@ async function resolveTrainByNumber(trainNumber: string): Promise<Train | null> 
   return null;
 }
 
+/** The route as drawn on the map: straight between stations on the plains, winding through ghat bends. */
 function buildPolyline(train: Train): [number, number][] {
-  const pts: [number, number][] = [];
-  for (const s of train.stops) {
-    const c = getStationCoords(s.code);
-    if (c) pts.push([c.lat, c.lng]);
-  }
-  return pts;
+  return routePath(
+    train.stops.map((s) => {
+      const c = getStationCoords(s.code);
+      return { code: s.code, distanceKm: s.distanceKm, lat: c?.lat ?? null, lng: c?.lng ?? null };
+    }),
+  ).map(([lat, lng]) => [Number(lat.toFixed(6)), Number(lng.toFixed(6))]);
 }
 
 /** In-memory cache shared across all users watching the same train. */
@@ -418,9 +419,10 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       const ca = getStationCoords(a.code);
       const cb = getStationCoords(b.code);
       if (ca && cb) {
-        const pt = interpolatePoint(ca, cb, state.fraction);
-        estLat = pt.lat;
-        estLng = pt.lng;
+        // On the drawn track, so on a ghat the train follows the bends.
+        const [lat, lng] = pointOnSection(a.code, b.code, [ca.lat, ca.lng], [cb.lat, cb.lng], b.distanceKm - a.distanceKm, state.fraction * (b.distanceKm - a.distanceKm));
+        estLat = Number(lat.toFixed(6));
+        estLng = Number(lng.toFixed(6));
         positionType = "SECTION_ESTIMATE";
       }
     } else if (state.phase === "COMPLETED" && runStops.length > 0) {

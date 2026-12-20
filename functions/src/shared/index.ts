@@ -11,3 +11,4 @@ export * from "./defaultContent";
 export * from "./tracking";
 export * from "./lineControl";
 export * from "./retime";
+export * from "./trackPath";

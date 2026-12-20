@@ -207,6 +207,19 @@ export function ghatRangeKm(fromCode: string, toCode: string, spanKm: number): [
   return null;
 }
 
+/** The ghat a section crosses (name, its top and foot stations, length), or null. */
+export function ghatOf(fromCode: string, toCode: string): { name: string; top: string[]; foot: string[]; inside: string[]; km: number; downhill: boolean } | null {
+  if (!ghatRangeKm(fromCode, toCode, 1)) return null;
+  for (const g of GHATS) {
+    const side = (c: string) => (g.top.includes(c) ? "top" : g.foot.includes(c) ? "foot" : g.inside.includes(c) ? "inside" : null);
+    const x = side(fromCode);
+    const y = side(toCode);
+    if (!x || !y) continue;
+    return { ...g, downhill: x === "top" || y === "foot" };
+  }
+  return null;
+}
+
 /** Whether the section between two neighbouring stations crosses a real ghat. */
 export function isGhatSection(fromCode: string, toCode: string): boolean {
   return ghatRangeKm(fromCode, toCode, 1) !== null;

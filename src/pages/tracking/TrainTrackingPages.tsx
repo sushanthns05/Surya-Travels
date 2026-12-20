@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
 import { formatLeft, useNow } from "@/components/booking/TatkalCountdown";
-import { ghatRangeKm, isGhatSection, sectionMotionWithStop, type SectionPhase } from "@shared";
+import { ghatRangeKm, isGhatSection, pointOnSection, sectionMotionWithStop, type SectionPhase } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
@@ -48,12 +48,13 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
       fromIndex: ci,
       nextIndex: serverNext >= 0 ? serverNext : ci >= 0 && ci + 1 < stops.length ? ci + 1 : -1,
     };
+    // On the drawn track (the same one the map shows), so on a ghat the train follows every bend.
     const between = (i: number, km: number) => {
       const a = stops[i]!;
       const z = stops[i + 1]!;
       const span = z.distanceKm - a.distanceKm;
-      const f = span > 0 ? Math.min(1, Math.max(0, (km - a.distanceKm) / span)) : 0;
-      return { lat: a.lat! + (z.lat! - a.lat!) * f, lng: a.lng! + (z.lng! - a.lng!) * f };
+      const [lat, lng] = pointOnSection(a.code, z.code, [a.lat!, a.lng!], [z.lat!, z.lng!], span, km - a.distanceKm);
+      return { lat, lng };
     };
     const hasCoords = (i: number) => stops[i]?.lat !== null && stops[i]?.lat !== undefined && stops[i]?.lng !== null && stops[i]?.lng !== undefined;
 
