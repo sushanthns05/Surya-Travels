@@ -4,6 +4,7 @@ import { pointOnSection, routePath, sectionPath } from "../shared";
 const SKLR: [number, number] = [12.9454, 75.7791];
 const SBHR: [number, number] = [12.7315, 75.5579];
 const SHIRADI: [number, number] = [12.8467, 75.695];
+const GREEN_ROUTE: [number, number] = [12.9667, 75.7833];
 const MAJN: [number, number] = [12.8712, 74.8768];
 const CNPT: [number, number] = [12.9, 76.39];
 const HAS: [number, number] = [13.0, 76.1];
@@ -27,17 +28,37 @@ describe("drawn track", () => {
     expect(sectionPath("MAJN", "SKLR", MAJN, SKLR, 134)).toEqual([...p].reverse());
   });
 
-  it("runs the Shiradi ghat through Surya's points: Sakleshpur, the Shiradi Ghat point, Subrahmanya Road", () => {
-    const p = sectionPath("SKLR", "MAJN", SKLR, MAJN, 134);
-    expect(p.some((q) => km(q, SHIRADI) < 0.001)).toBe(true);
-    expect(p.some((q) => km(q, SBHR) < 0.001)).toBe(true);
-    // 55 km of ghat from Sakleshpur reach Subrahmanya Road; the rest runs on to Mangaluru.
-    const atFoot = pointOnSection("SKLR", "MAJN", SKLR, MAJN, 134, 55);
-    expect(km(atFoot, SBHR)).toBeLessThan(0.05);
+  it("has two lines down the Shiradi ghat: Mangaluru via the Shiradi Ghat point, Subrahmanya Road via the Green Route", () => {
+    const has = (p: [number, number][], pt: [number, number]) => p.some((q) => km(q, pt) < 0.001);
+    // Mangaluru route: Sakleshpur → Shiradi Ghat point → down to the coast, not by Subrahmanya Road.
+    const m = sectionPath("SKLR", "MAJN", SKLR, MAJN, 134);
+    expect(has(m, SHIRADI)).toBe(true);
+    expect(has(m, GREEN_ROUTE)).toBe(false);
+    expect(has(m, SBHR)).toBe(false);
+    // Subrahmanya Road route: Sakleshpur → Green Route point → Subrahmanya Road.
     const s = sectionPath("SKLR", "SBHR", SKLR, SBHR, 110);
     expect(s[0]).toEqual(SKLR);
     expect(s.at(-1)).toEqual(SBHR);
-    expect(s.some((q) => km(q, SHIRADI) < 0.001)).toBe(true);
+    expect(has(s, GREEN_ROUTE)).toBe(true);
+    expect(has(s, SHIRADI)).toBe(false);
+    // Each the same both ways.
+    expect(sectionPath("SBHR", "SKLR", SBHR, SKLR, 110)).toEqual([...s].reverse());
+    // On the Subrahmanya line the train passes the Green Route point part way down.
+    let closest = Infinity;
+    for (let k = 0; k <= 110; k += 0.25) closest = Math.min(closest, km(pointOnSection("SKLR", "SBHR", SKLR, SBHR, 110, k), GREEN_ROUTE));
+    expect(closest).toBeLessThan(0.1);
+  });
+
+  it("on a train that runs through Sakleshpur, keeps the plain running before and after the ghat", () => {
+    const MAQ: [number, number] = [12.8648, 74.8427];
+    // Hassan → Mangaluru Central (247 km): 42 km of plains to Sakleshpur, 55 km of ghat, then the plains to the coast.
+    expect(km(pointOnSection("HAS", "MAQ", HAS, MAQ, 247, 20), HAS)).toBeGreaterThan(5);
+    let prev = HAS;
+    for (let k = 0.5; k <= 247; k += 0.5) {
+      const pt = pointOnSection("HAS", "MAQ", HAS, MAQ, 247, k);
+      expect(km(prev, pt)).toBeLessThan(3);
+      prev = pt;
+    }
   });
 
   it("puts the train on the bends, moving a little at a time", () => {

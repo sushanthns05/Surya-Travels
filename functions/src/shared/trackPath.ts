@@ -14,17 +14,35 @@ const KM_PER_DEG_LAT = 111.32;
 const STEP_KM = 0.03;
 
 /**
- * Points each ghat passes through, from its top station to its foot station (supplied by Surya Travels).
- * Shiradi ghat: Sakleshpur 12.9454 N 75.7791 E, the Shiradi Ghat point 12°50'48" N 75°41'42" E, Subrahmanya Road
- * 12.7315 N 75.5579 E.
+ * Points the Shiradi ghat passes through (supplied by Surya Travels). The ghat has two lines down from Sakleshpur:
+ * - Subrahmanya Road route: Sakleshpur 12.9454 N 75.7791 E, the Green Route (mid-ghat) point 12°58'0" N
+ *   75°47'0" E, Subrahmanya Road 12.7315 N 75.5579 E.
+ * - Mangaluru route: Sakleshpur, the Shiradi Ghat point 12°50'48" N 75°41'42" E, then on down towards the coast.
  */
-const GHAT_ANCHORS: Record<string, LatLng[]> = {
-  "Shiradi ghat": [
-    [12.9454, 75.7791],
-    [12.8467, 75.695],
-    [12.7315, 75.5579],
-  ],
-};
+const SAKLESHPUR: LatLng = [12.9454, 75.7791];
+const GREEN_ROUTE: LatLng = [12.9667, 75.7833];
+const SHIRADI_GHAT: LatLng = [12.8467, 75.695];
+const SUBRAHMANYA_ROAD: LatLng = [12.7315, 75.5579];
+/** Coastal stations reached down the Mangaluru route, without calling at Subrahmanya Road. */
+const MANGALURU_ROUTE_FOOT = new Set(["MAJN", "MAQ", "UD"]);
+/** On the Mangaluru route the ghat goes on this far past the Shiradi Ghat point (km) before the plain. */
+const MANGALURU_ROUTE_BELOW_SHIRADI_KM = 20;
+
+/** Km along the straight line from p towards q. */
+function towards(p: LatLng, q: LatLng, km: number): LatLng {
+  const d = flatKm(p, q);
+  const f = d > 0 ? Math.min(1, km / d) : 0;
+  return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+}
+
+/** The ghat's axis, top to foot, through Surya's points, for the line this section is on; null when there are none. */
+function anchoredAxis(g: { name: string; inside: string[]; downhill: boolean }, aCode: string, bCode: string, a: LatLng, b: LatLng): { key: string; axis: LatLng[] } | null {
+  if (g.name !== "Shiradi ghat" || g.inside.includes(aCode) || g.inside.includes(bCode)) return null;
+  const footCode = g.downhill ? bCode : aCode;
+  const footPt = g.downhill ? b : a;
+  if (MANGALURU_ROUTE_FOOT.has(footCode)) return { key: "mangaluru", axis: [SAKLESHPUR, SHIRADI_GHAT, towards(SHIRADI_GHAT, footPt, MANGALURU_ROUTE_BELOW_SHIRADI_KM)] };
+  return { key: "subrahmanya", axis: [SAKLESHPUR, GREEN_ROUTE, SUBRAHMANYA_ROAD] };
+}
 
 function hash(s: string): number {
   let h = 2166136261;
@@ -122,11 +140,11 @@ function drawSection(aCode: string, bCode: string, a: LatLng, b: LatLng, spanKm:
     const ghatKm = range[1] - range[0];
     const at = (f: number): LatLng => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
     // The ghat's axis, top to foot: through Surya's points where it has them, else along the straight line.
-    const anchors = GHAT_ANCHORS[g.name];
-    const axis: LatLng[] = anchors ? anchors : g.downhill ? [at(range[0] / spanKm), at(range[1] / spanKm)] : [at(range[1] / spanKm), at(range[0] / spanKm)];
+    const anchored = anchoredAxis(g, aCode, bCode, a, b);
+    const axis: LatLng[] = anchored ? anchored.axis : g.downhill ? [at(range[0] / spanKm), at(range[1] / spanKm)] : [at(range[1] / spanKm), at(range[0] / spanKm)];
     // Built top to foot (so the bends are the same both ways), then turned round for an uphill train.
     const down: LatLng[] = [axis[0]!];
-    for (let i = 1; i < axis.length; i++) down.push(...windingLeg(axis[i - 1]!, axis[i]!, `${g.name}|${i}`).slice(1));
+    for (let i = 1; i < axis.length; i++) down.push(...windingLeg(axis[i - 1]!, axis[i]!, `${g.name}|${anchored?.key ?? ""}|${i}`).slice(1));
     const ghat = g.downhill ? down : [...down].reverse();
     const start = ghat[0]!;
     const end = ghat[ghat.length - 1]!;
@@ -136,11 +154,13 @@ function drawSection(aCode: string, bCode: string, a: LatLng, b: LatLng, spanKm:
     // The km not on the ghat go to the straight parts either side, in proportion to their length.
     const preLen = pre.length ? flatKm(a, start) : 0;
     const postLen = post.length ? flatKm(end, b) : 0;
-    const rest = spanKm - ghatKm;
+    // A section that is "all ghat" by its stations (e.g. Hassan – Mangaluru) still has plain running either side.
+    const ghatShare = (preLen + postLen > 0 && range[1] - range[0] >= spanKm - 1e-9) ? Math.min(g.km, spanKm) : ghatKm;
+    const rest = spanKm - ghatShare;
     const preKm = preLen + postLen > 0 ? (rest * preLen) / (preLen + postLen) : 0;
     if (!pre.length) path[0] = a;
     if (!post.length) path[path.length - 1] = b;
-    out = { path, g0: pre.length, g1: pre.length + ghat.length - 1, preKm, ghatKm: preLen + postLen > 0 ? ghatKm : spanKm };
+    out = { path, g0: pre.length, g1: pre.length + ghat.length - 1, preKm, ghatKm: preLen + postLen > 0 ? ghatShare : spanKm };
   }
   if (cache.size > 2000) cache.delete(cache.keys().next().value as string);
   cache.set(key, out);
