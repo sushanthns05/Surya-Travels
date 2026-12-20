@@ -29,7 +29,7 @@ export const STATIONS: Station[] = [
     ["ASK", "Arsikere Jn", "Arsikere"], ["HAS", "Hassan Jn", "Hassan"], ["SKLR", "Sakleshpur", "Sakleshpur"],
     ["MAQ", "Mangaluru Central", "Mangaluru"], ["MAJN", "Mangaluru Jn", "Mangaluru"], ["UD", "Udupi", "Udupi"],
     ["DVG", "Davangere", "Davangere"], ["UBL", "SSS Hubballi Jn", "Hubballi"], ["DWR", "Dharwad", "Dharwad"],
-    ["BGM", "Belagavi", "Belagavi"], ["KLBG", "Kalaburagi", "Kalaburagi"], ["WADI", "Wadi Jn", "Wadi"],
+    ["BGM", "Belagavi", "Belagavi"], ["KLBG", "Kalaburagi (Gulbarga)", "Kalaburagi"], ["WADI", "Wadi Jn", "Wadi"],
     ["BWT", "Bangarapet Jn", "Bangarapet"], ["BAY", "Ballari Jn", "Ballari"], ["HPT", "Hosapete Jn", "Hosapete"],
     ["SMET", "Shivamogga Town", "Shivamogga"], ["BJP", "Vijayapura", "Vijayapura"], ["GDG", "Gadag Jn", "Gadag"],
     ["BIDR", "Bidar", "Bidar"], ["RNR", "Ranibennur", "Ranibennur"], ["CTA", "Chitradurga", "Chitradurga"],
@@ -243,7 +243,12 @@ export function stationLabel(code: string): string {
   return s ? `${s.name} (${s.code})` : code;
 }
 
-/** Case-insensitive autocomplete across code, name and city; the main city station ranks first. */
+/** Other names people search a station by (old names and common spellings), lower case. */
+const STATION_ALIASES: Record<string, string[]> = {
+  KLBG: ["gulbarga", "kalburgi", "kalburagi", "gulburga"],
+};
+
+/** Case-insensitive autocomplete across code, name, city and other names; the main city station ranks first. */
 export function searchStations(query: string, limit = 8): Station[] {
   const q = query.trim().toLowerCase();
   if (!q) return STATIONS.slice(0, limit);
@@ -255,8 +260,9 @@ export function searchStations(query: string, limit = 8): Station[] {
     if (code === q) score = 100;
     else if (name.startsWith(q)) score = 75;
     else if (city.startsWith(q)) score = 70;
+    else if (STATION_ALIASES[s.code]?.some((x) => x.startsWith(q))) score = 70;
     else if (code.startsWith(q)) score = 65;
-    else if (name.includes(q) || city.includes(q)) score = 30;
+    else if (name.includes(q) || city.includes(q) || STATION_ALIASES[s.code]?.some((x) => x.includes(q))) score = 30;
     return { s, score, i };
   }).filter((x) => x.score > 0);
   // Ties keep dataset order, which lists each city's principal station first.

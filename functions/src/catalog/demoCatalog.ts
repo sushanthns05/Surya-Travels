@@ -302,6 +302,14 @@ const CORRIDORS: Corridor[] = [
   { cc: 36, stops: [["BGM", 0, 0], ["ATHN", 140, 160], ["BJP", 230, 265]], services: [
     ["Surya Athani Link Express", "Surya Vijayapura Belagavi Link", "Express", "10:00", "17:30", ["CC", "2S"], 1.0],
   ] },
+  // Kalaburagi (Gulbarga): SMVT Bengaluru – Kalaburagi on the Kalyana Karnataka line.
+  { cc: 42, stops: [["SMVB", 0, 0], ["BNC", 6, 12], ["SBC", 11, 24], ["TK", 81, 99], ["CTA", 211, 224], ["BAY", 316, 344], ["SNDR", 396, 429], ["RC", 451, 489], ["YG", 521, 564], ["SDB", 576, 624], ["KLBG", 601, 654]], services: [
+    ["Surya SMVT Kalaburagi Express", "Surya Kalaburagi SMVT Express", "Express", "22:00", "20:15", ["1A", "2A", "3A", "SL"], 1.0],
+  ] },
+  // Kalaburagi – Mangaluru: Kalyana Karnataka to the coast via Hosapete, Davangere, Hassan and the Shiradi ghat.
+  { cc: 43, stops: [["KLBG", 0, 0], ["YG", 80, 85], ["RC", 150, 160], ["BAY", 285, 300], ["HPT", 350, 370], ["DVG", 480, 505], ["ASK", 630, 665], ["HAS", 677, 715], ["SKLR", 719, 765], ["SBHR", 829, 945], ["PUT", 872, 993], ["BANT", 896, 1024], ["MAJN", 916, 1047], ["MAQ", 921, 1059]], services: [
+    ["Surya Kalaburagi Karavali Express", "Surya Karavali Kalaburagi Express", "Express", "15:30", "16:00", ["2A", "3A", "SL", "2S"], 1.0],
+  ] },
 ];
 
 
