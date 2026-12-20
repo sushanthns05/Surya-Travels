@@ -893,6 +893,7 @@ function LiveStretch({
           </span>
         </div>
       </div>
+      <div className="w-[70px] shrink-0" aria-hidden />
     </div>
   );
 }
