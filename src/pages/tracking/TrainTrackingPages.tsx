@@ -867,13 +867,13 @@ function LiveStretch({
           );
         })}
         <div
-          className={`absolute z-10 flex -translate-y-1/2 items-center gap-1.5 transition-[top] duration-1000 ease-linear ${crowded ? "right-0" : "left-2.5"}`}
+          className={`absolute inset-x-0 z-10 flex -translate-y-1/2 items-center gap-1.5 pl-2.5 transition-[top] duration-1000 ease-linear ${crowded ? "justify-end" : ""}`}
           style={{ top: y(f) }}
         >
-          <span className="inline-flex items-center gap-1 rounded-full bg-navy-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white shadow">
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-navy-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white shadow">
             <Gauge className="size-2.5 text-amber-400" /> {speed ?? 0} km/h
           </span>
-          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium tabular-nums text-amber-900 ring-1 ring-amber-200">
+          <span className="min-w-0 truncate whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium tabular-nums text-amber-900 ring-1 ring-amber-200">
             {remaining} km to {next.name}
             {eta ? ` · ${formatTimeIST(eta)}` : ""}
           </span>
