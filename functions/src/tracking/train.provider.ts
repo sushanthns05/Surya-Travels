@@ -1,6 +1,6 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
-import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, sectionMotion } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, sectionMotion, isGhatSection } from "../shared";
 import { runPlanFor } from "./lineControl";
 import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
@@ -402,7 +402,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       const b = runStops[state.nextIndex]!;
       const dur = (b.expArr ?? 0) - (a.expDep ?? 0);
       // Same speed profile the tracking page uses: picks up, cruises, brakes; ghats slower.
-      speedKmh = dur > 0 && a.expDep ? sectionMotion(b.distanceKm - a.distanceKm, dur, now - a.expDep).speedKmh : null;
+      speedKmh = dur > 0 && a.expDep ? sectionMotion(b.distanceKm - a.distanceKm, dur, now - a.expDep, false, isGhatSection(a.code, b.code)).speedKmh : null;
       speedSource = "TIMETABLE";
     } else if (state.phase === "AT_STATION") {
       speedKmh = 0;

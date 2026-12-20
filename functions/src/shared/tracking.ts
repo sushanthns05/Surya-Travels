@@ -166,17 +166,41 @@ export const NORMAL_TRAIN_SPEED_KMH = 175;
 export const MAX_TRAIN_SPEED_KMH = 190;
 
 /**
+ * The real ghat (mountain) sections on the Surya network, as pairs of neighbouring stations. Only these are ever
+ * shown as a ghat on tracking: a section is never called a ghat just because its timetable is slow.
+ */
+const GHAT_SECTIONS: ReadonlySet<string> = new Set(
+  [
+    ["SKLR", "SBHR"], // Sakleshpur – Subrahmanya Road (Shiradi ghat), for trains that run through
+    ["SKLR", "DNGL"], // Sakleshpur – Donigal Halt (Local trains)
+    ["DNGL", "SBHR"], // Donigal Halt – Subrahmanya Road (Local trains)
+    ["KJT", "LNL"], // Karjat – Lonavala (Bhor ghat)
+    ["MTP", "UAM"], // Mettupalayam – Udhagamandalam (Nilgiri ghat)
+  ].map(([a, b]) => [a, b].sort().join("|")),
+);
+
+/** Whether the section between two neighbouring stations is a real ghat section. */
+export function isGhatSection(fromCode: string, toCode: string): boolean {
+  return GHAT_SECTIONS.has([fromCode, toCode].sort().join("|"));
+}
+
+/**
  * How a train moves through one section on its timetable when no GPS is available: it picks up speed after
  * leaving the station, cruises (with gentle rises and dips, larger on a ghat), and brakes for the next stop.
  * The profile is built so the train covers exactly `spanKm` in exactly the timetabled time, so it always reaches
  * the next station at its timetable (or delay-adjusted) time. Speeds are estimates, not measurements.
  */
-export function sectionMotion(spanKm: number, durationMs: number, elapsedMs: number, catchingUp = false): { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean } {
+export function sectionMotion(
+  spanKm: number,
+  durationMs: number,
+  elapsedMs: number,
+  catchingUp = false,
+  /** Whether this is a real ghat section (see isGhatSection); never guessed from the timetable. */
+  ghat = false,
+): { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean } {
   const T = Math.max(1, durationMs) / 3_600_000; // hours
   const t = Math.min(Math.max(0, elapsedMs), durationMs) / 3_600_000;
   const avg = spanKm / T;
-  // Ghat: a slow, winding climb — a long section with a low timetable average.
-  const ghat = spanKm >= 15 && avg < 50;
   // Time to reach line speed and to stop: ~3 min (4 on a ghat), never more than a quarter of the section each.
   let ramp = Math.min(T * 0.25, (ghat ? 4 : 3) / 60);
   let vc = spanKm / (T - ramp); // cruise speed that makes the distance come out exact

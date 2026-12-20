@@ -426,8 +426,8 @@ describe("timetable speed profile", () => {
       if (m.phase === "CRUISING") speeds.add(m.speedKmh);
     }
     expect(speeds.size).toBeGreaterThan(3);
-    // A ghat (110 km in 3 h) is recognised and stays slow.
-    const ghat = sectionMotion(110, 180 * 60_000, 90 * 60_000);
+    // A real ghat section (e.g. Sakleshpur – Subrahmanya Road) stays slow.
+    const ghat = sectionMotion(110, 180 * 60_000, 90 * 60_000, false, true);
     expect(ghat.ghat).toBe(true);
     expect(ghat.speedKmh).toBeLessThan(50);
     expect(sectionMotion(110, 180 * 60_000, 180 * 60_000).km).toBeCloseTo(110, 6);
