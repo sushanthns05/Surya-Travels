@@ -27,7 +27,7 @@ import {
   type AdminRole,
 } from "./shared";
 import { getBusProvider, getTrainProvider } from "./providers/registry";
-import { lookupRailwayPnr } from "./providers/authorized/FutureAuthorizedTrainProvider";
+import { getPnrStatus } from "./bookings/pnr";
 import { releaseHold } from "./buses/service";
 import { findTrains, getRunningStatus, reportTrainDelay } from "./trains/tracking";
 import { findBuses, getBusRunningStatus, reportBusDelay } from "./buses/tracking";
@@ -155,11 +155,12 @@ export const publicOps: OpMap = {
     rate: { limit: 10, windowSec: 300 },
     handler: async (_ctx, q) => lookupBooking(q.reference, q.contact),
   }),
-  lookupRailPnr: op({
-    schema: z.object({ pnr: z.string().regex(/^\d{10}$/, "PNR must be 10 digits") }),
+  // Surya PNR enquiry: ticket status by its 10-digit PNR (no names or contact details).
+  pnrStatus: op({
+    schema: z.object({ pnr: z.string().trim().regex(/^\d{10}$/, "PNR must be 10 digits") }),
     access: "public",
-    rate: { limit: 10, windowSec: 300 },
-    handler: async (_ctx, q) => lookupRailwayPnr(q.pnr),
+    rate: { limit: 30, windowSec: 300 },
+    handler: async (ctx, q) => getPnrStatus(q.pnr, ctx.now),
   }),
   // Served from memory on every page load, so no Firestore-backed rate limit here.
   listCustomStations: op({

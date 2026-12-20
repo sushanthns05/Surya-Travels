@@ -95,7 +95,7 @@ describe("demo train catalogue", () => {
       pairs.set(k, (pairs.get(k) ?? 0) + 1);
     }
     // dedicated single-train services
-    const direct = new Set(["SBC-MRDW", "MRDW-SBC", "SMVB-KAWR", "KAWR-SMVB", "SMVB-HNA", "HNA-SMVB", "SMVB-MRDW", "MRDW-SMVB"]);
+    const direct = new Set(["SBC-MRDW", "MRDW-SBC", "SMVB-KAWR", "KAWR-SMVB", "SMVB-HNA", "HNA-SMVB", "SMVB-MRDW", "MRDW-SMVB", "KGI-KAWR", "KAWR-KGI"]);
     for (const [k, n] of pairs) if (!direct.has(k)) expect(n).toBeGreaterThanOrEqual(5);
     expect(pairs.get("SBC-MRDW")).toBe(1);
     expect(pairs.get("SBC-KAWR")).toBe(21); // 10 via the coast corridor + 1 direct + 5 via Subrahmanya Road + 5 via Kengeri–Mysuru
@@ -179,8 +179,9 @@ describe("Surya catalogue and layouts", () => {
     for (const t of buildDemoTrains("2026-12-20")) {
       expect(t.isDemo).toBe(false);
       expect(t.provider).toBe("surya");
-      expect(t.serviceStartDate).toBe("2026-12-20");
-      expect(t.number).toMatch(/^[789]\d{4}$/);
+      // Featured trains are in service already and carry their own 6-digit numbers.
+      expect(t.serviceStartDate).toBe(t.featured ? null : "2026-12-20");
+      expect(t.number).toMatch(t.featured ? /^\d{6}$/ : /^[789]\d{4}$/);
       expect(t.stops[0].departure).not.toBeNull();
       expect(t.stops[t.stops.length - 1].arrival).not.toBeNull();
       for (let i = 1; i < t.stops.length; i++) expect(t.stops[i].distanceKm).toBeGreaterThan(t.stops[i - 1].distanceKm);

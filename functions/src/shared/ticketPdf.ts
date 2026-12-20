@@ -17,6 +17,8 @@ export interface PdfLibs {
 
 export interface TicketPdfBooking {
   reference: string;
+  /** Surya PNR (train tickets). */
+  pnr?: string | null;
   mode: "train" | "bus";
   status: string;
   paymentStatus: string;
@@ -30,6 +32,12 @@ export interface TicketPdfBooking {
 
 const GENDER: Record<string, string> = { M: "Male", F: "Female", O: "Other" };
 export const verificationUrl = (reference: string) => `https://suryatravels.web.app/pnr-status?ref=${encodeURIComponent(reference)}`;
+/** Public PNR status page for a Surya PNR. */
+export const pnrStatusUrl = (pnr: string) => `https://suryatravels.web.app/pnr-status?pnr=${encodeURIComponent(pnr)}`;
+/** Where a ticket's QR code and "verify" line point: its PNR status for a train ticket with a PNR. */
+export const ticketCheckUrl = (b: { reference: string; pnr?: string | null }) => (b.pnr ? pnrStatusUrl(b.pnr) : verificationUrl(b.reference));
+/** "123 4567890" style grouping, easier to read out. */
+export const formatPnr = (pnr: string) => `${pnr.slice(0, 3)}-${pnr.slice(3)}`;
 /** The PDF core fonts lack the ₹ glyph. */
 const rs = (paise: number) => formatINR(paise).replace("₹", "Rs. ");
 const NAVY: [number, number, number] = [20, 43, 74];
@@ -57,7 +65,7 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
   const doc = new libs.jsPDF({ unit: "pt", format: "a4" });
   const W = doc.internal.pageSize.getWidth();
   const j = b.journey;
-  header(doc, W, b.mode === "train" ? "TRAIN E-TICKET" : "BUS E-TICKET", `Booking ref: ${b.reference}`);
+  header(doc, W, b.mode === "train" ? (b.pnr ? `TRAIN E-TICKET · PNR ${formatPnr(b.pnr)}` : "TRAIN E-TICKET") : "BUS E-TICKET", `Booking ref: ${b.reference}`);
 
   if (b.payment?.provider === "demo") {
     doc.saveGraphicsState();
@@ -70,7 +78,7 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
   }
 
   let y = 116;
-  const qr = await libs.QR.toDataURL(verificationUrl(b.reference), { margin: 1, width: 240, errorCorrectionLevel: "M" });
+  const qr = await libs.QR.toDataURL(ticketCheckUrl(b), { margin: 1, width: 240, errorCorrectionLevel: "M" });
   doc.addImage(qr, "PNG", W - 150, y - 4, 110, 110);
 
   doc.setTextColor(32, 41, 56);
@@ -155,7 +163,7 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
   doc.text(
     doc.splitTextToSize(
       `Cancellation: refunds depend on time before departure as per the Surya Travels cancellation policy; convenience fee and GST are non-refundable. ` +
-        `Carry a valid photo ID. Verify this booking at ${verificationUrl(b.reference)}. ` +
+        `Carry a valid photo ID. ${b.pnr ? `Check PNR ${b.pnr} at ${pnrStatusUrl(b.pnr)}` : `Verify this booking at ${verificationUrl(b.reference)}`}. ` +
         `Support: ${support?.email ?? "see suryatravels.web.app/help"}${support?.phone ? ` | ${support.phone}` : ""}.`,
       W - 80,
     ),
@@ -194,7 +202,7 @@ export function buildChartPdf(run: { trainNumber: string; trainName: string; sta
     40,
     108,
   );
-  const cols: [string, number][] = [["Class", 40], ["Coach", 85], ["Berth", 130], ["Status", 175], ["Passenger", 260], ["Age", 450], ["Sex", 485], ["From", 520], ["To", 580], ["Booking ref", 640]];
+  const cols: [string, number][] = [["Class", 40], ["Coach", 85], ["Berth", 130], ["Status", 175], ["Passenger", 260], ["Age", 450], ["Sex", 485], ["From", 520], ["To", 580], ["PNR", 640]];
   let y = 128;
   const head = () => {
     doc.setFillColor(247, 248, 250);

@@ -39,6 +39,7 @@ export const router = createBrowserRouter([
       { path: "/buses/:busId/running", element: <TrainRunningPage mode="bus" key="bus" /> },
       { path: "/tracking", element: <TrackingHubPage /> },
       { path: "/tracking/trains", element: <TrainTrackingSearchPage /> },
+      { path: "/tracking/trains/:trainNumber", element: <TrainTrackingDetailPage /> },
       { path: "/tracking/trains/:trainNumber/:journeyDate", element: <TrainTrackingDetailPage /> },
       { path: "/tracking/buses", element: <BusTrackingSearchPage /> },
       { path: "/tracking/buses/:busId/:tripId", element: <BusTrackingDetailPage /> },

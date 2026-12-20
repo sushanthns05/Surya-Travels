@@ -15,7 +15,7 @@ export function TrackingHubPage() {
     e.preventDefault();
     const num = trainQuery.trim();
     if (/^\d{4,6}$/.test(num)) {
-      navigate(`/tracking/trains/${encodeURIComponent(num)}/${todayDateInput()}`);
+      navigate(`/tracking/trains/${encodeURIComponent(num)}`);
     } else {
       navigate(`/tracking/trains?q=${encodeURIComponent(num)}`);
     }

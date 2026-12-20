@@ -53,13 +53,14 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
     return `/trains/${t.trainId}?${p}`;
   };
   return (
-    <article className="card overflow-hidden" aria-label={`${t.number} ${t.name}`}>
+    <article className={`card overflow-hidden${t.featured ? " ring-2 ring-amber-400/70" : ""}`} aria-label={`${t.number} ${t.name}`}>
       <div className="flex flex-col gap-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h3 className="font-semibold">
               <span className="mr-2 rounded bg-navy-50 px-1.5 py-0.5 text-xs font-bold text-navy-900">{t.number}</span>
               {t.name}
+              {t.featured && <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2 py-0.5 align-middle text-[11px] font-bold text-white shadow-sm">★ Featured</span>}
             </h3>
             <p className="mt-1 text-xs text-muted">{t.type} · Runs {runningDaysLabel(t.runningDays)} · {t.distanceKm} km</p>
           </div>

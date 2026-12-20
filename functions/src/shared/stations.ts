@@ -51,6 +51,10 @@ const HALT_ROWS: HaltRow[] = [
   ["DNGL", "Donigal", "Sakleshpur", ["SKLR", "SBHR", 0.164]],
   ["KDBL", "Kodimbala", "Kadaba", ["SBHR", "PUT", 0.419]],
   ["FRGP", "Farangipete", "Bantwal", ["BANT", "MAJN", 0.45]],
+  // Mangaluru line down the Shiradi ghat (Sakleshpur – Mangaluru Jn, 134 km, not by Subrahmanya Road).
+  ["SRGH", "Shiradi Ghat", "Kadaba", ["SKLR", "MAJN", 0.1836]],
+  ["GNDY", "Gundya", "Kadaba", ["SKLR", "MAJN", 0.3433]],
+  ["UPNG", "Uppinangadi", "Puttur", ["SKLR", "MAJN", 0.6866]],
   ["BGLA", "Belagola", "Mysuru", ["MYS", "KRNR", 0.263]],
   ["SGKT", "Sagarakatte", "Krishnarajanagara", ["MYS", "KRNR", 0.658]],
   ["CNKT", "Chunchanakatte", "Krishnarajanagara", ["KRNR", "HLN", 0.37]],

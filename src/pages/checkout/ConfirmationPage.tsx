@@ -11,7 +11,8 @@ import { useAsync } from "@/hooks/useAsync";
 import { customerApi, errorMessage } from "@/services/api";
 import { watchBooking, type Booking } from "@/services/bookings";
 import { getPublicSettings } from "@/services/content";
-import { downloadTicketPdf, verificationUrl } from "@/utils/ticketPdf";
+import { downloadTicketPdf } from "@/utils/ticketPdf";
+import { formatPnr, ticketCheckUrl } from "@shared/ticketPdf";
 import { GENDER_LABEL } from "@/utils/bookingText";
 import { formatDateIST, formatDateTimeIST, formatDuration, formatINR } from "@shared";
 
@@ -27,8 +28,10 @@ export function ConfirmationPage() {
 
   useEffect(() => watchBooking(bookingId, (b, e) => { setBooking(b); setErr(e ?? null); }), [bookingId]);
   useEffect(() => {
-    if (booking?.reference) QRCode.toDataURL(verificationUrl(booking.reference), { margin: 1, width: 200 }).then(setQr).catch(() => setQr(""));
-  }, [booking?.reference]);
+    const reference = booking?.reference;
+    const pnr = booking?.pnr ?? null;
+    if (reference) QRCode.toDataURL(ticketCheckUrl({ reference, pnr }), { margin: 1, width: 200 }).then(setQr).catch(() => setQr(""));
+  }, [booking?.reference, booking?.pnr]);
 
   if (booking === undefined) return <Spinner label="Loading booking" className="py-24" />;
   if (!booking) return <div className="container-page py-10"><EmptyState icon={<Ticket className="size-6" />} title="Booking not found">{err ?? "This booking does not exist or you do not have access to it."}</EmptyState></div>;
@@ -53,7 +56,7 @@ export function ConfirmationPage() {
       <div className="no-print">
         {confirmed ? (
           <Alert kind="success" title={`Booking confirmed${b.isDemo ? " (demo)" : testPay ? " · test payment" : ""}`} className="mb-4">
-            Your Surya Travels booking reference is <b>{b.reference}</b>. {b.isDemo ? "This is a demo booking from simulated inventory — it is not valid for travel and no railway PNR or operator ticket was issued." : "Keep this reference handy for support."}
+            {b.pnr ? <>Your PNR is <b className="font-mono">{formatPnr(b.pnr)}</b> (booking reference <b>{b.reference}</b>). </> : <>Your Surya Travels booking reference is <b>{b.reference}</b>. </>}{b.isDemo ? "This is a demo booking from simulated inventory — it is not valid for travel and no railway PNR or operator ticket was issued." : "Keep this reference handy for support."}
           {testPay && <> This pre-launch test booking was not charged and is not valid for travel.</>}
           </Alert>
         ) : b.status === "PENDING_PAYMENT" ? (
@@ -88,7 +91,9 @@ export function ConfirmationPage() {
         )}
         <header className="flex items-center justify-between bg-navy-900 px-5 py-4 text-white">
           <div className="flex items-center gap-3"><LogoMark className="size-9" /><div><p className="font-extrabold tracking-wide">SURYA TRAVELS</p><p className="text-xs text-white/70">{b.mode === "train" ? "Train" : "Bus"} e-ticket</p></div></div>
-          <div className="text-right"><p className="text-xs text-white/70">Booking reference</p><p className="font-mono text-lg font-bold">{b.reference}</p></div>
+          <div className="text-right">
+            {b.pnr ? <><p className="text-xs text-white/70">PNR</p><p className="font-mono text-lg font-bold tracking-wider">{formatPnr(b.pnr)}</p><p className="font-mono text-[11px] text-white/60">Ref {b.reference}</p></> : <><p className="text-xs text-white/70">Booking reference</p><p className="font-mono text-lg font-bold">{b.reference}</p></>}
+          </div>
         </header>
         <div className="relative grid gap-6 p-5 sm:grid-cols-[1fr_auto]">
           <div className="space-y-4">

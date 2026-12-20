@@ -147,7 +147,7 @@ function TrainEditor({ initial, onClose, onSaved }: { initial: Train | null; onC
     <Modal open size="xl" onClose={onClose} title={initial ? `Edit train ${initial.number}` : "Add train"} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={save}>Save train</Button></>}>
       <div className="space-y-5">
         <div className="grid gap-3 sm:grid-cols-4">
-          <TextInput label="Train number" inputMode="numeric" maxLength={5} value={number} onChange={(e) => setNumber(e.target.value.replace(/\D/g, ""))} error={errors.number} />
+          <TextInput label="Train number" inputMode="numeric" maxLength={6} value={number} onChange={(e) => setNumber(e.target.value.replace(/\D/g, ""))} error={errors.number} />
           <div className="sm:col-span-2"><TextInput label="Train name" value={name} onChange={(e) => setName(e.target.value)} error={errors.name} /></div>
           <TextInput label="Type" value={type} onChange={(e) => setType(e.target.value)} hint="e.g. Express, Superfast" />
         </div>

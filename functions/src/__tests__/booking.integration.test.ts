@@ -9,6 +9,7 @@ process.env.PAYMENT_MODE = "demo";
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "../lib/firebase";
+import { isValidPnr, suryaPnr } from "../lib/ids";
 import { catalogChanged } from "../lib/catalogCache";
 import { dispatch } from "../lib/dispatcher";
 import type { CallContext } from "../lib/context";
@@ -110,6 +111,24 @@ describe("Scenario 2 — train search and demo booking", () => {
 
     const dup = await call<{ alreadyProcessed: boolean }>(paymentOps, ctx("u-train"), "completeDemoPayment", { bookingId: created.bookingId, outcome: "success" });
     expect(dup.alreadyProcessed).toBe(true);
+
+    // Surya PNR: issued with the ticket, kept on the repeat request, and enquirable by anyone without names.
+    expect(b.pnr).toMatch(/^[1-9]\d{9}$/);
+    expect(isValidPnr(b.pnr)).toBe(true);
+    const st = await call<Record<string, any>>(publicOps, ctx(null), "pnrStatus", { pnr: b.pnr });
+    expect(st).toMatchObject({ pnr: b.pnr, trainNumber: b.journey.trainNumber, from: train.from, to: train.to, classCode: cls.classCode, status: "CONFIRMED", quota: "GN" });
+    expect(st.passengers).toHaveLength(2);
+    expect(st.passengers[0].currentStatus).toBe(b.passengers[0].allocation.label);
+    expect(st.passengers[1].currentStatus).toBe(b.passengers[1].allocation.label);
+    expect(JSON.stringify(st)).not.toMatch(/Asha|Kiran|traveller@example\.com|9876543210/);
+    const lookup = await call<{ pnr: string }>(publicOps, ctx(null), "lookupBooking", { reference: created.reference, contact: contact.email });
+    expect(lookup.pnr).toBe(b.pnr);
+    // A mistyped PNR fails the check digit; a well-formed one nobody holds is not found.
+    const typo = b.pnr.slice(0, 9) + String((Number(b.pnr[9]) + 1) % 10);
+    await expectCode(call(publicOps, ctx(null), "pnrStatus", { pnr: typo }), "invalid-argument");
+    let other = suryaPnr();
+    while (other === b.pnr) other = suryaPnr();
+    await expectCode(call(publicOps, ctx(null), "pnrStatus", { pnr: other }), "not-found");
   });
 
   it("rejects a booking with no passenger aged 12+", async () => {
@@ -337,7 +356,7 @@ describe("Security — authentication, authorization and IDOR", () => {
     await expectCode(call(publicOps, ctx(null), "lookupBooking", { reference: booking.reference, contact: "someone@else.com" }), "not-found");
     const r = await call<Record<string, unknown>>(publicOps, ctx(null), "lookupBooking", { reference: booking.reference, contact: contact.email });
     expect(JSON.stringify(r)).not.toContain("Passenger A");
-    await expectCode(call(publicOps, ctx(null), "lookupRailPnr", { pnr: "1234567890" }), "failed-precondition");
+    await expectCode(call(publicOps, ctx(null), "pnrStatus", { pnr: "0123456789" }), "invalid-argument");
   });
 });
 

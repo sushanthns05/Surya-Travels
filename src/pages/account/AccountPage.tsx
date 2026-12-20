@@ -130,6 +130,7 @@ function BookingRow({ b }: { b: Booking }) {
         <div className="flex flex-wrap items-center gap-2">
           {b.mode === "train" ? <Train className="size-4 text-muted" /> : <Bus className="size-4 text-muted" />}
           <span className="font-mono text-sm font-bold">{b.reference}</span>
+          {b.pnr && <span className="rounded bg-navy-900/5 px-1.5 py-0.5 font-mono text-xs">PNR {b.pnr}</span>}
           <StatusBadge status={b.status} />
           {b.refund && <StatusBadge status={b.refund.status} label={`Refund ${b.refund.status.toLowerCase()}`} />}
           {b.isDemo && <DemoBadge />}
@@ -144,7 +145,7 @@ function BookingRow({ b }: { b: Booking }) {
           </Link>
         )}
         {b.status === "CONFIRMED" && b.mode === "train" && b.journey.trainNumber && (
-          <Link to={`/tracking/trains/${encodeURIComponent(String(b.journey.trainNumber))}/${encodeURIComponent(b.journey.journeyDate)}`}>
+          <Link to={`/tracking/trains/${encodeURIComponent(String(b.journey.trainNumber))}/${encodeURIComponent(String(b.journey.startDate ?? b.journey.journeyDate))}`}>
             <Button size="sm" variant="outline">Track Train</Button>
           </Link>
         )}

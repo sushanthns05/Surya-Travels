@@ -128,10 +128,43 @@ const flatKm = (p: LatLng, q: LatLng) => Math.hypot((q[0] - p[0]) * KM_PER_DEG_L
 
 const cache = new Map<string, Drawn>();
 
+/**
+ * Ghat lines with halts on them, end to end, and the km of each station and halt along the line. A train
+ * stopping at the halts (a Local) runs over the same drawn track as an Express running straight through.
+ */
+const HALT_LINES: { from: string; to: string; spanKm: number; a: LatLng; b: LatLng; km: Record<string, number> }[] = [
+  { from: "SKLR", to: "MAJN", spanKm: 134, a: SAKLESHPUR, b: [12.8712, 74.8768], km: { SKLR: 0, SRGH: 24.6, GNDY: 46, UPNG: 92, MAJN: 134 } },
+  { from: "SKLR", to: "SBHR", spanKm: 110, a: SAKLESHPUR, b: SUBRAHMANYA_ROAD, km: { SKLR: 0, DNGL: 18, SBHR: 110 } },
+];
+
+/** Length (km) of the ghat line a halt's two neighbouring stations are the ends of, if it is one. */
+export function haltLineSpanKm(aCode: string, bCode: string): number | null {
+  return HALT_LINES.find((l) => (l.from === aCode && l.to === bCode) || (l.from === bCode && l.to === aCode))?.spanKm ?? null;
+}
+
+/** A section between two points of a halt line (not its two ends): that part of the line's drawn track. */
+function haltLinePart(aCode: string, bCode: string, a: LatLng, b: LatLng, spanKm: number): Drawn | null {
+  const line = HALT_LINES.find((l) => aCode in l.km && bCode in l.km && !((aCode === l.from && bCode === l.to) || (aCode === l.to && bCode === l.from)));
+  if (!line || aCode === bCode) return null;
+  const k0 = line.km[aCode]!;
+  const k1 = line.km[bCode]!;
+  const n = Math.max(2, Math.ceil(Math.abs(k1 - k0) / 0.1));
+  const path: LatLng[] = [];
+  for (let i = 0; i <= n; i++) path.push(pointOnSection(line.from, line.to, line.a, line.b, line.spanKm, k0 + ((k1 - k0) * i) / n));
+  path[0] = a;
+  path[path.length - 1] = b;
+  return { path, g0: 0, g1: path.length - 1, preKm: 0, ghatKm: spanKm };
+}
+
 function drawSection(aCode: string, bCode: string, a: LatLng, b: LatLng, spanKm: number): Drawn {
   const key = `${aCode}|${bCode}|${a[0]},${a[1]}|${b[0]},${b[1]}|${spanKm}`;
   const hit = cache.get(key);
   if (hit) return hit;
+  const part = haltLinePart(aCode, bCode, a, b, spanKm);
+  if (part) {
+    cache.set(key, part);
+    return part;
+  }
   const straight: Drawn = { path: [a, b], g0: 0, g1: 1, preKm: 0, ghatKm: 0 };
   const range = spanKm > 0 ? ghatRangeKm(aCode, bCode, spanKm) : null;
   const g = ghatOf(aCode, bCode);

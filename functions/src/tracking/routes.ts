@@ -120,7 +120,7 @@ export async function handleTrackingRequest(
     if (method === "GET" && trainMatch) {
       const trainNumber = decodeURIComponent(trainMatch[1]!);
       const sub = trainMatch[2]!;
-      const date = url.searchParams.get("date") || todayIST(Date.now());
+      const date = url.searchParams.get("date") || (trainMatch[2] === "status" ? "auto" : todayIST(Date.now()));
       const provider = getTrainTrackingProvider();
 
       if (sub === "status") {

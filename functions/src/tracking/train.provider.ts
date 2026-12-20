@@ -3,7 +3,7 @@ import { catalog, onInvalidate } from "../lib/catalogCache";
 import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, type LineStop, routePath, pointOnSection } from "../shared";
 import { runPlanFor } from "./lineControl";
 import { getRetimeFrom } from "../lib/timetable";
-import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tracking";
+import { delayUpdates, findTrains, pickStartDate, reasonLabel, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
 import { getStationCoords } from "./geo";
 import { getDemoDelayForRun } from "./demoDelays";
@@ -123,8 +123,11 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
   }
 
   async getLiveStatus(trainNumber: string, journeyDate: string, now: number): Promise<TrainLiveStatus> {
-    let date = journeyDate || todayIST(now);
-    const cacheKey = `${this.id}:${trainNumber}:${date}`;
+    // "auto" (or no date): the run on the move now, else the next one, as a journey that started yesterday
+    // evening is still running after midnight.
+    const auto = !journeyDate || journeyDate === "auto";
+    let date = auto ? todayIST(now) : journeyDate;
+    const cacheKey = `${this.id}:${trainNumber}:${auto ? "auto" : date}`;
     const cached = statusCache.get(cacheKey);
     if (cached && now - cached.at < CACHE_TTL_MS) return cached.value;
 
@@ -172,6 +175,11 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       };
     }
 
+    const retimeFrom = await getRetimeFrom();
+    // The run on the move now (an earlier start date than the one asked for when last night's run is still going).
+    const liveStart = pickStartDate(train, now, retimeFrom);
+    if (auto) date = liveStart;
+
     // If the train does not run on the requested date (e.g. before its first day of service, or not a running
     // weekday), show its next run instead of an empty page.
     let runNote: string | null = null;
@@ -187,7 +195,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     }
 
     // The timetable this run keeps (the faster Express timetable from its start date, once switched on).
-    train = trainOn(train, date, await getRetimeFrom());
+    train = trainOn(train, date, retimeFrom);
 
     let delayMinutes = 0;
     let fromStation = train.stops[0]!.code;
@@ -503,7 +511,12 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       const at = (x: number | null, y: number | null, f: number) => (x !== null && y !== null ? Math.round(x + (y - x) * f) : null);
       return haltsBetween(a.code, b.code).map((h) => {
         const st = getStation(h.code);
-        const coords = getStationCoords(h.code);
+        // On this stretch's drawn track (so a halt on a ghat sits on its bends).
+        const ca = getStationCoords(a.code);
+        const cb = getStationCoords(b.code);
+        const span = b.distanceKm - a.distanceKm;
+        const p = ca && cb && span > 0 ? pointOnSection(a.code, b.code, [ca.lat, ca.lng], [cb.lat, cb.lng], span, h.fraction * span) : null;
+        const coords = p ? { lat: Number(p[0].toFixed(6)), lng: Number(p[1].toFixed(6)) } : getStationCoords(h.code);
         const km = Math.round((a.distanceKm + (b.distanceKm - a.distanceKm) * h.fraction) * 10) / 10;
         const expectedPass = at(a.expDep ?? a.expArr, b.expArr ?? b.expDep, h.fraction);
         const passed =
@@ -635,6 +648,8 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       stale: false,
       stops,
       routePolyline: buildPolyline(train),
+      liveRunDate: liveStart < date ? liveStart : null,
+      featured: train.featured === true,
     };
 
     statusCache.set(cacheKey, { at: gps ? now - CACHE_TTL_MS + 4_000 : now, value });

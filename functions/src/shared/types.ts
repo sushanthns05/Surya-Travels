@@ -50,6 +50,8 @@ export interface Train {
   serviceStartDate?: string | null;
   /** Per-train Tatkal settings that override the defaults in Admin → Tatkal. */
   tatkal?: TatkalOverride | null;
+  /** A Surya flagship train: shown first in search, marked Featured, and planned first on the line. */
+  featured?: boolean;
 }
 
 export type AvailabilityStatus = "AVAILABLE" | "RAC" | "WAITLIST" | "NOT_AVAILABLE" | "BOOKING_CLOSED" | "NOT_OPEN_YET";
@@ -105,6 +107,7 @@ export interface TrainSearchResult {
   classes: ClassAvailability[];
   isDemo: boolean;
   provider: string;
+  featured?: boolean;
 }
 
 export type BusAcType = "AC" | "NON_AC";

@@ -33,6 +33,7 @@ interface TrainDetails {
   number: string;
   name: string;
   type: string;
+  featured?: boolean;
   runningDays: number[];
   classes: TrainClass[];
   stops: (TrainStop & { name: string; city: string })[];
@@ -143,7 +144,7 @@ export function TrainDetailsPage() {
           <section className="card p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h1 className="text-xl font-bold"><span className="mr-2 rounded bg-navy-50 px-2 py-0.5 text-sm text-navy-900">{data.number}</span>{data.name}</h1>
+                <h1 className="text-xl font-bold"><span className="mr-2 rounded bg-navy-50 px-2 py-0.5 text-sm text-navy-900">{data.number}</span>{data.name}{data.featured && <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2 py-0.5 align-middle text-[11px] font-bold text-white shadow-sm">★ Featured</span>}</h1>
                 <p className="mt-1 text-sm text-muted">{data.type} · Runs {runningDaysLabel(data.runningDays)} · Classes {data.classes.join(", ")}</p>
                 <Link to={`/trains/${trainId}/running${journey ? `?date=${journey.startDate}` : ""}`} className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-royal-700 hover:underline"><Radio className="size-4" /> Live running status</Link>
               </div>

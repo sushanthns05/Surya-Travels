@@ -93,6 +93,10 @@ export interface TrainLiveStatus {
   stale: boolean;
   stops: TrainStationStatus[];
   routePolyline: [number, number][];
+  /** A Surya flagship train. */
+  featured?: boolean;
+  /** Start date of this train's run that is on the move now, when it is earlier than the one shown. */
+  liveRunDate?: string | null;
 }
 
 export interface BusStopPoint {

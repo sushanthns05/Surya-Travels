@@ -7,6 +7,9 @@ import { buildCityLinks, LINK_CC_BASE } from "./cityLinks";
 import {
   getLayout,
   getStation,
+  isGhatSection,
+  naturalRunMs,
+  retimeMargin,
   minutesToTime,
   timeToMinutes,
   type Bus,
@@ -504,11 +507,91 @@ const LOCAL_CORRIDORS: Corridor[] = [
     ["Surya Bengaluru–Hassan Local 5", "Surya Bengaluru–Hassan Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
     ["Surya Bengaluru–Hassan Local 6", "Surya Bengaluru–Hassan Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
   ] },
+  // Sakleshpur–Mangaluru Local down the Shiradi ghat by the Mangaluru line (not by Subrahmanya Road): stops at
+  // every station and halt on the way.
+  { cc: 59, stops: [["HAS", 0, 0], ["SKLR", 42, 59], ["SRGH", 67, 98], ["GNDY", 88, 130], ["UPNG", 134, 182], ["MAJN", 176, 232]], services: [
+    ["Surya Shiradi Ghat Local 1", "Surya Shiradi Ghat Local 1", "Local", "06:00", "06:15", ["2S"], 1.0],
+    ["Surya Shiradi Ghat Local 2", "Surya Shiradi Ghat Local 2", "Local", "11:30", "12:00", ["2S"], 1.0],
+    ["Surya Shiradi Ghat Local 3", "Surya Shiradi Ghat Local 3", "Local", "17:30", "18:00", ["2S"], 1.0],
+  ] },
 ];
 
 const ALL_CORRIDORS = [...BASE_CORRIDORS, ...LINK_CORRIDORS, ...LOCAL_CORRIDORS];
 
+/**
+ * Featured trains: Surya's own flagship services, with their own numbers and stops, timed at Surya line speed
+ * (175+ km/h, slower on a ghat) plus 5–10 minutes of margin per section. Planned first on the line, so other
+ * trains give way to them. In service already (no first-day restriction).
+ */
+interface FeaturedSpec {
+  number: string;
+  name: string;
+  type: string;
+  start: string;
+  classes: TrainClass[];
+  /** Station code and km from the origin, in running order. */
+  stops: [code: string, km: number][];
+}
+
+/** Surya NS SuperFast Express: Kengeri – Yesvantpur – Kunigal – … – Subrahmanya Road – … – Karwar. */
+const NS_SUPERFAST_KM: [string, number][] = [
+  ["KGI", 0], ["YPR", 17], ["KNGL", 84], ["CNPT", 158], ["HAS", 191], ["SKLR", 233], ["SBHR", 343], ["PUT", 386],
+  ["BANT", 410], ["SL", 448], ["MULK", 460], ["UD", 506], ["BKJ", 529], ["KUDA", 551], ["BYNR", 598], ["BTJL", 620], ["MRDW", 641],
+  ["HNA", 677], ["KT", 697], ["GOK", 723], ["ANKL", 734], ["KAWR", 774],
+];
+const reverseKm = (stops: [string, number][]): [string, number][] => {
+  const total = stops[stops.length - 1]![1];
+  return [...stops].reverse().map(([c, k]) => [c, total - k]);
+};
+
+export const FEATURED_TRAINS: FeaturedSpec[] = [
+  { number: "592006", name: "Surya NS SuperFast Express", type: "Superfast", start: "18:40", classes: ["1A", "2A", "3A", "3E", "SL", "2S"], stops: NS_SUPERFAST_KM },
+  { number: "592005", name: "Surya NS SuperFast Express", type: "Superfast", start: "18:20", classes: ["1A", "2A", "3A", "3E", "SL", "2S"], stops: reverseKm(NS_SUPERFAST_KM) },
+];
+
+function buildFeaturedTrain(f: FeaturedSpec): Train {
+  // Minutes from the origin's departure to each station's departure (at line speed, plus margin and the halt).
+  let t = 0;
+  const specs: StopSpec[] = f.stops.map(([code, km], i) => {
+    if (i > 0) {
+      const [prev, prevKm] = f.stops[i - 1]!;
+      const run = Math.ceil(naturalRunMs(km - prevKm, false, isGhatSection(prev, code)) / 60_000) + retimeMargin(f.number, code);
+      t += run + (i === f.stops.length - 1 ? 0 : haltMinutes(code));
+    }
+    return [code, km, t];
+  });
+  const stops = buildStops(f.start, specs);
+  return {
+    id: `st-${f.number}`,
+    number: f.number,
+    name: f.name,
+    type: f.type,
+    stops,
+    stationCodes: stops.map((x) => x.code),
+    runningDays: DAILY,
+    classes: classConfig(f.classes, stops[stops.length - 1]!.distanceKm),
+    active: true,
+    isDemo: false,
+    provider: "surya",
+    routeId: `st-route-featured-${f.number}`,
+    serviceStartDate: null,
+    featured: true,
+  };
+}
+
 const haltsCache = new Map<string, { code: string; fraction: number }[]>();
+/** The Mangaluru line down the Shiradi ghat: stations and halts with km from Hassan (Sakleshpur – Mangaluru Jn 134 km). */
+const MANGALURU_LINE: [string, number][] = [
+  ["HAS", 0],
+  ["SKLR", 42],
+  ["SRGH", 66.6],
+  ["GNDY", 88],
+  ["UPNG", 134],
+  ["MAJN", 176],
+  ["MAQ", 192],
+  ["UD", 236],
+];
+
 /**
  * The halts (substations) a train runs through between two of its consecutive stops a → b, in running order,
  * each with where it lies on that stretch (0 at a, 1 at b). Empty when the stretch has none, and always empty
@@ -519,6 +602,20 @@ export function haltsBetween(a: string, b: string): { code: string; fraction: nu
   let out = haltsCache.get(key);
   if (out) return out;
   const found = new Map<string, number>();
+  // A train going straight from the plateau to the coast runs the Mangaluru line, with its own halts (the Local
+  // line, with Donigal, Kodimbala and Farangipete, goes by Subrahmanya Road).
+  const ma = MANGALURU_LINE.find((x) => x[0] === a);
+  const mb = MANGALURU_LINE.find((x) => x[0] === b);
+  const plateau = (c: string) => c === "HAS" || c === "SKLR";
+  const coast = (c: string) => c === "MAJN" || c === "MAQ" || c === "UD";
+  if (ma && mb && ((plateau(a) && coast(b)) || (coast(a) && plateau(b)))) {
+    for (const [c, k] of MANGALURU_LINE) {
+      if (getStation(c)?.halt && k > Math.min(ma[1], mb[1]) && k < Math.max(ma[1], mb[1])) found.set(c, (k - ma[1]) / (mb[1] - ma[1]));
+    }
+    out = [...found].map(([code, fraction]) => ({ code, fraction })).sort((x, y) => x.fraction - y.fraction);
+    haltsCache.set(key, out);
+    return out;
+  }
   for (const c of LOCAL_CORRIDORS) {
     const i = c.stops.findIndex((s) => s[0] === a);
     const j = c.stops.findIndex((s) => s[0] === b);
@@ -581,6 +678,7 @@ export function buildDemoTrains(serviceStartDate: string | null = null): Train[]
       }
     });
   }
+  for (const f of FEATURED_TRAINS) trains.push(buildFeaturedTrain(f));
   return trains;
 }
 

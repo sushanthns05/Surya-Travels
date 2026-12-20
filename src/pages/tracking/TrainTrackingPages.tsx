@@ -170,7 +170,7 @@ export function TrainTrackingSearchPage() {
           {loading && <Spinner label="Searching trains..." className="py-10" />}
           {!loading && results.length === 0 && (
             <div className="rounded-xl border border-line bg-white p-8 text-center text-sm text-muted">
-              No matching trains found. Try searching for <strong>12007</strong>, <strong>16515</strong>, or <strong>12951</strong>.
+              No matching trains found. Try a Surya train number such as <strong>92611</strong> or a station such as <strong>Karwar</strong>.
             </div>
           )}
           {!loading &&
@@ -178,7 +178,7 @@ export function TrainTrackingSearchPage() {
               <button
                 key={`${t.trainNumber}-${t.trainId}`}
                 type="button"
-                onClick={() => navigate(`/tracking/trains/${encodeURIComponent(t.trainNumber)}/${date}`)}
+                onClick={() => navigate(`/tracking/trains/${encodeURIComponent(t.trainNumber)}${date === todayDateInput() ? "" : `/${date}`}`)}
                 className="flex w-full items-center justify-between gap-4 rounded-xl border border-line bg-white p-4 text-left shadow-sm transition hover:border-navy-900"
               >
                 <div className="min-w-0">
@@ -201,7 +201,8 @@ export function TrainTrackingSearchPage() {
 }
 
 export function TrainTrackingDetailPage() {
-  const { trainNumber = "", journeyDate = todayDateInput() } = useParams();
+  // No date in the link: the run on the move now (last night's, after midnight), else the next one.
+  const { trainNumber = "", journeyDate = "auto" } = useParams();
   const navigate = useNavigate();
   useDocumentTitle(`Train ${trainNumber} Live Status`);
   const [status, setStatus] = useState<TrainLiveStatus | null>(null);
@@ -222,6 +223,10 @@ export function TrainTrackingDetailPage() {
     inFlight.current = true;
     try {
       const data = await trackingApi.getTrainStatus(trainNumber, journeyDate);
+      if (journeyDate === "auto" && data.journeyDate) {
+        navigate(`/tracking/trains/${encodeURIComponent(trainNumber)}/${data.journeyDate}`, { replace: true });
+        return;
+      }
       setStatus(data);
       hasStatus.current = true;
       setError(null);
@@ -238,7 +243,7 @@ export function TrainTrackingDetailPage() {
       inFlight.current = false;
       setLoading(false);
     }
-  }, [trainNumber, journeyDate]);
+  }, [trainNumber, journeyDate, navigate]);
 
   useEffect(() => {
     setLoading(true);
@@ -264,6 +269,7 @@ export function TrainTrackingDetailPage() {
   useEffect(() => {
     let active = true;
     let cleanup = () => {};
+    if (journeyDate === "auto") return;
     void createTrackingSocket().then((socket) => {
       if (!active) {
         socket.disconnect();
@@ -403,6 +409,7 @@ export function TrainTrackingDetailPage() {
               <span className="inline-flex items-center gap-1 rounded bg-navy-900 px-2.5 py-1 text-xs font-bold text-white">
                 <Train className="size-3.5" /> {status.trainNumber}
               </span>
+              {status.featured && <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2.5 py-1 text-xs font-bold text-white shadow-sm">★ Featured</span>}
               <Badge tone={status.dataMode === "LIVE" ? "green" : status.dataMode === "SCHEDULE" ? "amber" : "neutral"}>
                 {status.dataMode}
               </Badge>
@@ -431,8 +438,22 @@ export function TrainTrackingDetailPage() {
         </div>
 
         <div className="mt-4">
-          <DayStrip value={journeyDate} onPick={(d) => navigate(`/tracking/trains/${encodeURIComponent(trainNumber)}/${d}`)} />
+          <DayStrip value={journeyDate} liveDate={status.liveRunDate ?? (status.status !== "NOT_STARTED" && status.status !== "COMPLETED" ? status.journeyDate : null)} onPick={(d) => navigate(`/tracking/trains/${encodeURIComponent(trainNumber)}/${d}`)} />
         </div>
+
+        {status.liveRunDate && (
+          <button
+            type="button"
+            onClick={() => navigate(`/tracking/trains/${encodeURIComponent(trainNumber)}/${status.liveRunDate}`)}
+            className="mt-4 flex w-full items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-left text-sm text-emerald-900 transition hover:border-emerald-400"
+          >
+            <span className="flex items-center gap-2">
+              <span className="inline-block size-2 animate-pulse rounded-full bg-emerald-500" />
+              This train&apos;s run that started on {new Date(`${status.liveRunDate}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })} is running now.
+            </span>
+            <span className="shrink-0 font-semibold">Track it →</span>
+          </button>
+        )}
 
         {status.providerMessage && (
           <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">

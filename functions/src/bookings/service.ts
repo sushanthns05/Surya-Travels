@@ -4,6 +4,7 @@ import { logger } from "firebase-functions";
 import { db } from "../lib/firebase";
 import { fail, AppError } from "../lib/errors";
 import { bookingReference, idempotentId } from "../lib/ids";
+import { newPnr } from "./pnr";
 import { getSettings } from "../lib/settings";
 import { getRetimeFrom } from "../lib/timetable";
 import { recordBookingActivity } from "../stats/activity";
@@ -69,6 +70,8 @@ const MIN_LEAD_ADULT_AGE = 12;
 
 export interface BookingDoc {
   reference: string;
+  /** Surya PNR (10 digits) on train tickets. */
+  pnr?: string | null;
   uid: string;
   mode: TransportMode;
   status: "PENDING_PAYMENT" | "CONFIRMED" | "CANCELLED" | "EXPIRED" | "FAILED";
@@ -243,6 +246,7 @@ export async function createBooking(
 
   if (!input.passengers.some((p) => p.age >= MIN_LEAD_ADULT_AGE))
     fail("invalid-argument", `At least one passenger must be ${MIN_LEAD_ADULT_AGE} years or older.`);
+  const pnr = input.mode === "train" ? await newPnr() : null;
 
   const result = await db().runTransaction(async (tx) => {
     const existing = await tx.get(bookingRef);
@@ -257,6 +261,7 @@ export async function createBooking(
     const booking: BookingDoc = {
       ...doc,
       reference,
+      pnr,
       uid,
       mode: input.mode,
       status: "PENDING_PAYMENT",
@@ -303,6 +308,7 @@ export async function createCounterBooking(ctx: CallContext, input: CounterBooki
   if (!input.booking.passengers.some((p) => p.age >= MIN_LEAD_ADULT_AGE)) fail("invalid-argument", `At least one passenger must be ${MIN_LEAD_ADULT_AGE} years or older.`);
   const owner = await db().collection("users").where("email", "==", input.booking.contact.email.toLowerCase()).limit(1).get();
   const uid = owner.empty ? `counter:${staff}` : owner.docs[0].id;
+  const pnr = await newPnr();
 
   const result = await db().runTransaction(async (tx) => {
     const existing = await tx.get(bookingRef);
@@ -316,6 +322,7 @@ export async function createCounterBooking(ctx: CallContext, input: CounterBooki
     const b: BookingDoc = {
       ...doc,
       reference,
+      pnr,
       uid,
       mode: "train",
       status: "CONFIRMED",
@@ -1024,6 +1031,7 @@ export async function lookupBooking(reference: string, contact: string) {
   const j = b.journey as Record<string, unknown>;
   return {
     reference: b.reference,
+    pnr: b.pnr ?? null,
     mode: b.mode,
     status: b.status,
     paymentStatus: b.paymentStatus,

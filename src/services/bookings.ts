@@ -15,6 +15,8 @@ export interface Allocation {
 export interface Booking {
   id: string;
   reference: string;
+  /** Surya PNR (train tickets). */
+  pnr?: string | null;
   uid: string;
   mode: TransportMode;
   status: "PENDING_PAYMENT" | "CONFIRMED" | "CANCELLED" | "EXPIRED" | "FAILED";

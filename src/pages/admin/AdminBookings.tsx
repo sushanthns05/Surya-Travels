@@ -23,7 +23,7 @@ export function AdminBookings() {
   const list = usePagedQuery<Omit<Booking, "id">>(
     () => {
       const c: QueryConstraint[] = [];
-      if (ref) return query(collection(db, "bookings"), where("reference", "==", ref));
+      if (ref) return query(collection(db, "bookings"), where(/^\d{10}$/.test(ref) ? "pnr" : "reference", "==", ref));
       if (mode) c.push(where("mode", "==", mode));
       if (status) c.push(where("status", "==", status));
       c.push(orderBy("createdAt", sortAsc ? "asc" : "desc"));
@@ -36,6 +36,7 @@ export function AdminBookings() {
   const exportCsv = () => {
     const rows = list.items.map((b) => ({
       reference: b.reference,
+      pnr: b.pnr ?? "",
       createdAt: tsToMillis(b.createdAt) ? new Date(tsToMillis(b.createdAt)!).toISOString() : "",
       customerEmail: b.contact.email,
       mode: b.mode,
@@ -54,9 +55,9 @@ export function AdminBookings() {
     <div className="space-y-4">
       <PageHeader title="Bookings" subtitle="All customer bookings. Test bookings made before launch are marked and never involved real money." actions={<Button variant="outline" icon={<Download className="size-4" />} onClick={exportCsv} disabled={!list.items.length}>Export CSV ({list.items.length})</Button>} />
       <div className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_10rem_12rem_10rem]">
-        <form onSubmit={(e) => { e.preventDefault(); setRef(search.trim().toUpperCase()); }} className="flex items-end gap-2">
-          <TextInput label="Booking reference" placeholder="STB-XXXXXXXX" value={search} onChange={(e) => { setSearch(e.target.value); if (!e.target.value) setRef(""); }} />
-          <Button type="submit" variant="outline" icon={<Search className="size-4" />} aria-label="Search by reference" />
+        <form onSubmit={(e) => { e.preventDefault(); setRef(/^\d{3}-\d{7}$/.test(search.trim()) ? search.trim().replace("-", "") : search.trim().toUpperCase()); }} className="flex items-end gap-2">
+          <TextInput label="Booking reference or PNR" placeholder="STT-XXXXXXXX or 10-digit PNR" value={search} onChange={(e) => { setSearch(e.target.value); if (!e.target.value) setRef(""); }} />
+          <Button type="submit" variant="outline" icon={<Search className="size-4" />} aria-label="Search by reference or PNR" />
         </form>
         <label className="text-sm"><span className="label">Transport</span><select className="input" value={mode} onChange={(e) => setMode(e.target.value)} disabled={!!ref}><option value="">All</option><option value="train">Train</option><option value="bus">Bus</option></select></label>
         <label className="text-sm"><span className="label">Status</span><select className="input" value={status} onChange={(e) => setStatus(e.target.value)} disabled={!!ref}>{STATUSES.map((s) => <option key={s} value={s}>{s ? s.replace(/_/g, " ") : "All"}</option>)}</select></label>
@@ -71,7 +72,7 @@ export function AdminBookings() {
                 <tbody>
                   {list.items.map((b) => (
                     <tr key={b.id}>
-                      <td className="font-mono text-xs font-semibold">{b.reference} {b.isDemo && <DemoBadge />}</td>
+                      <td className="font-mono text-xs font-semibold">{b.reference} {b.isDemo && <DemoBadge />}{b.pnr && <div className="font-normal text-muted">PNR {b.pnr}</div>}</td>
                       <td className="max-w-[12rem] truncate text-xs">{b.contact.email}</td>
                       <td className="capitalize">{b.mode}</td>
                       <td className="max-w-[16rem] text-xs"><p className="truncate">{bookingTitle(b)}</p><p className="text-muted">{formatDateIST(b.journey.journeyDate)}</p></td>

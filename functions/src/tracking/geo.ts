@@ -1,5 +1,5 @@
 import type { GeoPoint, TrackingFreshness } from "./types";
-import { getStation, pointOnSection } from "../shared";
+import { getStation, haltLineSpanKm, pointOnSection } from "../shared";
 
 /**
  * Public reference coordinates for major Indian railway stations and bus cities.
@@ -11,7 +11,9 @@ export const STATION_COORDS: Record<string, GeoPoint> = {
   KJM: { lat: 13.0016, lng: 77.6746 }, BNC: { lat: 12.9936, lng: 77.5980 }, BAND: { lat: 13.0056, lng: 77.6285 },
   KGI: { lat: 12.9078, lng: 77.4765 }, KRNR: { lat: 12.4425, lng: 76.3826 }, RMGM: { lat: 12.7209, lng: 77.2799 }, CPT: { lat: 12.6544, lng: 77.2071 }, HLN: { lat: 12.7862, lng: 76.2431 }, MYA: { lat: 12.5269, lng: 76.8981 }, MYS: { lat: 12.3168, lng: 76.6458 },
   TK: { lat: 13.3409, lng: 77.1010 }, ASK: { lat: 13.3144, lng: 76.2564 }, HAS: { lat: 13.0068, lng: 76.1023 },
-  SKLR: { lat: 12.9454, lng: 75.7791 }, MAQ: { lat: 12.8648, lng: 74.8427 }, MAJN: { lat: 12.8712, lng: 74.8768 },
+  SKLR: { lat: 12.9454, lng: 75.7791 },
+  // Halts on the Mangaluru line down the Shiradi ghat, on its drawn track (Shiradi Ghat Halt at Surya's Shiradi Ghat point).
+  SRGH: { lat: 12.8467, lng: 75.695 }, GNDY: { lat: 12.82832, lng: 75.58013 }, UPNG: { lat: 12.86111, lng: 75.21387 }, MAQ: { lat: 12.8648, lng: 74.8427 }, MAJN: { lat: 12.8712, lng: 74.8768 },
   UD: { lat: 13.3292, lng: 74.7697 }, DVG: { lat: 14.4644, lng: 75.9218 }, UBL: { lat: 15.3510, lng: 75.1436 },
   DWR: { lat: 15.4589, lng: 75.0078 }, BGM: { lat: 15.8497, lng: 74.4977 }, KLBG: { lat: 17.3193, lng: 76.8343 },
   WADI: { lat: 17.0493, lng: 76.9937 }, BWT: { lat: 12.9912, lng: 78.1774 }, BAY: { lat: 15.1394, lng: 76.9214 },
@@ -324,7 +326,8 @@ export function getStationCoords(code: string): GeoPoint | null {
     const pb = STATION_COORDS[b];
     if (pa && pb) {
       // On the drawn track, so a halt on a ghat sits on its bends.
-      const [lat, lng] = pointOnSection(a, b, [pa.lat, pa.lng], [pb.lat, pb.lng], 100, f * 100);
+      const span = haltLineSpanKm(a, b) ?? 100;
+      const [lat, lng] = pointOnSection(a, b, [pa.lat, pa.lng], [pb.lat, pb.lng], span, f * span);
       return { lat, lng };
     }
   }

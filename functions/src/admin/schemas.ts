@@ -19,7 +19,7 @@ const classConfig = z.object({ fareRupees: z.number().min(10).max(50000), capaci
 export const trainSchema = z
   .object({
     id: slugId.optional(),
-    number: z.string().trim().regex(/^\d{5}$/, "Train number must be 5 digits"),
+    number: z.string().trim().regex(/^\d{5,6}$/, "Train number must be 5 or 6 digits"),
     name: z.string().trim().min(3).max(80),
     type: z.string().trim().min(2).max(30).default("Express"),
     stops: z.array(trainStopSchema).min(2, "A train needs at least an origin and a destination"),

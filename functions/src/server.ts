@@ -9,6 +9,7 @@ import type { CallContext } from "./lib/context";
 import { adminOps, customerOps, paymentOps, publicOps } from "./api";
 import { expireStaleBookings } from "./bookings/service";
 import { backfillChartTimes, prepareDueCharts } from "./trains/waitlist";
+import { assignMissingPnrs } from "./bookings/pnr";
 import { handleRazorpayWebhook } from "./payments/service";
 import { ADMIN_ROLES, type AdminRole } from "./shared";
 import { handleTrackingRequest } from "./tracking/routes";
@@ -310,6 +311,10 @@ migrateTatkalSplit()
 backfillChartTimes()
   .then((n) => n && console.log(`Gave ${n} confirmed train bookings a chart time`))
   .catch((e) => console.error("Chart-time backfill failed", e instanceof Error ? e.message : String(e)));
+
+assignMissingPnrs()
+  .then((n) => n && console.log(`Gave ${n} train bookings a PNR`))
+  .catch((e) => console.error("PNR backfill failed", e instanceof Error ? e.message : String(e)));
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Surya Travels API + Socket.IO listening on port ${PORT}`);

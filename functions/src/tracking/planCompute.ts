@@ -71,7 +71,7 @@ export function computePlan(input: PlanInput): PlanOutput {
       const named = tt.stops.map((s) => ({ ...s, name: s.code, city: "" }));
       const fromIdx = d ? Math.max(0, tt.stops.findIndex((s) => s.code === d.fromStation)) : 0;
       const rs = buildRunStops(date, named, d?.minutes ?? 0, fromIdx);
-      runs.push({ key, trainId: t.id, number: t.number, name: t.name, type: t.type, startDate: date, stops: rs.map((s) => ({ code: s.code, km: s.distanceKm, arr: s.expArr, dep: s.expDep })) });
+      runs.push({ key, trainId: t.id, number: t.number, name: t.name, type: t.type, rank: t.featured ? -1 : 0, startDate: date, stops: rs.map((s) => ({ code: s.code, km: s.distanceKm, arr: s.expArr, dep: s.expDep })) });
     }
   }
   const result = planLine(runs, { tracksOf: (a, b) => sections.get(sectionKey(a, b))?.tracks ?? 2, fixedOrigins: true });

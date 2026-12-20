@@ -32,6 +32,7 @@ export class DemoTrainProvider implements TrainProvider {
       number: train.number,
       name: train.name,
       type: train.type,
+      featured: train.featured === true,
       runningDays: train.runningDays,
       classes: Object.keys(train.classes),
       stops,

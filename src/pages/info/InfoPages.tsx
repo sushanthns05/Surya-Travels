@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { addDoc, collection, serverTimestamp } from "@/services/store";
 import { Bus, CircleHelp, FileText, Search, Train } from "lucide-react";
@@ -44,6 +44,7 @@ export function ModeLandingPage({ mode }: { mode: "train" | "bus" }) {
 
 interface LookupResult {
   reference: string;
+  pnr: string | null;
   mode: "train" | "bus";
   status: string;
   paymentStatus: string;
@@ -52,25 +53,130 @@ interface LookupResult {
   passengers: { index: number; status: string }[];
 }
 
+interface PnrResult {
+  pnr: string;
+  trainNumber: string;
+  trainName: string;
+  journeyDate: string;
+  startDate: string;
+  from: string;
+  fromName: string;
+  to: string;
+  toName: string;
+  departure: string;
+  arrival: string;
+  classCode: string;
+  className: string;
+  quota: string;
+  quotaName: string;
+  distanceKm: number | null;
+  status: "CONFIRMED" | "CANCELLED";
+  chart: { prepared: boolean; at: number };
+  totalFarePaise: number;
+  passengers: { no: number; age: number; bookingStatus: string; currentStatus: string; coach: string | null; berth: number | null; berthType: string | null }[];
+}
+
+const formatPnr = (p: string) => `${p.slice(0, 3)}-${p.slice(3)}`;
+const statusTone = (s: string) =>
+  s.startsWith("CNF") || s.startsWith("CHILD") ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : s.startsWith("RAC") ? "bg-amber-50 text-amber-700 ring-amber-200" : s.startsWith("WL") ? "bg-rose-50 text-rose-700 ring-rose-200" : "bg-slate-100 text-slate-600 ring-slate-200";
+const timeIST = (ms: number) => new Date(ms).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: true });
+
+function PnrCard({ r }: { r: PnrResult }) {
+  const cancelled = r.status === "CANCELLED";
+  return (
+    <section className="card mt-6 overflow-hidden" aria-live="polite">
+      <div className="bg-[#142b4a] px-5 py-4 text-white">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs uppercase tracking-wider text-white/60">PNR</p>
+            <p className="font-mono text-2xl font-bold tracking-wider">{formatPnr(r.pnr)}</p>
+          </div>
+          <span className={`rounded-full px-3 py-1 text-xs font-semibold ${cancelled ? "bg-white/15 text-white" : "bg-emerald-400/20 text-emerald-200"}`}>{cancelled ? "Ticket cancelled" : "Ticket booked"}</span>
+        </div>
+        <p className="mt-3 flex items-center gap-2 font-semibold"><Train className="size-4" />{r.trainNumber} · {r.trainName}</p>
+      </div>
+      <div className="grid gap-4 p-5 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
+        <div>
+          <p className="text-2xl font-bold">{r.departure}</p>
+          <p className="font-medium">{r.fromName} <span className="text-xs text-muted">{r.from}</span></p>
+          <p className="text-xs text-muted">{formatDateIST(r.journeyDate)}</p>
+        </div>
+        <div className="text-center text-xs text-muted">{r.distanceKm ? `${r.distanceKm} km` : ""}<div className="my-1 h-px w-20 bg-slate-300 sm:mx-auto" /></div>
+        <div className="sm:text-right">
+          <p className="text-2xl font-bold">{r.arrival}</p>
+          <p className="font-medium">{r.toName} <span className="text-xs text-muted">{r.to}</span></p>
+        </div>
+      </div>
+      <dl className="grid grid-cols-2 gap-3 border-t border-slate-100 px-5 py-4 text-sm sm:grid-cols-4">
+        <div><dt className="text-xs text-muted">Class</dt><dd className="font-medium">{r.className} ({r.classCode})</dd></div>
+        <div><dt className="text-xs text-muted">Quota</dt><dd className="font-medium">{r.quotaName}</dd></div>
+        <div><dt className="text-xs text-muted">Fare</dt><dd className="font-medium">₹{(r.totalFarePaise / 100).toLocaleString("en-IN")}</dd></div>
+        <div><dt className="text-xs text-muted">Chart</dt><dd className={`font-medium ${r.chart.prepared ? "text-emerald-700" : ""}`}>{cancelled ? "—" : r.chart.prepared ? "Prepared" : `Not prepared · ${timeIST(r.chart.at)}`}</dd></div>
+      </dl>
+      <div className="overflow-x-auto border-t border-slate-100">
+        <table className="w-full text-sm">
+          <thead className="bg-canvas text-left text-xs text-muted">
+            <tr><th className="px-5 py-2">Passenger</th><th className="px-3 py-2">Booking status</th><th className="px-3 py-2">Current status</th><th className="px-3 py-2">Coach / berth</th></tr>
+          </thead>
+          <tbody>
+            {r.passengers.map((p) => (
+              <tr key={p.no} className="border-t border-slate-100">
+                <td className="px-5 py-2.5">Passenger {p.no} <span className="text-xs text-muted">· {p.age} yrs</span></td>
+                <td className="px-3 py-2.5 font-mono text-xs">{p.bookingStatus}</td>
+                <td className="px-3 py-2.5"><span className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ring-1 ${statusTone(p.currentStatus)}`}>{p.currentStatus}</span></td>
+                <td className="px-3 py-2.5 text-xs">{p.coach ? `${p.coach}${p.berth ? ` / ${p.berth}` : ""}${p.berthType ? ` ${p.berthType}` : ""}` : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-3 text-xs text-muted">
+        <span>{cancelled ? "This ticket was cancelled." : r.chart.prepared ? "The chart is prepared: these are the final coach and berth details." : "RAC and waitlisted passengers move up automatically as berths free up. The chart is prepared 4 hours before departure."}</span>
+        {!cancelled && <Link className="font-semibold text-royal-700 hover:underline" to={`/tracking/trains/${r.trainNumber}/${r.startDate}`}>Track this train →</Link>}
+      </div>
+    </section>
+  );
+}
+
 export function PnrStatusPage() {
-  useDocumentTitle("PNR / booking status");
+  useDocumentTitle("PNR status");
   const [params] = useSearchParams();
-  const [tab, setTab] = useState<"surya" | "rail">("surya");
+  const [tab, setTab] = useState<"pnr" | "ref">(params.get("ref") ? "ref" : "pnr");
   const [ref, setRef] = useState(params.get("ref") ?? "");
   const [contact, setContact] = useState("");
-  const [pnr, setPnr] = useState("");
+  const [pnr, setPnr] = useState((params.get("pnr") ?? "").replace(/\D/g, "").slice(0, 10));
   const [result, setResult] = useState<LookupResult | null>(null);
+  const [pnrResult, setPnrResult] = useState<PnrResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const checkPnr = async (value: string) => {
+    setError(null);
+    setPnrResult(null);
+    setBusy(true);
+    try {
+      setPnrResult(await publicApi<PnrResult>("pnrStatus", { pnr: value }));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // A PNR in the link (from a ticket's QR code or email) is looked up straight away.
+  useEffect(() => {
+    if (pnr.length === 10) void checkPnr(pnr);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const lookup = async (e: FormEvent) => {
     e.preventDefault();
+    if (tab === "pnr") return checkPnr(pnr);
     setError(null);
     setResult(null);
     setBusy(true);
     try {
-      if (tab === "surya") setResult(await publicApi<LookupResult>("lookupBooking", { reference: ref.trim(), contact: contact.trim() }));
-      else await publicApi("lookupRailPnr", { pnr: pnr.trim() });
+      setResult(await publicApi<LookupResult>("lookupBooking", { reference: ref.trim(), contact: contact.trim() }));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -80,29 +186,28 @@ export function PnrStatusPage() {
 
   return (
     <div className="container-page max-w-3xl py-8">
-      <PageHeader title="PNR & booking status" subtitle="Check the status of a Surya Travels booking." />
-      <Tabs className="mb-4" value={tab} onChange={(v) => { setTab(v); setError(null); setResult(null); }} tabs={[{ value: "surya", label: "Surya Travels booking" }, { value: "rail", label: "Railway PNR" }]} />
+      <PageHeader title="PNR status" subtitle="Check a Surya Travels train ticket by its 10-digit PNR, or any booking by its reference." />
+      <Tabs className="mb-4" value={tab} onChange={(v) => { setTab(v); setError(null); setResult(null); setPnrResult(null); }} tabs={[{ value: "pnr", label: "PNR status" }, { value: "ref", label: "Booking reference" }]} />
       <form onSubmit={lookup} className="card space-y-4 p-5" noValidate>
-        {tab === "surya" ? (
+        {tab === "pnr" ? (
+          <TextInput label="10-digit PNR" placeholder="e.g. 4821930576" inputMode="numeric" autoComplete="off" maxLength={10} value={pnr} onChange={(e) => setPnr(e.target.value.replace(/\D/g, "").slice(0, 10))} hint="Printed at the top of your e-ticket and in your booking email." />
+        ) : (
           <div className="grid gap-4 sm:grid-cols-2">
-            <TextInput label="Booking reference" placeholder="e.g. STB-7K4M9Q2X" value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())} required />
+            <TextInput label="Booking reference" placeholder="e.g. STT-7K4M9Q2X" value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())} required />
             <TextInput label="Email or mobile used for booking" value={contact} onChange={(e) => setContact(e.target.value)} required />
           </div>
-        ) : (
-          <>
-            <TextInput label="10-digit railway PNR" inputMode="numeric" maxLength={10} value={pnr} onChange={(e) => setPnr(e.target.value.replace(/\D/g, ""))} />
-            <Alert kind="info">Railway PNR enquiry requires an authorised Indian Railways data partner, which is not yet connected. Surya Travels never shows made-up PNR results.</Alert>
-          </>
         )}
         {error && <Alert kind="error">{error}</Alert>}
-        <Button type="submit" loading={busy} icon={<Search className="size-4" />} disabled={tab === "surya" ? !ref || !contact : pnr.length !== 10}>Check status</Button>
+        <Button type="submit" loading={busy} icon={<Search className="size-4" />} disabled={tab === "pnr" ? pnr.length !== 10 : !ref || !contact}>Check status</Button>
       </form>
-      {result && (
+      {tab === "pnr" && pnrResult && <PnrCard r={pnrResult} />}
+      {tab === "ref" && result && (
         <section className="card mt-6 p-5" aria-live="polite">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 font-semibold">{result.mode === "train" ? <Train className="size-4" /> : <Bus className="size-4" />}{result.reference}</h2>
             <div className="flex gap-2"><StatusBadge status={result.status} /><StatusBadge status={result.paymentStatus} />{result.isDemo && <DemoBadge />}</div>
           </div>
+          {result.pnr && <p className="mt-2 text-sm">PNR <b className="font-mono">{formatPnr(result.pnr)}</b></p>}
           <p className="mt-3 text-sm">
             {result.mode === "train"
               ? `${result.journey.trainNumber} ${result.journey.trainName} · ${result.journey.fromName} (${result.journey.from}) ${result.journey.departure} → ${result.journey.toName} (${result.journey.to}) ${result.journey.arrival} · ${result.journey.classCode}`
@@ -112,7 +217,6 @@ export function PnrStatusPage() {
           <ul className="mt-3 grid gap-1 text-sm sm:grid-cols-2">
             {result.passengers.map((p) => <li key={p.index} className="rounded bg-canvas px-3 py-1.5">Passenger {p.index}: <b>{p.status}</b></li>)}
           </ul>
-          {result.isDemo && <p className="mt-3 text-xs text-muted">Demo booking — statuses are simulated and not valid for travel.</p>}
         </section>
       )}
     </div>

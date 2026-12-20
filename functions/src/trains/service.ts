@@ -308,6 +308,7 @@ export async function buildResults(
       journeyDate,
       classes,
       isDemo: m.train.isDemo,
+      featured: m.train.featured === true,
       provider: m.train.provider,
     };
   });
@@ -363,7 +364,8 @@ async function searchTrainsNow(q: { from: string; to: string; date: string; clas
   const all = await catalog<Omit<Train, "id">>("trains", now);
   const { trains, matches } = matchTrains(all as Train[], fromCodes, toCodes, q.classCode);
   const results = await buildResults(trains, matches, q.date, now, bookingWindowDays);
-  return results.sort((a, b) => a.departureEpoch - b.departureEpoch);
+  // Featured (flagship) trains first, then by departure.
+  return results.sort((a, b) => Number(b.featured === true) - Number(a.featured === true) || a.departureEpoch - b.departureEpoch);
 }
 
 /** Simulated coach/berth for confirmed demo passengers. */

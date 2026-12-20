@@ -10,7 +10,7 @@ import QR from "qrcode";
 import { db } from "../lib/firebase";
 import { formatDateIST, formatINR } from "../shared";
 import { SURYA_CONTACT } from "../shared/defaultContent";
-import { buildChartPdf, buildTicketPdf, verificationUrl, type ChartPdfRow, type TicketPdfBooking } from "../shared/ticketPdf";
+import { buildChartPdf, buildTicketPdf, formatPnr, ticketCheckUrl, type ChartPdfRow, type TicketPdfBooking } from "../shared/ticketPdf";
 import { sendEmail, type DeliveryStatus } from "./delivery";
 
 const SITE = "https://suryatravels.web.app";
@@ -55,11 +55,11 @@ function html(title: string, intro: string, b: BookingData, extra: string, sup: 
 <div style="padding:20px 22px">
 <h2 style="margin:0 0 8px;font-size:19px">${esc(title)}</h2>
 <p style="margin:0 0 14px">${esc(intro)}</p>
-<p style="margin:0 0 4px;font-size:13px;color:#667085">BOOKING REFERENCE</p><p style="margin:0 0 14px;font-size:18px;font-family:monospace"><b>${esc(b.reference)}</b></p>
+${b.pnr ? `<p style="margin:0 0 4px;font-size:13px;color:#667085">PNR</p><p style="margin:0 0 10px;font-size:22px;font-family:monospace;letter-spacing:1px"><b>${esc(formatPnr(b.pnr))}</b></p>` : ""}<p style="margin:0 0 4px;font-size:13px;color:#667085">BOOKING REFERENCE</p><p style="margin:0 0 14px;font-size:18px;font-family:monospace"><b>${esc(b.reference)}</b></p>
 <p style="margin:0 0 14px">${esc(journeyLine(b))}</p>
 <table style="border-collapse:collapse;width:100%;font-size:14px"><tr style="background:#f7f8fa;text-align:left"><th style="padding:6px 8px">#</th><th style="padding:6px 8px">Passenger</th><th style="padding:6px 8px">Age</th><th style="padding:6px 8px">${b.mode === "train" ? "Status / Coach / Berth" : "Seat"}</th></tr>${rows}</table>
 ${extra}
-<p style="margin:18px 0 0;font-size:13px;color:#667085">Carry a valid photo ID. Check your booking any time at <a href="${verificationUrl(b.reference)}">${esc(verificationUrl(b.reference))}</a>.<br>Help: ${esc(sup.email)} · ${esc(sup.phone)}</p>
+<p style="margin:18px 0 0;font-size:13px;color:#667085">Carry a valid photo ID. Check your ${b.pnr ? "PNR status" : "booking"} any time at <a href="${ticketCheckUrl(b)}">${esc(ticketCheckUrl(b))}</a>.<br>Help: ${esc(sup.email)} · ${esc(sup.phone)}</p>
 </div></div>`;
 }
 
@@ -100,9 +100,9 @@ export async function deliverTicket(bookingId: string): Promise<Outcome> {
     if (!b) return { skipped: "Booking not found" };
     if (b.status !== "CONFIRMED") return { skipped: `The booking is ${b.status.toLowerCase().replace("_", " ")}, so there is no ticket to send.` };
     const sup = await support();
-    const link = b.uid.startsWith("counter:") ? verificationUrl(b.reference) : `${SITE}/booking/confirmation/${bookingId}`;
+    const link = b.uid.startsWith("counter:") ? ticketCheckUrl(b) : `${SITE}/booking/confirmation/${bookingId}`;
     const text =
-      `Your Surya Travels ticket ${b.reference} is confirmed.\n\n${journeyLine(b)}\n\n${passengerLines(b).join("\n")}\n\nTotal paid: ${formatINR(b.fare.totalPaise)}\n` +
+      `Your Surya Travels ticket ${b.reference} is confirmed.${b.pnr ? ` PNR: ${formatPnr(b.pnr)}.` : ""}\n\n${journeyLine(b)}\n\n${passengerLines(b).join("\n")}\n\nTotal paid: ${formatINR(b.fare.totalPaise)}\n` +
       (b.mode === "train" && b.passengers.some((p) => p.allocation && /^(RAC|WL)/.test(p.allocation.label))
         ? `\nRAC and waitlisted passengers move up automatically as berths free up. The final status is emailed when the chart is prepared, 4 hours before departure.\n`
         : b.mode === "train"
@@ -111,7 +111,7 @@ export async function deliverTicket(bookingId: string): Promise<Outcome> {
       `\nYour e-ticket is attached. View it online: ${link}\nHelp: ${sup.email} | ${sup.phone}`;
     const email = await sendEmail({
       to: b.contact.email,
-      subject: `Ticket confirmed: ${b.reference} · ${b.mode === "train" ? `${b.journey.trainNumber} ${b.journey.from}→${b.journey.to}` : `${b.journey.fromCity}→${b.journey.toCity}`} · ${formatDateIST(b.journey.journeyDate)}`,
+      subject: `Ticket confirmed: ${b.reference}${b.pnr ? ` · PNR ${formatPnr(b.pnr)}` : ""} · ${b.mode === "train" ? `${b.journey.trainNumber} ${b.journey.from}→${b.journey.to}` : `${b.journey.fromCity}→${b.journey.toCity}`} · ${formatDateIST(b.journey.journeyDate)}`,
       text,
       html: html(
         "Your ticket is confirmed",
@@ -141,7 +141,7 @@ export async function deliverChartStatus(bookingId: string): Promise<Outcome> {
     const finals = passengerLines(b);
     const email = await sendEmail({
       to: b.contact.email,
-      subject: `Chart prepared: ${b.reference} · ${b.journey.trainNumber} · ${formatDateIST(b.journey.journeyDate)}`,
+      subject: `Chart prepared: ${b.reference}${b.pnr ? ` · PNR ${formatPnr(b.pnr)}` : ""} · ${b.journey.trainNumber} · ${formatDateIST(b.journey.journeyDate)}`,
       text: `The chart for your journey has been prepared. Final status:\n\n${journeyLine(b)}\n\n${finals.join("\n")}\n\nRAC passengers share a side-lower berth. Your updated e-ticket is attached.\nHelp: ${sup.email} | ${sup.phone}`,
       html: html("Chart prepared: your final status", "The reservation chart for your train has been prepared. These are your final coach and berth details.", b, `<p style="margin:14px 0 0;font-size:14px">RAC passengers travel sharing a side-lower berth. Your updated e-ticket is attached.</p>`, sup),
       attachments: [await ticketAttachment(b, sup)],
@@ -312,7 +312,7 @@ export async function deliverRunChart(trainId: string, startDate: string, now = 
           gender: p.gender,
           from: String(b.journey.from),
           to: String(b.journey.to),
-          reference: b.reference,
+          reference: b.pnr ?? b.reference,
         });
       }
     }
@@ -324,7 +324,7 @@ export async function deliverRunChart(trainId: string, startDate: string, now = 
     }
     const doc = buildChartPdf({ trainNumber: train.number, trainName: train.name, startDate, preparedAtMs: now }, rows, libs);
     const base64 = Buffer.from(doc.output("arraybuffer") as ArrayBuffer).toString("base64");
-    const csv = ["Class,Coach,Berth,Status,Passenger,Age,Gender,From,To,Booking ref", ...rows.map((r) => [r.classCode, r.coach, r.berth, r.status, `"${r.name.replace(/"/g, '""')}"`, r.age, r.gender, r.from, r.to, r.reference].join(","))].join("\n");
+    const csv = ["Class,Coach,Berth,Status,Passenger,Age,Gender,From,To,PNR", ...rows.map((r) => [r.classCode, r.coach, r.berth, r.status, `"${r.name.replace(/"/g, '""')}"`, r.age, r.gender, r.from, r.to, r.reference].join(","))].join("\n");
     let failed = false;
     for (const addr of to) {
       const r = await sendEmail({
