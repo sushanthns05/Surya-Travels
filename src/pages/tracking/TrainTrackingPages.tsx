@@ -618,23 +618,36 @@ export function TrainTrackingDetailPage() {
 /** Why the train is late, shown prominently while it is. */
 function DelayBanner({ status }: { status: TrainLiveStatus }) {
   const r = status.delayReason;
+  const isDemo = Boolean(r?.code?.startsWith("DEMO_"));
   return (
-    <div className="mt-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5" role="status">
-      <span className="relative mt-1 flex size-3 shrink-0">
-        <span className="absolute inline-flex size-full animate-ping rounded-full bg-red-400 opacity-60 motion-reduce:animate-none" />
-        <span className="relative inline-flex size-3 rounded-full bg-red-600" />
+    <div className="mt-4 flex items-start gap-3 rounded-xl border-2 border-red-300 bg-gradient-to-r from-red-50 via-rose-50 to-amber-50 p-4 shadow-sm" role="status">
+      <span className="relative mt-1 flex size-3.5 shrink-0">
+        <span className="absolute inline-flex size-full animate-ping rounded-full bg-red-400 opacity-70 motion-reduce:animate-none" />
+        <span className="relative inline-flex size-3.5 rounded-full bg-red-600" />
       </span>
-      <div className="text-sm">
-        <p className="font-bold text-red-900">
-          Running {status.delayMinutes} min late{r?.label ? ` · ${r.label}` : ""}
-        </p>
-        <p className="text-xs text-red-800">
+      <div className="min-w-0 flex-1 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-bold text-red-950">
+            Running {status.delayMinutes} min late
+          </p>
+          {r?.label && (
+            <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold text-white shadow-sm">
+              Reason: {r.label}
+            </span>
+          )}
+          {isDemo && (
+            <span className="rounded-full border border-amber-400 bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
+              Demo Delay
+            </span>
+          )}
+        </div>
+        <p className="mt-1 text-xs leading-relaxed text-red-900">
           {r?.label
-            ? `${r.fromName ? `From ${r.fromName}. ` : ""}${r.note ? `${r.note}. ` : ""}${r.reportedAt ? `Reported by Surya operations at ${formatTimeIST(r.reportedAt)}.` : ""}`
+            ? `${r.fromName ? `From ${r.fromName}: ` : ""}${r.note ? `${r.note}. ` : ""}${!isDemo && r.reportedAt ? `Reported by Surya operations at ${formatTimeIST(r.reportedAt)}. ` : ""}`
             : status.positionType === "GPS"
-              ? "Delay measured from the train's live GPS. Surya operations have not recorded a reason yet."
-              : "Surya operations have not recorded a reason yet."}
-          {" "}Times below include the delay.
+              ? "Delay measured from the train's live GPS. Surya operations have not recorded a reason yet. "
+              : "Surya operations have not recorded a reason yet. "}
+          Times below include the delay.
         </p>
       </div>
     </div>

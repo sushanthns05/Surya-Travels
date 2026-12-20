@@ -5,6 +5,7 @@ import { runPlanFor } from "./lineControl";
 import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
 import { getStationCoords, interpolatePoint } from "./geo";
+import { getDemoDelayForRun } from "./demoDelays";
 import { MAX_USABLE_ACCURACY_M, projectOnRoute, readTrainFix, TRAIN_GPS_FRESH_MS } from "./train.gps";
 import type { DataMode, TrainLiveRunStatus, TrainLiveStatus, TrainPositionType, TrainStationStatus } from "./types";
 
@@ -196,6 +197,16 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       return { ...s, name: st?.name ?? s.code, city: st?.city ?? "" };
     });
     let delayFromIndex = Math.max(0, namedStops.findIndex((s) => s.code === fromStation));
+    // Optional deterministic demo delays when DEMO_DELAYS_ENABLED=true and no real operations delay exists.
+    if (delayMinutes === 0 && !reported.at) {
+      const demo = getDemoDelayForRun(train.number, date, namedStops.length);
+      if (demo) {
+        delayMinutes = demo.delayMinutes;
+        delayFromIndex = demo.fromIndex;
+        fromStation = namedStops[demo.fromIndex]?.code ?? fromStation;
+        reported = { minutes: demo.delayMinutes, reason: demo.code, note: demo.note, at: now };
+      }
+    }
     // Line control: where this train waits for another one (crossing, giving way, line ahead busy).
     const linePlan = runs && !cancelled ? await runPlanFor(train.id, date, now) : null;
     const withHolds = (rs: RunStop[], fromIdx: number): RunStop[] => {
@@ -366,9 +377,12 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       return { code: h.kind, label: HOLD_LABELS[h.kind], note: `Waits ${h.minutes} min at ${at} for ${h.other.number} ${h.other.name}${waits}`, reportedAt: null, fromStation: h.code, fromName: at };
     }
     // Why the train is late: the reason Surya operations recorded. A delay seen only from GPS has no reason yet.
+    const demoSpec = reported.reason?.startsWith("DEMO_") ? getDemoDelayForRun(train.number, date, namedStops.length) : null;
     const delayReason =
       delayMinutes > 0
-        ? reported.minutes > 0 && reported.reason
+        ? demoSpec
+          ? { code: demoSpec.code, label: demoSpec.label, note: demoSpec.note, reportedAt: reported.at, fromStation, fromName: getStation(fromStation)?.name ?? fromStation }
+          : reported.minutes > 0 && reported.reason
           ? { code: reported.reason, label: reasonLabel(reported.reason) ?? reported.reason, note: reported.note, reportedAt: reported.at, fromStation, fromName: getStation(fromStation)?.name ?? fromStation }
           : holdReason() ?? { code: null, label: null, note: reported.note, reportedAt: reported.at, fromStation: null, fromName: null }
         : null;
