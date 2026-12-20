@@ -10,7 +10,7 @@ export interface MapMarker {
   lng: number;
   label: string;
   sublabel?: string;
-  kind: "train" | "bus" | "bus-stale" | "bus-offline" | "source" | "destination" | "stop";
+  kind: "train" | "bus" | "bus-stale" | "bus-offline" | "source" | "destination" | "stop" | "halt";
   /** Small text under a vehicle marker, e.g. its speed. */
   badge?: string;
   /** Live vehicles pulse; estimated ones don't. */
@@ -39,6 +39,7 @@ function createIcon(kind: MapMarker["kind"], badge?: string, pulse?: boolean): L
     source: { bg: "#0f2744", border: "#ffffff", size: 16, text: "" },
     destination: { bg: "#dc2626", border: "#ffffff", size: 16, text: "" },
     stop: { bg: "#2563eb", border: "#ffffff", size: 12, text: "" },
+    halt: { bg: "#ffffff", border: "#64748b", size: 10, text: "" },
   };
   const s = styles[kind];
   const isEmoji = Boolean(s.text);
@@ -46,7 +47,7 @@ function createIcon(kind: MapMarker["kind"], badge?: string, pulse?: boolean): L
   const label = badge ? `<span style="position:absolute;top:${s.size + 2}px;left:50%;transform:translateX(-50%);white-space:nowrap;background:#0f2744;color:#fff;font:700 10px/1.4 system-ui,sans-serif;padding:1px 6px;border-radius:9999px;box-shadow:0 1px 4px rgba(0,0,0,.3)">${badge}</span>` : "";
   return L.divIcon({
     className: "surya-tracking-marker",
-    html: `<div style="position:relative;width:${s.size}px;height:${s.size}px">${ring}<div style="position:relative;width:${s.size}px;height:${s.size}px;border-radius:9999px;background:${s.bg};border:2.5px solid ${s.border};box-shadow:0 2px 8px rgba(15,39,68,0.35);display:flex;align-items:center;justify-content:center;font-size:${isEmoji ? 15 : 10}px;">${s.text}</div>${label}</div>`,
+    html: `<div style="position:relative;width:${s.size}px;height:${s.size}px">${ring}<div style="position:relative;width:${s.size}px;height:${s.size}px;border-radius:${kind === "halt" ? "2px;transform:rotate(45deg)" : "9999px"};background:${s.bg};border:2.5px solid ${s.border};box-shadow:0 2px 8px rgba(15,39,68,0.35);display:flex;align-items:center;justify-content:center;font-size:${isEmoji ? 15 : 10}px;">${s.text}</div>${label}</div>`,
     iconSize: [s.size, s.size],
     iconAnchor: [s.size / 2, s.size / 2],
   });
