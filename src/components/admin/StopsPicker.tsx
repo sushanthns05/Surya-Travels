@@ -7,7 +7,7 @@ type Kind = "station" | "city";
 interface Option { value: string; label: string; hint: string }
 
 function options(kind: Kind, q: string): Option[] {
-  if (kind === "station") return searchStations(q, 8).map((s) => ({ value: s.code, label: s.name, hint: `${s.code} · ${s.city}` }));
+  if (kind === "station") return searchStations(q, 8).map((s) => ({ value: s.code, label: s.name, hint: `${s.code} · ${s.city}${s.halt ? " · Halt (Local only)" : ""}` }));
   return searchCities(q, 8).map((c) => ({ value: c.id, label: c.name, hint: c.state }));
 }
 

@@ -52,7 +52,8 @@ function fillers(a: string, b: string, taken: Set<string>): string[] {
   for (const m of marks) {
     let best: { code: string; score: number } | null = null;
     for (const s of STATIONS) {
-      if (taken.has(s.code) || out.includes(s.code) || !getStationCoords(s.code)) continue;
+      // Halts are served by Local trains only: link trains never call at them.
+      if (s.halt || taken.has(s.code) || out.includes(s.code) || !getStationCoords(s.code)) continue;
       const { t, d } = project(P(a), P(b), P(s.code));
       if (t < m - 0.15 || t > m + 0.15 || d > 35) continue;
       const score = Math.abs(t - m) * gap + d;

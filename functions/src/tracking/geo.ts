@@ -317,6 +317,13 @@ export function getStationCoords(code: string): GeoPoint | null {
   const known = STATION_COORDS[code.toUpperCase()];
   if (known) return known;
   const st = getStation(code);
+  if (st?.between) {
+    // A halt: on the line between its two neighbouring stations.
+    const [a, b, f] = st.between;
+    const pa = STATION_COORDS[a];
+    const pb = STATION_COORDS[b];
+    if (pa && pb) return { lat: pa.lat + (pb.lat - pa.lat) * f, lng: pa.lng + (pb.lng - pa.lng) * f };
+  }
   return st && typeof st.lat === "number" && typeof st.lng === "number" ? { lat: st.lat, lng: st.lng } : null;
 }
 

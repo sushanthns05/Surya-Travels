@@ -16,10 +16,46 @@ export interface Station {
   lng?: number;
   /** True for stations an admin added at runtime (stored in Firestore `stations`). */
   custom?: boolean;
+  /** A substation (halt): only Surya Local trains stop here; Express and Superfast trains run through. */
+  halt?: boolean;
+  /** Where a halt lies: between two stations, as a fraction of the distance from the first (for the map). */
+  between?: [from: string, to: string, fraction: number];
 }
 
 type Row = [code: string, name: string, city: string];
 const S = (state: string, rows: Row[]): Station[] => rows.map(([code, name, city]) => ({ code, name, city, state }));
+
+/** Substations (halts) on Surya's Local lines in Karnataka: only Local trains stop at them. */
+type HaltRow = [code: string, name: string, city: string, between: [string, string, number]];
+const HALT_ROWS: HaltRow[] = [
+  ["HJL", "Hejjala", "Ramanagara", ["KGI", "RMGM", 0.303]],
+  ["BID", "Bidadi", "Bidadi", ["KGI", "RMGM", 0.636]],
+  ["MAD", "Maddur", "Maddur", ["CPT", "MYA", 0.432]],
+  ["SRGP", "Srirangapatna", "Srirangapatna", ["MYA", "MYS", 0.689]],
+  ["CBV", "Chikkabanavara", "Bengaluru", ["YPR", "TK", 0.141]],
+  ["DBS", "Dobbspet", "Dobbspet", ["YPR", "TK", 0.688]],
+  ["KIAT", "Kyatsandra", "Tumakuru", ["YPR", "TK", 0.938]],
+  ["DVI", "Devanagonthi", "Hoskote", ["KJM", "BWT", 0.31]],
+  ["MLO", "Malur", "Malur", ["KJM", "BWT", 0.655]],
+  ["TCL", "Tyakal", "Kolar", ["KJM", "BWT", 0.828]],
+  ["CRLM", "Carmelaram", "Bengaluru", ["KJM", "HSRA", 0.464]],
+  ["HLE", "Heelalige", "Anekal", ["KJM", "HSRA", 0.714]],
+  ["AEK", "Anekal Road", "Anekal", ["KJM", "HSRA", 0.893]],
+  ["TOK", "Thokur", "Mangaluru", ["MAQ", "SL", 0.682]],
+  ["INJE", "Innanje", "Udupi", ["PADD", "UD", 0.6]],
+  ["SNPR", "Senapura", "Kundapura", ["KUDA", "BYNR", 0.333]],
+  ["BJUR", "Bijoor", "Byndoor", ["KUDA", "BYNR", 0.667]],
+  ["SHRR", "Shiroor", "Bhatkal", ["BYNR", "BTJL", 0.5]],
+  ["MNKI", "Manki", "Honnavar", ["MRDW", "HNA", 0.5]],
+  ["MRJN", "Mirjan", "Kumta", ["KT", "GOK", 0.538]],
+  ["DNGL", "Donigal", "Sakleshpur", ["SKLR", "SBHR", 0.164]],
+  ["KDBL", "Kodimbala", "Kadaba", ["SBHR", "PUT", 0.419]],
+  ["FRGP", "Farangipete", "Bantwal", ["BANT", "MAJN", 0.45]],
+  ["BGLA", "Belagola", "Mysuru", ["MYS", "KRNR", 0.263]],
+  ["SGKT", "Sagarakatte", "Krishnarajanagara", ["MYS", "KRNR", 0.658]],
+  ["CNKT", "Chunchanakatte", "Krishnarajanagara", ["KRNR", "HLN", 0.37]],
+];
+const HALTS: Station[] = HALT_ROWS.map(([code, name, city, between]) => ({ code, name: `${name} Halt`, city, state: "Karnataka", halt: true, between }));
 
 export const STATIONS: Station[] = [
   ...S("Karnataka", [
@@ -208,6 +244,7 @@ export const STATIONS: Station[] = [
   ...S("Meghalaya", [["MEND", "Mendipathar", "Mendipathar"]]),
   ...S("Sikkim", [["RNPR", "Rangpo", "Rangpo"]]),
   ...S("Puducherry", [["PDY", "Puducherry", "Puducherry"]]),
+  ...HALTS,
 ];
 
 const BUILT_IN = new Set(STATIONS.map((s) => s.code));

@@ -19,7 +19,7 @@ import {
 export type SearchMode = "train" | "bus";
 
 // Typing also refreshes admin-added stations (at most every 2 minutes), so new stations appear in open tabs.
-const stationOptions = (q: string): Option[] => (void loadCustomStations(), searchStations(q, 10)).map((s) => ({ value: s.code, label: s.name, sublabel: `${s.city}, ${s.state}`, badge: s.code }));
+const stationOptions = (q: string): Option[] => (void loadCustomStations(), searchStations(q, 10)).map((s) => ({ value: s.code, label: s.name, sublabel: s.halt ? `${s.city} · Halt: Surya Local trains only` : `${s.city}, ${s.state}`, badge: s.code }));
 const stationDisplay = (code: string) => {
   const s = getStation(code);
   return s ? `${s.name} (${s.code})` : code;

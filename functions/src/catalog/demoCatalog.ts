@@ -414,7 +414,89 @@ const LINK_CORRIDORS: Corridor[] = buildCityLinks<ServiceSpec>(BASE_CORRIDORS, (
     EXTRA_PACE[type],
   ]);
 });
-const ALL_CORRIDORS = [...BASE_CORRIDORS, ...LINK_CORRIDORS];
+/**
+ * Surya Local (MEMU) lines: the only trains that stop at the substations (halts); Express and Superfast trains
+ * on the same lines run through them. Kept out of the network used to route link trains, so no other train
+ * ever calls at a halt.
+ */
+const LOCAL_CORRIDORS: Corridor[] = [
+  // Surya Local (MEMU) lines: the only trains that stop at the substations (halts); Express and Superfast
+  // trains on the same lines run through them.
+  // Bengaluru–Mysuru Local: stops at every station and halt on the way.
+  { cc: 50, stops: [["SBC", 0, 0], ["KGI", 12, 17], ["HJL", 22, 31], ["BID", 33, 46], ["RMGM", 45, 63], ["CPT", 56, 78], ["MAD", 72, 101], ["MYA", 93, 130], ["SRGP", 124, 174], ["MYS", 138, 193]], services: [
+    ["Surya Bengaluru–Mysuru Local 1", "Surya Bengaluru–Mysuru Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
+    ["Surya Bengaluru–Mysuru Local 2", "Surya Bengaluru–Mysuru Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
+    ["Surya Bengaluru–Mysuru Local 3", "Surya Bengaluru–Mysuru Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Mysuru Local 4", "Surya Bengaluru–Mysuru Local 4", "Local", "13:30", "14:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Mysuru Local 5", "Surya Bengaluru–Mysuru Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Mysuru Local 6", "Surya Bengaluru–Mysuru Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
+  ] },
+  // Bengaluru–Tumakuru Local: stops at every station and halt on the way.
+  { cc: 51, stops: [["SBC", 0, 0], ["YPR", 6, 8], ["CBV", 15, 21], ["DBS", 50, 70], ["KIAT", 66, 92], ["TK", 70, 98]], services: [
+    ["Surya Bengaluru–Tumakuru Local 1", "Surya Bengaluru–Tumakuru Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
+    ["Surya Bengaluru–Tumakuru Local 2", "Surya Bengaluru–Tumakuru Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
+    ["Surya Bengaluru–Tumakuru Local 3", "Surya Bengaluru–Tumakuru Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Tumakuru Local 4", "Surya Bengaluru–Tumakuru Local 4", "Local", "13:30", "14:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Tumakuru Local 5", "Surya Bengaluru–Tumakuru Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Tumakuru Local 6", "Surya Bengaluru–Tumakuru Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
+  ] },
+  // Bengaluru–Bangarapet Local: stops at every station and halt on the way.
+  { cc: 52, stops: [["SBC", 0, 0], ["KJM", 12, 17], ["DVI", 30, 42], ["MLO", 50, 70], ["TCL", 60, 84], ["BWT", 70, 98]], services: [
+    ["Surya Bengaluru–Bangarapet Local 1", "Surya Bengaluru–Bangarapet Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
+    ["Surya Bengaluru–Bangarapet Local 2", "Surya Bengaluru–Bangarapet Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
+    ["Surya Bengaluru–Bangarapet Local 3", "Surya Bengaluru–Bangarapet Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Bangarapet Local 4", "Surya Bengaluru–Bangarapet Local 4", "Local", "13:30", "14:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Bangarapet Local 5", "Surya Bengaluru–Bangarapet Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Bangarapet Local 6", "Surya Bengaluru–Bangarapet Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
+  ] },
+  // Bengaluru–Hosur Local: stops at every station and halt on the way.
+  { cc: 53, stops: [["SBC", 0, 0], ["KJM", 12, 17], ["CRLM", 25, 35], ["HLE", 32, 45], ["AEK", 37, 52], ["HSRA", 40, 56]], services: [
+    ["Surya Bengaluru–Hosur Local 1", "Surya Bengaluru–Hosur Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
+    ["Surya Bengaluru–Hosur Local 2", "Surya Bengaluru–Hosur Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
+    ["Surya Bengaluru–Hosur Local 3", "Surya Bengaluru–Hosur Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Hosur Local 4", "Surya Bengaluru–Hosur Local 4", "Local", "13:30", "14:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Hosur Local 5", "Surya Bengaluru–Hosur Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
+    ["Surya Bengaluru–Hosur Local 6", "Surya Bengaluru–Hosur Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
+  ] },
+  // Mangaluru–Kundapura Local: stops at every station and halt on the way.
+  { cc: 54, stops: [["MAQ", 0, 0], ["TOK", 15, 21], ["SL", 22, 31], ["MULK", 36, 50], ["PADD", 45, 63], ["INJE", 54, 76], ["UD", 60, 84], ["BKJ", 72, 101], ["KUDA", 88, 123]], services: [
+    ["Surya Mangaluru–Kundapura Local 1", "Surya Mangaluru–Kundapura Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
+    ["Surya Mangaluru–Kundapura Local 2", "Surya Mangaluru–Kundapura Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
+    ["Surya Mangaluru–Kundapura Local 3", "Surya Mangaluru–Kundapura Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
+    ["Surya Mangaluru–Kundapura Local 4", "Surya Mangaluru–Kundapura Local 4", "Local", "13:30", "14:00", ["2S"], 1.0],
+    ["Surya Mangaluru–Kundapura Local 5", "Surya Mangaluru–Kundapura Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
+    ["Surya Mangaluru–Kundapura Local 6", "Surya Mangaluru–Kundapura Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
+  ] },
+  // Kundapura–Karwar Local: stops at every station and halt on the way.
+  { cc: 55, stops: [["KUDA", 0, 0], ["SNPR", 9, 13], ["BJUR", 18, 25], ["BYNR", 27, 38], ["SHRR", 37, 52], ["BTJL", 47, 66], ["MRDW", 62, 87], ["MNKI", 72, 101], ["HNA", 82, 115], ["KT", 99, 139], ["MRJN", 106, 148], ["GOK", 112, 157], ["ANKL", 127, 178], ["KAWR", 152, 213]], services: [
+    ["Surya Kundapura–Karwar Local 1", "Surya Kundapura–Karwar Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
+    ["Surya Kundapura–Karwar Local 2", "Surya Kundapura–Karwar Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
+    ["Surya Kundapura–Karwar Local 3", "Surya Kundapura–Karwar Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
+    ["Surya Kundapura–Karwar Local 4", "Surya Kundapura–Karwar Local 4", "Local", "13:30", "14:00", ["2S"], 1.0],
+    ["Surya Kundapura–Karwar Local 5", "Surya Kundapura–Karwar Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
+    ["Surya Kundapura–Karwar Local 6", "Surya Kundapura–Karwar Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
+  ] },
+  // Hassan–Mangaluru Local: stops at every station and halt on the way.
+  { cc: 56, stops: [["HAS", 0, 0], ["SKLR", 42, 59], ["DNGL", 60, 84], ["SBHR", 152, 213], ["KDBL", 170, 238], ["PUT", 195, 273], ["BANT", 219, 307], ["FRGP", 228, 319], ["MAJN", 239, 335]], services: [
+    ["Surya Hassan–Mangaluru Local 1", "Surya Hassan–Mangaluru Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
+    ["Surya Hassan–Mangaluru Local 2", "Surya Hassan–Mangaluru Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
+    ["Surya Hassan–Mangaluru Local 3", "Surya Hassan–Mangaluru Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
+    ["Surya Hassan–Mangaluru Local 4", "Surya Hassan–Mangaluru Local 4", "Local", "13:30", "14:00", ["2S"], 1.0],
+    ["Surya Hassan–Mangaluru Local 5", "Surya Hassan–Mangaluru Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
+    ["Surya Hassan–Mangaluru Local 6", "Surya Hassan–Mangaluru Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
+  ] },
+  // Mysuru–Hassan Local: stops at every station and halt on the way.
+  { cc: 57, stops: [["MYS", 0, 0], ["BGLA", 10, 14], ["SGKT", 25, 35], ["KRNR", 38, 53], ["CNKT", 55, 77], ["HLN", 84, 118], ["HAS", 118, 165]], services: [
+    ["Surya Mysuru–Hassan Local 1", "Surya Mysuru–Hassan Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
+    ["Surya Mysuru–Hassan Local 2", "Surya Mysuru–Hassan Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
+    ["Surya Mysuru–Hassan Local 3", "Surya Mysuru–Hassan Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
+    ["Surya Mysuru–Hassan Local 4", "Surya Mysuru–Hassan Local 4", "Local", "13:30", "14:00", ["2S"], 1.0],
+    ["Surya Mysuru–Hassan Local 5", "Surya Mysuru–Hassan Local 5", "Local", "16:30", "17:00", ["2S"], 1.0],
+    ["Surya Mysuru–Hassan Local 6", "Surya Mysuru–Hassan Local 6", "Local", "19:30", "20:00", ["2S"], 1.0],
+  ] },
+];
+
+const ALL_CORRIDORS = [...BASE_CORRIDORS, ...LINK_CORRIDORS, ...LOCAL_CORRIDORS];
 
 /** Main corridors use 9CCxx; branch lines (cc ≥ 100) use 8xxx1–8xxx0 and link lines (cc ≥ 2000) 7xxx1–7xxx0, ten numbers per line. */
 const trainNumber = (cc: number, s: number, dir: 0 | 1) =>
