@@ -247,8 +247,8 @@ export function applyEarlyRunning(stops: RunStop[], fromIndex = 0, delayedAt = -
   return out;
 }
 
-/** Pick-up rate after leaving a station: steady and brisk, about 70 s from 0 to 178 km/h (≈0.7 m/s²). */
-const ACCEL_KMH_PER_H = 9_000;
+/** Pick-up rate after leaving a station: a steady, normal climb, about 2¾ min from 0 to 178 km/h (≈0.3 m/s²). */
+const ACCEL_KMH_PER_H = 4_000;
 /** Line speed: cruising at 175+ km/h (with small rises and dips, 175–181 km/h). */
 const CRUISE_KMH = 178;
 /** Line speed when late and catching up (184–190 km/h). */

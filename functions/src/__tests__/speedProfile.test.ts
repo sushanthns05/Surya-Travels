@@ -13,16 +13,22 @@ function brakingStartsKmOut(span: number, T: number): number {
 }
 
 describe("train speed profile", () => {
-  it("picks up speed quickly and smoothly after leaving a station", () => {
+  it("picks up speed steadily after leaving a station, reaching 175+ in about 3 minutes", () => {
     const T = 40 * MIN; // 90 km in 40 min
-    const speeds = [0, 15, 30, 45, 60, 75].map((s) => sectionMotion(90, T, s * 1000).speedKmh);
-    // Rising every 15 s, by a steady step (no jump to full speed), reaching 100+ km/h within a minute.
+    const at = [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150];
+    const speeds = at.map((s) => sectionMotion(90, T, s * 1000).speedKmh);
+    // Rising every 15 s by a steady, gentle step (no jumps).
     for (let i = 1; i < speeds.length; i++) {
-      if (sectionMotion(90, T, [0, 15, 30, 45, 60, 75][i]! * 1000).phase !== "ACCELERATING") break;
-      expect(speeds[i]! - speeds[i - 1]!).toBeGreaterThan(20);
-      expect(speeds[i]! - speeds[i - 1]!).toBeLessThan(40);
+      if (sectionMotion(90, T, at[i]! * 1000).phase !== "ACCELERATING") break;
+      expect(speeds[i]! - speeds[i - 1]!).toBeGreaterThan(10);
+      expect(speeds[i]! - speeds[i - 1]!).toBeLessThan(25);
     }
-    expect(sectionMotion(90, T, 60_000).speedKmh).toBeGreaterThan(100);
+    expect(sectionMotion(90, T, 60_000).speedKmh).toBeLessThan(90);
+    expect(sectionMotion(90, T, 120_000).speedKmh).toBeLessThan(175);
+    // At line speed (the train running ahead of a slow timetable) it settles at 175+ once the climb is done.
+    const L = naturalRunMs(90);
+    expect(sectionMotion(90, L, 120_000).speedKmh).toBeLessThan(175);
+    expect(sectionMotion(90, L, 200_000).speedKmh).toBeGreaterThanOrEqual(174);
   });
 
   it("starts slowing about 15 km before the station and stops firmly", () => {
