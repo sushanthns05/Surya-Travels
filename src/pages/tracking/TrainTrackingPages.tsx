@@ -383,7 +383,20 @@ export function TrainTrackingDetailPage() {
         {/* Stats Row */}
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <StatBox label="Current Location" value={status.currentStationName || "—"} sub={status.currentSection || status.positionType.replace(/_/g, " ")} />
-          <StatBox label="Delay" value={status.delayMinutes !== null ? (status.delayMinutes > 0 ? `+${status.delayMinutes} min` : "On time") : "—"} sub={status.delayReason?.label ?? `Updated ${relativeAge(status.lastUpdatedAt)}`} tone={(status.delayMinutes ?? 0) > 0 ? "late" : "ok"} />
+          <StatBox
+            label="Timing"
+            value={
+              status.delayMinutes === null
+                ? "—"
+                : status.delayMinutes > 0
+                ? `+${status.delayMinutes} min late`
+                : status.delayMinutes < 0
+                ? `${Math.abs(status.delayMinutes)} min early`
+                : "On time"
+            }
+            sub={status.delayReason?.label ?? `Updated ${relativeAge(status.lastUpdatedAt)}`}
+            tone={(status.delayMinutes ?? 0) > 0 ? "late" : "ok"}
+          />
           <StatBox label="Distance" value={livePos?.km !== null && livePos?.km !== undefined && status.totalDistanceKm !== null ? `${Math.round(livePos.km)} / ${status.totalDistanceKm} km` : "—"} sub={livePos?.km !== null && livePos?.km !== undefined && status.totalDistanceKm !== null ? `${Math.max(0, Math.round(status.totalDistanceKm - livePos.km))} km left` : ""} />
           <StatBox label="Expected Arrival" value={formatTimeIST(status.expectedArrival)} sub={`Scheduled ${formatTimeIST(status.scheduledArrival)}`} />
         </div>
@@ -419,76 +432,157 @@ export function TrainTrackingDetailPage() {
           heightClass="h-[460px]"
         />
 
-        <div className="rounded-2xl border border-line bg-white p-5 shadow-sm">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-semibold text-navy-900">Route Timeline</h2>
-            <span className="flex items-center gap-1 text-xs text-muted">
-              <Clock className="size-3.5" /> IST
-            </span>
+        <div className="overflow-hidden rounded-2xl border border-line bg-white shadow-sm">
+          <div className="border-b border-line bg-gradient-to-r from-navy-900 to-navy-800 px-5 py-4 text-white">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-semibold tracking-tight">Route Timeline</h2>
+                <p className="text-[11px] text-white/75">Tap any station for scheduled vs actual times &amp; crossing holds</p>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium">
+                <Clock className="size-3" /> IST
+              </span>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2 text-[10px] font-medium text-white/90">
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5"><span className="size-2 rounded-full bg-emerald-400" /> Passed</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5"><span className="size-2 rounded-full bg-amber-400" /> Current</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5"><span className="size-2 rounded-full bg-violet-400" /> Hold / Cross</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5"><span className="size-2 rounded-full bg-red-400" /> Late</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5"><span className="size-2 rounded-full bg-teal-300" /> Early</span>
+            </div>
           </div>
-          <div ref={timelineRef} className="relative max-h-[410px] overflow-y-auto pr-1">
+          <div ref={timelineRef} className="relative max-h-[430px] overflow-y-auto px-5 py-4">
             {status.stops.map((s, idx) => {
               const isExpanded = expandedStop === s.code;
               const isFirst = idx === 0;
               const isLast = idx === status.stops.length - 1;
               const liveCurrent = livePos && livePos.fromIndex >= 0 ? idx === livePos.fromIndex : s.status === "CURRENT";
-              const dotClass =
-                liveCurrent
-                  ? "bg-amber-500 ring-4 ring-amber-100"
-                  : s.status === "COMPLETED" || (livePos && livePos.fromIndex > idx)
-                  ? "bg-emerald-600"
-                  : "bg-slate-300";
+              const isPassed = s.status === "COMPLETED" || (livePos && livePos.fromIndex > idx);
+              const isEarly = s.delayMinutes < 0;
+              const isLate = s.delayMinutes > 0;
+              const hasHold = Boolean(s.hold);
+              const hasPasses = Boolean(s.passes && s.passes.length > 0);
+              const dotClass = liveCurrent
+                ? "bg-amber-500 ring-4 ring-amber-100"
+                : hasHold
+                ? "bg-violet-600 ring-4 ring-violet-100"
+                : isPassed
+                ? "bg-emerald-600"
+                : "bg-slate-300";
+              const topRailClass = isFirst ? "bg-transparent" : isPassed || liveCurrent ? "bg-emerald-500" : "bg-line";
+              const bottomRailClass = isLast ? "bg-transparent" : isPassed ? "bg-emerald-500" : "bg-line";
+              const timeColor = isLate ? "text-red-700" : isEarly ? "text-emerald-700" : "text-navy-900";
               return (
                 <div key={s.code} data-stop={s.code}>
-                <div className="flex gap-3">
-                  {/* Timeline rail: never clipped by overflow container */}
-                  <div className="flex w-5 shrink-0 flex-col items-center">
-                    <span className={`w-0.5 h-1.5 ${isFirst ? "bg-transparent" : "bg-line"}`} />
-                    <span className={`size-3 shrink-0 rounded-full ${dotClass}`} />
-                    <span className={`w-0.5 flex-1 ${isLast ? "bg-transparent" : "bg-line"}`} />
-                  </div>
-                  <div className={`min-w-0 flex-1 ${isLast ? "pb-1" : "pb-4"}`}>
-                    <button
-                      type="button"
-                      onClick={() => setExpandedStop(isExpanded ? null : s.code)}
-                      className="flex w-full items-start justify-between gap-2 text-left"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold leading-5 text-navy-900">
-                          {s.name} <span className="text-xs font-normal text-muted">({s.code})</span>
-                        </p>
-                        <p className="text-xs text-muted">
-                          Day {s.day} · {s.distanceKm} km
-                          {s.haltMinutes ? ` · ${s.haltMinutes}m halt` : ""}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5 text-right">
-                        <div className="text-xs leading-5">
-                          <p className={`font-medium tabular-nums ${s.delayMinutes > 0 ? "text-red-700" : "text-navy-900"}`}>
-                            {formatTimeIST(s.actualArrival ?? s.expectedArrival ?? s.scheduledArrival ?? s.expectedDeparture ?? s.scheduledDeparture)}
+                  <div className="flex gap-3">
+                    {/* Timeline rail: never clipped by overflow container */}
+                    <div className="flex w-5 shrink-0 flex-col items-center">
+                      <span className={`h-2 w-0.5 ${topRailClass}`} />
+                      <span className={`size-3.5 shrink-0 rounded-full ${dotClass}`} />
+                      <span className={`w-0.5 flex-1 ${bottomRailClass}`} />
+                    </div>
+                    <div className={`min-w-0 flex-1 ${isLast ? "pb-1" : "pb-4"}`}>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedStop(isExpanded ? null : s.code)}
+                        className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition ${
+                          liveCurrent ? "bg-amber-50/70 ring-1 ring-amber-200" : "hover:bg-canvas/70"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-semibold leading-5 text-navy-900">{s.name}</p>
+                            <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted">{s.code}</span>
+                            {isEarly && (
+                              <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                                {Math.abs(s.delayMinutes)}m early
+                              </span>
+                            )}
+                            {isLate && (
+                              <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                                +{s.delayMinutes}m late
+                              </span>
+                            )}
+                            {hasHold && (
+                              <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold text-violet-800">
+                                Hold {s.hold!.minutes}m
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-xs text-muted">
+                            Day {s.day} · {s.distanceKm} km
+                            {s.haltMinutes ? ` · ${s.haltMinutes}m halt` : ""}
                           </p>
-                          {s.delayMinutes > 0 && (
-                            <p className="text-[11px] text-muted">
-                              <span className="line-through">{formatTimeIST(s.scheduledArrival ?? s.scheduledDeparture)}</span> <span className="font-semibold text-red-600">+{s.delayMinutes}m</span>
-                            </p>
-                          )}
                         </div>
-                        {isExpanded ? <ChevronUp className="size-4 text-muted" /> : <ChevronDown className="size-4 text-muted" />}
-                      </div>
-                    </button>
-                    {isExpanded && (
-                      <div className="mt-2 grid grid-cols-2 gap-2 rounded-lg bg-canvas p-2.5 text-xs text-muted">
-                        <div>Sch Arr: <strong className="text-navy-900">{formatTimeIST(s.scheduledArrival)}</strong></div>
-                        <div>Act/Exp Arr: <strong className="text-navy-900">{formatTimeIST(s.actualArrival ?? s.expectedArrival ?? null)}</strong></div>
-                        <div>Sch Dep: <strong className="text-navy-900">{formatTimeIST(s.scheduledDeparture)}</strong></div>
-                        <div>Act/Exp Dep: <strong className="text-navy-900">{formatTimeIST(s.actualDeparture ?? s.expectedDeparture ?? null)}</strong></div>
-                      </div>
-                    )}
+                        <div className="flex shrink-0 items-center gap-1.5 text-right">
+                          <div className="text-xs leading-5">
+                            <p className={`font-semibold tabular-nums ${timeColor}`}>
+                              {formatTimeIST(s.actualArrival ?? s.expectedArrival ?? s.scheduledArrival ?? s.expectedDeparture ?? s.scheduledDeparture)}
+                            </p>
+                            {(isLate || isEarly) && (
+                              <p className="text-[11px] text-muted">
+                                <span className="line-through">{formatTimeIST(s.scheduledArrival ?? s.scheduledDeparture)}</span>
+                              </p>
+                            )}
+                          </div>
+                          {isExpanded ? <ChevronUp className="size-4 text-muted" /> : <ChevronDown className="size-4 text-muted" />}
+                        </div>
+                      </button>
+
+                      {/* Line-control hold / crossing alert */}
+                      {s.hold && (
+                        <div className="mt-2 flex items-start gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-950">
+                          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-violet-700" />
+                          <span>
+                            <strong>Stopped {s.hold.minutes} min</strong> — {s.hold.label}: waiting for{" "}
+                            <strong>{s.hold.otherNumber} {s.hold.otherName}</strong> to clear the section.
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Trains yielding to this train here */}
+                      {hasPasses && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {s.passes!.map((p, pi) => (
+                            <span
+                              key={`${p.otherNumber}-${pi}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-900"
+                            >
+                              ⚡ Passes <strong>{p.otherNumber}</strong> ({p.otherName}) · {p.kind}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {isExpanded && (
+                        <div className="mt-2 grid grid-cols-2 gap-2.5 rounded-xl border border-line bg-canvas/80 p-3 text-xs text-muted">
+                          <div>
+                            <p className="text-[10px] uppercase tracking-wide">Scheduled Arrival</p>
+                            <p className="mt-0.5 font-semibold tabular-nums text-navy-900">{formatTimeIST(s.scheduledArrival)}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] uppercase tracking-wide">Actual / Exp Arrival</p>
+                            <p className={`mt-0.5 font-semibold tabular-nums ${timeColor}`}>
+                              {formatTimeIST(s.actualArrival ?? s.expectedArrival ?? null)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] uppercase tracking-wide">Scheduled Departure</p>
+                            <p className="mt-0.5 font-semibold tabular-nums text-navy-900">{formatTimeIST(s.scheduledDeparture)}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] uppercase tracking-wide">Actual / Exp Departure</p>
+                            <p className={`mt-0.5 font-semibold tabular-nums ${timeColor}`}>
+                              {formatTimeIST(s.actualDeparture ?? s.expectedDeparture ?? null)}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-                {livePos && !livePos.halted && livePos.fromIndex === idx && livePos.nextIndex === idx + 1 && (
-                  <BetweenRow next={status.stops[idx + 1]!} km={livePos.km} from={s} speed={livePos.speed} />
-                )}
+                  {livePos && !livePos.halted && livePos.fromIndex === idx && livePos.nextIndex === idx + 1 && (
+                    <BetweenRow next={status.stops[idx + 1]!} km={livePos.km} from={s} speed={livePos.speed} />
+                  )}
                 </div>
               );
             })}
@@ -623,19 +717,36 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
 function BetweenRow({ next, km, from, speed }: { next: { distanceKm: number; name: string }; km: number | null; from: { distanceKm: number; name: string }; speed: number | null }) {
   const span = Math.max(0.1, next.distanceKm - from.distanceKm);
   const f = km !== null ? Math.min(1, Math.max(0, (km - from.distanceKm) / span)) : 0;
+  const remaining = Math.round((1 - f) * span * 10) / 10;
+  const covered = Math.round(f * span * 10) / 10;
   return (
     <div className="flex gap-3">
       <div className="flex w-5 shrink-0 justify-center"><span className="w-0.5 bg-amber-400" /></div>
-      <div className="mb-4 flex-1 rounded-lg border border-amber-200 bg-amber-50 p-2.5">
-        <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
-          <Train className="size-3.5" /> On the way to {next.name}
-          {speed ? <span className="font-normal">· {speed} km/h</span> : null}
-        </p>
-        <div className="relative mt-2 h-1.5 rounded-full bg-amber-200">
-          <div className="absolute inset-y-0 left-0 rounded-full bg-amber-500 transition-all duration-1000" style={{ width: `${f * 100}%` }} />
-          <span className="absolute -top-1.5 grid size-4 -translate-x-1/2 place-items-center rounded-full bg-navy-900 text-[9px] transition-all duration-1000" style={{ left: `${f * 100}%` }} aria-hidden>🚆</span>
+      <div className="mb-4 flex-1 rounded-xl border border-amber-300 bg-gradient-to-r from-amber-50 via-yellow-50 to-orange-50 p-3 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <p className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
+            <Train className="size-3.5 text-amber-700" /> On the way to {next.name}
+          </p>
+          {speed ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-navy-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white">
+              <Gauge className="size-2.5 text-amber-400" /> {speed} km/h
+            </span>
+          ) : null}
         </div>
-        <p className="mt-1.5 text-[11px] text-amber-900">{Math.round((1 - f) * span * 10) / 10} km to go of {Math.round(span * 10) / 10} km</p>
+        <div className="relative mt-2.5 h-2 rounded-full bg-amber-200/80">
+          <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 transition-all duration-1000" style={{ width: `${f * 100}%` }} />
+          <span
+            className="absolute -top-1.5 grid size-5 -translate-x-1/2 place-items-center rounded-full bg-navy-900 text-[10px] shadow ring-2 ring-white transition-all duration-1000"
+            style={{ left: `${f * 100}%` }}
+            aria-hidden
+          >
+            🚆
+          </span>
+        </div>
+        <div className="mt-2 flex items-center justify-between text-[11px] font-medium text-amber-900">
+          <span>{covered} km covered</span>
+          <span>{remaining} km to go of {Math.round(span * 10) / 10} km</span>
+        </div>
       </div>
     </div>
   );

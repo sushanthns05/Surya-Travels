@@ -1,6 +1,7 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
-import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, runsOn, todayIST, type Train, sectionMotion } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, sectionMotion } from "../shared";
+import { runPlanFor } from "./lineControl";
 import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
 import { getStationCoords, interpolatePoint } from "./geo";
@@ -180,7 +181,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       ]);
       if (statusSnap.exists) {
         const d = statusSnap.data() as { delayMinutes?: number; fromStation?: string; reason?: string | null; note?: string | null; reportedAt?: number };
-        delayMinutes = Math.max(0, Number(d.delayMinutes) || 0);
+        delayMinutes = Number(d.delayMinutes) || 0;
         fromStation = d.fromStation || fromStation;
         reported = { minutes: delayMinutes, reason: d.reason ?? null, note: d.note ?? null, at: d.reportedAt ?? null };
       }
@@ -195,7 +196,15 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       return { ...s, name: st?.name ?? s.code, city: st?.city ?? "" };
     });
     let delayFromIndex = Math.max(0, namedStops.findIndex((s) => s.code === fromStation));
-    let runStops = runs ? buildRunStops(date, namedStops, delayMinutes, delayFromIndex) : [];
+    // Line control: where this train waits for another one (crossing, giving way, line ahead busy).
+    const linePlan = runs && !cancelled ? await runPlanFor(train.id, date, now) : null;
+    const withHolds = (rs: RunStop[], fromIdx: number): RunStop[] => {
+      const holds = (linePlan?.holds ?? []).filter((h) => h.stopIndex >= fromIdx);
+      if (!holds.length) return rs;
+      const off = holdOffsets(rs.length, holds);
+      return rs.map((x, k) => ({ ...x, expArr: x.expArr === null ? null : x.expArr + off.arr[k]!, expDep: x.expDep === null ? null : x.expDep + off.dep[k]! }));
+    };
+    let runStops = runs ? withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0) : [];
     let state = computeRunState(runStops, now, cancelled || !runs);
 
     // Live GPS from the train crew, when it is coming in: real position and speed, and the delay worked out from
@@ -223,10 +232,11 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           const arr = b.schArr ?? b.schDep!;
           schedAt = dep + proj.t * (arr - dep);
         }
-        const gpsDelay = Math.max(0, Math.round((fix.at - schedAt) / 60_000));
+        const gpsDelay = Math.round((fix.at - schedAt) / 60_000);
         delayMinutes = gpsDelay;
         delayFromIndex = atIdx >= 0 ? atIdx : i + 1;
-        runStops = buildRunStops(date, namedStops, gpsDelay, delayFromIndex);
+        // Waits still planned ahead of the train apply on top of where GPS says it is.
+        runStops = withHolds(buildRunStops(date, namedStops, gpsDelay, delayFromIndex), delayFromIndex);
         const nextIdx = atIdx >= 0 ? atIdx + 1 : i + 1;
         const last = atIdx >= 0 ? atIdx : i;
         const isEnd = atIdx === runStops.length - 1;
@@ -243,6 +253,13 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         };
         gps = { lat: fix.lat, lng: fix.lng, speedKmh: fix.speedKmh, accuracyM: fix.accuracyM, heading: fix.heading, at: fix.at, offRouteKm: proj.offRouteKm };
       }
+    }
+
+    // How late (positive) or early (negative) the train is at each stop, including waits for other trains.
+    const lateAt = (x: RunStop | undefined) => (x ? Math.round(((x.expArr ?? x.expDep ?? 0) - (x.schArr ?? x.schDep ?? 0)) / 60_000) : 0);
+    if (runs && !cancelled && state.phase !== "COMPLETED") {
+      const nextLate = lateAt(runStops[state.nextIndex >= 0 ? state.nextIndex : runStops.length - 1]);
+      if (nextLate !== 0 || delayMinutes === 0) delayMinutes = nextLate;
     }
 
     let liveStatus: TrainLiveRunStatus = "NOT_STARTED";
@@ -338,12 +355,22 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     }
     const next = state.nextIndex >= 0 ? runStops[state.nextIndex] : undefined;
     const updates = runs && !cancelled ? await delayUpdates(train.id, date) : [];
+    // A wait planned by line control explains a delay that operations have not given a reason for.
+    function holdReason() {
+      const holds = linePlan?.holds ?? [];
+      if (!holds.length) return null;
+      const from = Math.max(0, state.lastIndex);
+      const h = holds.find((x) => x.stopIndex >= from) ?? holds[holds.length - 1]!;
+      const at = getStation(h.code)?.name ?? h.code;
+      const waits = holds.filter((x) => x.stopIndex >= from).length > 1 ? ` (${holds.filter((x) => x.stopIndex >= from).length} waits ahead)` : "";
+      return { code: h.kind, label: HOLD_LABELS[h.kind], note: `Waits ${h.minutes} min at ${at} for ${h.other.number} ${h.other.name}${waits}`, reportedAt: null, fromStation: h.code, fromName: at };
+    }
     // Why the train is late: the reason Surya operations recorded. A delay seen only from GPS has no reason yet.
     const delayReason =
       delayMinutes > 0
         ? reported.minutes > 0 && reported.reason
           ? { code: reported.reason, label: reasonLabel(reported.reason) ?? reported.reason, note: reported.note, reportedAt: reported.at, fromStation, fromName: getStation(fromStation)?.name ?? fromStation }
-          : { code: null, label: null, note: reported.note, reportedAt: reported.at, fromStation: null, fromName: null }
+          : holdReason() ?? { code: null, label: null, note: reported.note, reportedAt: reported.at, fromStation: null, fromName: null }
         : null;
 
     const stops: TrainStationStatus[] = runStops.map((rs, idx) => {
@@ -371,8 +398,13 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         expectedArrival: rs.expArr,
         expectedDeparture: rs.expDep,
         haltMinutes: rs.schArr && rs.schDep ? Math.round((rs.schDep - rs.schArr) / 60_000) : null,
-        delayMinutes: idx >= delayFromIndex ? delayMinutes : 0,
+        delayMinutes: lateAt(rs),
         status,
+        hold: (() => {
+          const h = linePlan?.holds.find((x) => x.stopIndex === idx);
+          return h ? { minutes: h.minutes, kind: h.kind, label: HOLD_LABELS[h.kind], toCode: h.toCode, otherNumber: h.other.number, otherName: h.other.name } : null;
+        })(),
+        passes: (linePlan?.passes ?? []).filter((x) => x.stopIndex === idx).map((x) => ({ kind: x.kind, at: x.at, otherNumber: x.other.number, otherName: x.other.name })),
       };
     });
 

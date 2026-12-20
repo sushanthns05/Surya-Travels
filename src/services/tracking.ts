@@ -36,6 +36,10 @@ export interface TrainStationStatus {
   expectedArrival?: number | null;
   expectedDeparture?: number | null;
   haltMinutes: number | null;
+  /** Line control: this train waits here for another train before going on. */
+  hold?: { minutes: number; kind: string; label: string; toCode: string; otherNumber: string; otherName: string } | null;
+  /** Line control: trains that wait here for this one (it crosses or overtakes them here). */
+  passes?: { kind: string; at: number; otherNumber: string; otherName: string }[];
   delayMinutes: number;
   status: "COMPLETED" | "CURRENT" | "UPCOMING";
 }
