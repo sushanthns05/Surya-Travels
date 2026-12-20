@@ -166,22 +166,49 @@ export const NORMAL_TRAIN_SPEED_KMH = 175;
 export const MAX_TRAIN_SPEED_KMH = 190;
 
 /**
- * The real ghat (mountain) sections on the Surya network, as pairs of neighbouring stations. Only these are ever
- * shown as a ghat on tracking: a section is never called a ghat just because its timetable is slow.
+ * The real ghats on the Surya network. Each has its top (hill-side) stations, its foot (plains-side) stations and
+ * its length. A section crosses a ghat when it runs from one side to the other; stations inside the ghat count
+ * for both. A section is never called a ghat just because its timetable is slow.
  */
-const GHAT_SECTIONS: ReadonlySet<string> = new Set(
-  [
-    ["SKLR", "SBHR"], // Sakleshpur – Subrahmanya Road (Shiradi ghat), for trains that run through
-    ["SKLR", "DNGL"], // Sakleshpur – Donigal Halt (Local trains)
-    ["DNGL", "SBHR"], // Donigal Halt – Subrahmanya Road (Local trains)
-    ["KJT", "LNL"], // Karjat – Lonavala (Bhor ghat)
-    ["MTP", "UAM"], // Mettupalayam – Udhagamandalam (Nilgiri ghat)
-  ].map(([a, b]) => [a, b].sort().join("|")),
-);
+const GHATS: { name: string; top: string[]; foot: string[]; inside: string[]; km: number }[] = [
+  // Shiradi ghat: Sakleshpur down to Subrahmanya Road, towards the coast.
+  { name: "Shiradi ghat", top: ["SKLR", "HAS", "MYS"], foot: ["SBHR", "KDBL", "PUT", "MAJN", "MAQ", "UD"], inside: ["DNGL"], km: 55 },
+  // Bhor ghat: Lonavala down to Karjat, towards Mumbai.
+  { name: "Bhor ghat", top: ["LNL", "PUNE", "SVJR"], foot: ["KJT", "KYN"], inside: [], km: 28 },
+  // Nilgiri ghat: Udhagamandalam down to Mettupalayam.
+  { name: "Nilgiri ghat", top: ["UAM"], foot: ["MTP", "CBE", "ED", "CLT", "CAN"], inside: [], km: 46 },
+];
 
-/** Whether the section between two neighbouring stations is a real ghat section. */
+/**
+ * Where the ghat lies on the section from `fromCode` to `toCode` (km from `fromCode`), or null when the section
+ * does not cross a ghat. A section that is only the ghat (e.g. Sakleshpur – Subrahmanya Road) is ghat all along;
+ * a longer one (e.g. Sakleshpur – Mangaluru) is ghat only for the stretch next to the end that is the ghat's own
+ * top or foot station.
+ */
+export function ghatRangeKm(fromCode: string, toCode: string, spanKm: number): [number, number] | null {
+  for (const g of GHATS) {
+    const side = (c: string) => (g.top.includes(c) ? "top" : g.foot.includes(c) ? "foot" : g.inside.includes(c) ? "inside" : null);
+    const a = side(fromCode);
+    const b = side(toCode);
+    if (!a || !b) continue;
+    if (a === "inside" || b === "inside" || (a === "top" && fromCode === g.top[0] && b === "foot" && toCode === g.foot[0]) || (b === "top" && toCode === g.top[0] && a === "foot" && fromCode === g.foot[0])) {
+      return [0, spanKm];
+    }
+    if (a === b) continue;
+    // The ghat sits next to whichever end is the ghat's own top or foot station; otherwise the whole section.
+    const len = Math.min(spanKm, g.km);
+    const fromIsEdge = fromCode === g.top[0] || fromCode === g.foot[0];
+    const toIsEdge = toCode === g.top[0] || toCode === g.foot[0];
+    if (fromIsEdge) return [0, len];
+    if (toIsEdge) return [spanKm - len, spanKm];
+    return [0, spanKm];
+  }
+  return null;
+}
+
+/** Whether the section between two neighbouring stations crosses a real ghat. */
 export function isGhatSection(fromCode: string, toCode: string): boolean {
-  return GHAT_SECTIONS.has([fromCode, toCode].sort().join("|"));
+  return ghatRangeKm(fromCode, toCode, 1) !== null;
 }
 
 /**

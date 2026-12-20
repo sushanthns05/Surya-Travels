@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
 import { formatLeft, useNow } from "@/components/booking/TatkalCountdown";
-import { isGhatSection, sectionMotion, type SectionPhase } from "@shared";
+import { ghatRangeKm, isGhatSection, sectionMotion, type SectionPhase } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
@@ -87,7 +87,10 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
         const span = stops[i + 1]!.distanceKm - stops[i]!.distanceKm;
         const m = sectionMotion(span, arr - dep, now - dep, (status.delayMinutes ?? 0) > 0, isGhatSection(stops[i]!.code, stops[i + 1]!.code));
         const km = stops[i]!.distanceKm + m.km;
-        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: null, phase: m.phase, ghat: m.ghat, fromIndex: i, nextIndex: i + 1 };
+        // "Ghat section" only while the train is on the ghat part of this section.
+        const range = ghatRangeKm(stops[i]!.code, stops[i + 1]!.code, span);
+        const onGhat = range !== null && m.km >= range[0] && m.km <= range[1];
+        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: null, phase: m.phase, ghat: onGhat, fromIndex: i, nextIndex: i + 1 };
       }
     }
     return base;
