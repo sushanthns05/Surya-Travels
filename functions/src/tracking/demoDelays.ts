@@ -21,7 +21,7 @@ const DEMO_REASONS = [
   { code: "DEMO_CONGESTION", label: "Platform Congestion", note: "Awaiting platform clearance at the upcoming major junction" },
 ] as const;
 
-const DEMO_DELAY_MINUTES = [8, 12, 15, 18, 22, 27, 34, 42] as const;
+const DEMO_DELAY_MINUTES = [5, 8, 10, 12, 15, 18] as const;
 
 function hashString(input: string): number {
   let h = 2166136261;
@@ -41,8 +41,8 @@ export function getDemoDelayForRun(
   if (stopCount < 2) return null;
 
   const h = hashString(`${trainNumber}:${journeyDate}`);
-  // Roughly 30% of trains get a realistic demo delay.
-  if (h % 10 >= 3) return null;
+  // Premium superfast fleet: ~90% run on time; only ~10% experience an occasional situational delay.
+  if (h % 10 !== 0) return null;
 
   const reason = DEMO_REASONS[(h >>> 4) % DEMO_REASONS.length]!;
   const delayMinutes = DEMO_DELAY_MINUTES[(h >>> 8) % DEMO_DELAY_MINUTES.length]!;
