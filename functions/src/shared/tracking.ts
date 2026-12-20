@@ -160,7 +160,9 @@ export interface DelayUpdate {
 
 export type SectionPhase = "ACCELERATING" | "CRUISING" | "BRAKING";
 
-/** Maximum permitted operating speed for Surya Travels trains (km/h). */
+/** Normal cruising speed cap for Surya Travels trains (km/h). */
+export const NORMAL_TRAIN_SPEED_KMH = 175;
+/** Maximum permitted operating speed during delay recovery / catch-up running (km/h). */
 export const MAX_TRAIN_SPEED_KMH = 190;
 
 /**
@@ -169,7 +171,7 @@ export const MAX_TRAIN_SPEED_KMH = 190;
  * The profile is built so the train covers exactly `spanKm` in exactly the timetabled time, so it always reaches
  * the next station at its timetable (or delay-adjusted) time. Speeds are estimates, not measurements.
  */
-export function sectionMotion(spanKm: number, durationMs: number, elapsedMs: number): { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean } {
+export function sectionMotion(spanKm: number, durationMs: number, elapsedMs: number, catchingUp = false): { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean } {
   const T = Math.max(1, durationMs) / 3_600_000; // hours
   const t = Math.min(Math.max(0, elapsedMs), durationMs) / 3_600_000;
   const avg = spanKm / T;
@@ -200,5 +202,6 @@ export function sectionMotion(spanKm: number, durationMs: number, elapsedMs: num
     km = spanKm - (vc * left * left) / (2 * ramp);
     phase = "BRAKING";
   }
-  return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.min(MAX_TRAIN_SPEED_KMH, Math.max(0, Math.round(v))), phase, ghat };
+  const cap = catchingUp ? MAX_TRAIN_SPEED_KMH : NORMAL_TRAIN_SPEED_KMH;
+  return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.min(cap, Math.max(0, Math.round(v))), phase, ghat };
 }

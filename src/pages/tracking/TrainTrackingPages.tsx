@@ -84,7 +84,7 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
       if (now < arr) {
         if (!hasCoords(i) || !hasCoords(i + 1)) return base;
         const span = stops[i + 1]!.distanceKm - stops[i]!.distanceKm;
-        const m = sectionMotion(span, arr - dep, now - dep);
+        const m = sectionMotion(span, arr - dep, now - dep, (status.delayMinutes ?? 0) > 0);
         const km = stops[i]!.distanceKm + m.km;
         return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: null, phase: m.phase, ghat: m.ghat, fromIndex: i, nextIndex: i + 1 };
       }
