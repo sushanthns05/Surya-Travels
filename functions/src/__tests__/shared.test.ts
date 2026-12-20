@@ -27,6 +27,7 @@ import {
   type Coupon,
 } from "../shared";
 import { buildDemoBuses, buildDemoTrains } from "../catalog/demoCatalog";
+import { LINK_HUBS } from "../catalog/cityLinks";
 import { allocatePassengers, availabilityOf, simulatedBaseline, racQuota } from "../trains/service";
 import { verifyHmac } from "../payments/service";
 import { createHmac } from "node:crypto";
@@ -73,6 +74,20 @@ describe("demo train catalogue", () => {
     expect(new Set(trains.map((t) => t.number)).size).toBe(trains.length);
     expect(trains.every((t) => t.name.startsWith("Surya "))).toBe(true);
   });
+  it("connects every pair of major cities with at least 5 direct trains each way", () => {
+    const city = (code: string) => getStation(code)!.city;
+    const direct = new Map<string, number>();
+    for (const t of trains) {
+      const cities = [...new Set(t.stops.map((s) => city(s.code)))];
+      for (let i = 0; i < cities.length; i++) for (let j = i + 1; j < cities.length; j++) direct.set(`${cities[i]}>${cities[j]}`, (direct.get(`${cities[i]}>${cities[j]}`) ?? 0) + 1);
+    }
+    const hubs = [...new Set(LINK_HUBS.filter((h) => getStation(h)).map(city))];
+    const missing: string[] = [];
+    for (const a of hubs) for (const b of hubs) if (a !== b && (direct.get(`${a}>${b}`) ?? 0) < 5) missing.push(`${a}>${b}`);
+    expect(missing).toEqual([]);
+    expect(direct.get("Bengaluru>Tirupati")).toBeGreaterThanOrEqual(5);
+  });
+
   it("offers at least 5 trains on every corridor (10 on busy ones), both directions", () => {
     const pairs = new Map<string, number>();
     for (const t of trains) {
@@ -153,7 +168,7 @@ describe("Surya catalogue and layouts", () => {
       expect(t.isDemo).toBe(false);
       expect(t.provider).toBe("surya");
       expect(t.serviceStartDate).toBe("2026-12-20");
-      expect(t.number).toMatch(/^[89]\d{4}$/);
+      expect(t.number).toMatch(/^[789]\d{4}$/);
       expect(t.stops[0].departure).not.toBeNull();
       expect(t.stops[t.stops.length - 1].arrival).not.toBeNull();
       for (let i = 1; i < t.stops.length; i++) expect(t.stops[i].distanceKm).toBeGreaterThan(t.stops[i - 1].distanceKm);

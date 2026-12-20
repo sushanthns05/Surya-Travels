@@ -59,14 +59,15 @@ async function replacePlaceholderContent(db: Firestore): Promise<number> {
 async function syncCatalogTrains(db: Firestore, trains: ReturnType<typeof buildDemoTrains>): Promise<{ inserted: number; updated: number }> {
   let inserted = 0;
   let updated = 0;
+  // One read of the whole collection (cheaper than per-document reads, and a few requests on Supabase).
+  const current = new Map((await db.collection("trains").get()).docs.map((d) => [d.id, d] as const));
   for (let i = 0; i < trains.length; i += 100) {
     const chunk = trains.slice(i, i + 100);
-    const snaps = await db.getAll(...chunk.map((t) => db.collection("trains").doc(t.id)));
     const batch = db.batch();
     let writes = 0;
-    snaps.forEach((s, j) => {
-      const t = chunk[j]!;
-      if (!s.exists) {
+    chunk.forEach((t) => {
+      const s = current.get(t.id);
+      if (!s) {
         const { id, ...data } = t as unknown as { id: string } & Record<string, unknown>;
         batch.set(db.collection("trains").doc(id), { ...data, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
         inserted++;

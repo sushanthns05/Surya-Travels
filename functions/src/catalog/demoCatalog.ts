@@ -3,6 +3,7 @@
  * Main corridors use train numbers 9xxxx and branch lines 8xxxx, outside the Indian Railways ranges.
  */
 import { NETWORK_CORRIDORS, TRUNK_CORRIDORS } from "./networkCorridors";
+import { buildCityLinks, LINK_CC_BASE } from "./cityLinks";
 import {
   getLayout,
   minutesToTime,
@@ -356,11 +357,42 @@ function expandCorridors(corridors: Corridor[]): Corridor[] {
 }
 
 // Branch lines serving the stations added from the Surya stations report (5 services each way, numbered 8xxxx).
-const ALL_CORRIDORS = [...expandCorridors(CORRIDORS), ...(NETWORK_CORRIDORS as Corridor[]), ...(TRUNK_CORRIDORS as Corridor[])];
+const BASE_CORRIDORS = [...expandCorridors(CORRIDORS), ...(NETWORK_CORRIDORS as Corridor[]), ...(TRUNK_CORRIDORS as Corridor[])];
 
-/** Main corridors use 9CCxx; branch lines (cc ≥ 100) use 8xxx1–8xxx0, ten numbers per line. */
+// Surya Link lines: direct trains between major cities no line above connects (5 services each way, 7xxxx).
+const LINK_SERVICES: [label: string, type: (typeof EXTRA_TYPES)[number]][] = [
+  ["Superfast", "Superfast"],
+  ["Express", "Express"],
+  ["Intercity", "Intercity"],
+  ["Mail", "Mail"],
+  ["Night Express", "Express"],
+];
+const usedNames = new Set(BASE_CORRIDORS.flatMap((c) => c.services.flatMap((s) => [s[0], s[1]])));
+const uniqueName = (name: string) => {
+  let n = name;
+  for (let k = 2; usedNames.has(n); k++) n = `${name} ${k === 2 ? "Link" : `Link ${k}`}`;
+  usedNames.add(n);
+  return n;
+};
+const LINK_CORRIDORS: Corridor[] = buildCityLinks<ServiceSpec>(BASE_CORRIDORS, (a, b, km) => {
+  const slots = km < 400 ? SHORT_SLOTS : LONG_SLOTS;
+  return LINK_SERVICES.map(([label, type], s) => [
+    uniqueName(`Surya ${a}–${b} ${label}`),
+    uniqueName(`Surya ${b}–${a} ${label}`),
+    type,
+    slots[s * 2]!,
+    slots[s * 2 + 1]!,
+    extraClasses(type, km),
+    EXTRA_PACE[type],
+  ]);
+});
+const ALL_CORRIDORS = [...BASE_CORRIDORS, ...LINK_CORRIDORS];
+
+/** Main corridors use 9CCxx; branch lines (cc ≥ 100) use 8xxx1–8xxx0 and link lines (cc ≥ 2000) 7xxx1–7xxx0, ten numbers per line. */
 const trainNumber = (cc: number, s: number, dir: 0 | 1) =>
-  String(cc >= 100 ? 80000 + (cc - 100) * 10 + s * 2 + 1 + dir : 90000 + cc * 100 + s * 2 + 1 + dir);
+  String(
+    cc >= LINK_CC_BASE ? 70000 + (cc - LINK_CC_BASE) * 10 + s * 2 + 1 + dir : cc >= 100 ? 80000 + (cc - 100) * 10 + s * 2 + 1 + dir : 90000 + cc * 100 + s * 2 + 1 + dir,
+  );
 
 /**
  * Applies a service's pace and the Surya speed factor to a corridor's conventional running times, rounded to
