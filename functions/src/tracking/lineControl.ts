@@ -20,7 +20,8 @@ import {
   planLine,
   runsOn,
   sectionKey,
-  stopEpochs,
+  autoTracks,
+  sectionLoads,
   todayIST,
   type LinePlanResult,
   type PlanRun,
@@ -52,35 +53,6 @@ export interface LinePlan extends LinePlanResult {
   from: string;
   to: string;
   sections: Map<string, SectionInfo>;
-}
-
-/** Tracks a section is assumed to have from its traffic: four tracks above 80 trains a day each way, double line
- *  when one track would be busy more than 40% of the day, otherwise single line. */
-export function autoTracks(trainsPerDay: number, busyMinutes: number): Tracks {
-  if (trainsPerDay / 2 > 80) return 4;
-  if (busyMinutes > 0.4 * 1440) return 2;
-  return 1;
-}
-
-function sectionLoads(trains: Train[]): Map<string, { a: string; b: string; trainsPerDay: number; busyMinutes: number }> {
-  const out = new Map<string, { a: string; b: string; trainsPerDay: number; busyMinutes: number }>();
-  const ref = "2026-12-21";
-  for (const t of trains) {
-    const f = t.runningDays.length / 7;
-    for (let i = 0; i + 1 < t.stops.length; i++) {
-      const a = t.stops[i]!;
-      const b = t.stops[i + 1]!;
-      const k = sectionKey(a.code, b.code);
-      const e = stopEpochs(ref, a);
-      const z = stopEpochs(ref, b);
-      const mins = Math.max(1, ((z.arr ?? z.dep!) - (e.dep ?? e.arr!)) / 60_000) + 3;
-      const v = out.get(k) ?? { a: a.code < b.code ? a.code : b.code, b: a.code < b.code ? b.code : a.code, trainsPerDay: 0, busyMinutes: 0 };
-      v.trainsPerDay += f;
-      v.busyMinutes += mins * f;
-      out.set(k, v);
-    }
-  }
-  return out;
 }
 
 async function buildPlan(now: number, centre?: string): Promise<LinePlan> {
@@ -130,7 +102,7 @@ async function buildPlan(now: number, centre?: string): Promise<LinePlan> {
       runs.push({ key, trainId: t.id, number: t.number, name: t.name, type: t.type, startDate: date, stops: rs.map((s) => ({ code: s.code, km: s.distanceKm, arr: s.expArr, dep: s.expDep })) });
     }
   }
-  const result = planLine(runs, { tracksOf: (a, b) => sections.get(sectionKey(a, b))?.tracks ?? 2 });
+  const result = planLine(runs, { tracksOf: (a, b) => sections.get(sectionKey(a, b))?.tracks ?? 2, fixedOrigins: true });
   return { ...result, builtAt: Date.now(), from, to, sections };
 }
 
