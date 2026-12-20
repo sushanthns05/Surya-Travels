@@ -13,15 +13,15 @@ export interface DemoDelaySpec {
 }
 
 const DEMO_REASONS = [
-  { code: "DEMO_SIGNAL", label: "Signal Failure", note: "Temporary signal fault near the preceding junction; cleared at cautious speed" },
+  { code: "DEMO_SIGNAL", label: "Unexpected Signal Drop", note: "Temporary signal failure near the junction; cleared at cautious speed" },
+  { code: "DEMO_EMERGENCY_BRAKE", label: "Emergency Brake / Chain Pull", note: "Brief unexpected halt for safety check after an emergency brake application" },
   { code: "DEMO_CROSSING", label: "Express Crossing", note: "Held on loop line to let a higher-priority express train cross safely" },
-  { code: "DEMO_MAINTENANCE", label: "Track Maintenance", note: "Engineering speed restriction due to scheduled track inspection" },
-  { code: "DEMO_WEATHER", label: "Weather / Low Visibility", note: "Reduced running speed due to heavy rain / fog on this section" },
-  { code: "DEMO_OHE", label: "Power / OHE Inspection", note: "Brief halt for overhead electric line check before resuming" },
+  { code: "DEMO_MAINTENANCE", label: "Caution / Track Check", note: "Unexpected speed restriction for quick track safety inspection" },
+  { code: "DEMO_WEATHER", label: "Heavy Rain / Low Visibility", note: "Reduced running speed briefly due to heavy downpour on this section" },
   { code: "DEMO_CONGESTION", label: "Platform Congestion", note: "Awaiting platform clearance at the upcoming major junction" },
 ] as const;
 
-const DEMO_DELAY_MINUTES = [5, 8, 10, 12, 15, 18] as const;
+const DEMO_DELAY_MINUTES = [6, 9, 12, 15, 18, 22] as const;
 
 function hashString(input: string): number {
   let h = 2166136261;
@@ -41,8 +41,8 @@ export function getDemoDelayForRun(
   if (stopCount < 2) return null;
 
   const h = hashString(`${trainNumber}:${journeyDate}`);
-  // Premium superfast fleet: ~90% run on time; only ~10% experience an occasional situational delay.
-  if (h % 10 !== 0) return null;
+  // Premium superfast fleet: ~85% run strictly on time; ~15% hit an occasional unexpected mid-route delay.
+  if (h % 20 >= 3) return null;
 
   const reason = DEMO_REASONS[(h >>> 4) % DEMO_REASONS.length]!;
   const delayMinutes = DEMO_DELAY_MINUTES[(h >>> 8) % DEMO_DELAY_MINUTES.length]!;

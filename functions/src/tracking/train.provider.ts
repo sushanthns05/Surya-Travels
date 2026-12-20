@@ -217,7 +217,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     };
     /**
      * Delay recovery (make-up running): when a superfast train is behind schedule, it runs up to
-     * 20% faster on each subsequent section (max 4 min recovered per section) so it catches back up
+     * 25% faster on each subsequent section (max 6 min recovered per section) so it catches back up
      * toward its scheduled arrival times. Never runs before scheduled time due to recovery alone.
      */
     const applyDelayRecovery = (rs: RunStop[], fromIdx: number): RunStop[] => {
@@ -231,7 +231,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         const currentDelayMs = cur.expArr - recoveredMs - cur.schArr;
         if (currentDelayMs <= 0) continue;
         const secMs = Math.max(0, cur.schArr - prev.schDep);
-        const maxRecover = Math.min(240_000, Math.round(secMs * 0.2));
+        const maxRecover = Math.min(360_000, Math.round(secMs * 0.25));
         const gain = Math.min(currentDelayMs, maxRecover);
         recoveredMs += gain;
         cur.expArr = cur.expArr - recoveredMs;
@@ -293,11 +293,14 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     }
 
     // Top-level delay reflects only what has ALREADY happened at the current/last station —
-    // never inflate current delay with future planned holds the train hasn't reached yet.
+    // never inflate current delay with future planned holds or unreached demo delays.
     const lateAt = (x: RunStop | undefined) => (x ? Math.round(((x.expArr ?? x.expDep ?? 0) - (x.schArr ?? x.schDep ?? 0)) / 60_000) : 0);
-    if (runs && !cancelled && state.phase !== "COMPLETED" && state.lastIndex >= 0) {
-      const currentLate = lateAt(runStops[state.lastIndex]);
-      if (currentLate !== 0 || delayMinutes === 0) delayMinutes = currentLate;
+    if (runs && !cancelled && state.phase !== "COMPLETED") {
+      if (state.lastIndex >= 0 && state.lastIndex >= delayFromIndex) {
+        delayMinutes = lateAt(runStops[state.lastIndex]);
+      } else if (state.lastIndex < delayFromIndex) {
+        delayMinutes = 0;
+      }
     }
 
     let liveStatus: TrainLiveRunStatus = "NOT_STARTED";
