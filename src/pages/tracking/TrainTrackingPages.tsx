@@ -438,7 +438,7 @@ export function TrainTrackingDetailPage() {
         </div>
 
         <div className="mt-4">
-          <DayStrip value={journeyDate} liveDate={status.liveRunDate ?? (status.status !== "NOT_STARTED" && status.status !== "COMPLETED" ? status.journeyDate : null)} onPick={(d) => navigate(`/tracking/trains/${encodeURIComponent(trainNumber)}/${d}`)} />
+          <DayStrip value={journeyDate} liveDate={status.liveRunDate ?? (["ON_TIME", "RUNNING_LATE", "HALTED", "REACHED_STATION"].includes(status.status) ? status.journeyDate : null)} onPick={(d) => navigate(`/tracking/trains/${encodeURIComponent(trainNumber)}/${d}`)} />
         </div>
 
         {status.liveRunDate && (

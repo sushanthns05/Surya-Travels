@@ -167,7 +167,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         delayUpdates: [],
         dataMode: "UNAVAILABLE",
         provider: this.id,
-        providerMessage: "Train not found in catalogue. Configure an authorized railway API provider for all Indian Railways trains.",
+        providerMessage: `Train ${trainNumber} is not in the Surya Travels timetable. Please check the train number.`,
         lastUpdatedAt: now,
         stale: false,
         stops: [],
