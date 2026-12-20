@@ -21,6 +21,22 @@ export interface TrainSearchSuggestion {
   dataMode: DataMode;
 }
 
+export interface TrainLineStop {
+  where: "SIGNAL" | "LOOP";
+  km: number;
+  sectionKm: number;
+  code: string | null;
+  name: string | null;
+  minutes: number;
+  ms: number;
+  kind: string;
+  label: string;
+  otherNumber: string;
+  otherName: string;
+  from: number;
+  until: number;
+}
+
 export interface TrainStationStatus {
   code: string;
   name: string;
@@ -38,6 +54,8 @@ export interface TrainStationStatus {
   haltMinutes: number | null;
   /** Line control: this train waits here for another train before going on. */
   hold?: { minutes: number; kind: string; label: string; toCode: string; otherNumber: string; otherName: string } | null;
+  /** Line control: a stop out on the line between this station and the next (at a signal, or in a halt's passing loop). */
+  lineStop?: TrainLineStop | null;
   /** Line control: trains that wait here for this one (it crosses or overtakes them here). */
   passes?: { kind: string; at: number; otherNumber: string; otherName: string }[];
   /** Halts (substations) between this stop and the next that the train runs through without stopping. */

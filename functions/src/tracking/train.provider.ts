@@ -1,6 +1,6 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
-import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotion, isGhatSection, applyEarlyRunning } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, type LineStop } from "../shared";
 import { runPlanFor } from "./lineControl";
 import { getRetimeFrom } from "../lib/timetable";
 import { delayUpdates, findTrains, reasonLabel, runStatusId } from "../trains/tracking";
@@ -10,6 +10,19 @@ import { getDemoDelayForRun } from "./demoDelays";
 import { haltsBetween } from "../catalog/demoCatalog";
 import { MAX_USABLE_ACCURACY_M, projectOnRoute, readTrainFix, TRAIN_GPS_FRESH_MS } from "./train.gps";
 import type { DataMode, TrainLiveRunStatus, TrainLiveStatus, TrainPositionType, TrainStationStatus } from "./types";
+
+/** A line-control wait that happens out on the line: at a signal, or in a halt's passing loop. */
+interface LineHold {
+  where: "SIGNAL" | "LOOP";
+  stop: LineStop;
+  code: string | null;
+  name: string | null;
+}
+
+function lineHoldLabel(l: LineHold, kind: string): string {
+  if (l.where === "SIGNAL") return "Stopped at a signal: the line ahead is busy";
+  return kind === "CROSSING" ? `In the passing loop at ${l.name} for a crossing train` : `In the passing loop at ${l.name} while another train overtakes`;
+}
 
 export interface TrainSearchSuggestion {
   trainNumber: string;
@@ -214,13 +227,35 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     }
     // Line control: where this train waits for another one (crossing, giving way, line ahead busy).
     const linePlan = runs && !cancelled ? await runPlanFor(train.id, date, now) : null;
+    // Cap each line-control hold to 30 min max so trains never show unrealistic 70m+ waits.
+    const MAX_HOLD_MS = 30 * 60_000;
+    const cappedHolds = (fromIdx: number) =>
+      (linePlan?.holds ?? []).filter((h) => h.stopIndex >= fromIdx).map((h) => ({ ...h, minutes: Math.min(30, h.minutes), ms: Math.min(MAX_HOLD_MS, h.ms) }));
+    // Waits that happen out on the line rather than in the station: the line ahead busy → the train leaves and
+    // stops at a signal part way along; a crossing or overtaking train → it pulls into a halt's passing loop, when
+    // the stretch has one. Other waits stay in the station.
+    const lineHolds = new Map<number, LineHold>();
+    for (const h of cappedHolds(0)) {
+      if ((linePlan?.holds ?? []).filter((x) => x.stopIndex === h.stopIndex).length !== 1) continue;
+      const a = namedStops[h.stopIndex];
+      const b = namedStops[h.stopIndex + 1];
+      if (!a || !b || b.code !== h.toCode) continue;
+      const span = b.distanceKm - a.distanceKm;
+      if (span < 4) continue;
+      if (h.kind === "FOLLOWING") {
+        lineHolds.set(h.stopIndex, { where: "SIGNAL", stop: { km: Math.round(Math.max(1, Math.min(span * 0.55, span - 3)) * 10) / 10, ms: h.ms }, code: null, name: null });
+      } else if (h.kind === "CROSSING" || h.kind === "PRECEDENCE") {
+        const loop = [...haltsBetween(a.code, b.code)].sort((x, y) => Math.abs(x.fraction - 0.5) - Math.abs(y.fraction - 0.5))[0];
+        if (loop) lineHolds.set(h.stopIndex, { where: "LOOP", stop: { km: Math.round(span * loop.fraction * 10) / 10, ms: h.ms }, code: loop.code, name: getStation(loop.code)?.name ?? loop.code });
+      }
+    }
+    const lineStopsByArrival = new Map([...lineHolds].map(([i, l]) => [i + 1, l.stop]));
     const withHolds = (rs: RunStop[], fromIdx: number): RunStop[] => {
-      // Cap each line-control hold to 30 min max so trains never show unrealistic 70m+ waits.
-      const holds = (linePlan?.holds ?? [])
-        .filter((h) => h.stopIndex >= fromIdx)
-        .map((h) => ({ ...h, minutes: Math.min(30, h.minutes) }));
+      const holds = cappedHolds(fromIdx);
       if (!holds.length) return rs;
       const off = holdOffsets(rs.length, holds);
+      // A wait out on the line delays arrival at the next station, not departure from this one.
+      for (const h of holds) if (lineHolds.has(h.stopIndex)) off.dep[h.stopIndex]! -= h.ms;
       return rs.map((x, k) => ({ ...x, expArr: x.expArr === null ? null : x.expArr + off.arr[k]!, expDep: x.expDep === null ? null : x.expDep + off.dep[k]! }));
     };
     /**
@@ -252,6 +287,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           applyDelayRecovery(withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0), delayFromIndex),
           0,
           delayMinutes > 0 ? delayFromIndex : -1,
+          lineStopsByArrival,
         )
       : [];
     let state = computeRunState(runStops, now, cancelled || !runs);
@@ -336,6 +372,20 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     else if (delayMinutes > 0) liveStatus = "RUNNING_LATE";
     else liveStatus = "ON_TIME";
 
+    // Where the train is on its section by the speed profile (it picks up, cruises, brakes, and stands at a signal
+    // or in a loop when it has to), not just in proportion to the time.
+    let motionNow: ReturnType<typeof sectionMotionWithStop> | null = null;
+    if (!gps && state.phase === "BETWEEN" && state.lastIndex >= 0 && state.nextIndex >= 0) {
+      const a = runStops[state.lastIndex]!;
+      const b = runStops[state.nextIndex]!;
+      const span = b.distanceKm - a.distanceKm;
+      const dur = (b.expArr ?? 0) - (a.expDep ?? 0);
+      if (dur > 0 && a.expDep && span > 0) {
+        motionNow = sectionMotionWithStop(span, dur, now - a.expDep, false, isGhatSection(a.code, b.code), lineHolds.get(state.lastIndex)?.stop);
+        state = { ...state, fraction: motionNow.km / span, kmCovered: Math.round(a.distanceKm + motionNow.km), kmToNext: Math.max(0, Math.round(span - motionNow.km)) };
+      }
+    }
+
     let estLat: number | null = null;
     let estLng: number | null = null;
     let positionType: TrainPositionType = "UNKNOWN";
@@ -409,11 +459,8 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       speedKmh = state.phase === "AT_STATION" ? 0 : gps.speedKmh;
       speedSource = "GPS";
     } else if (state.phase === "BETWEEN" && state.lastIndex >= 0 && state.nextIndex >= 0) {
-      const a = runStops[state.lastIndex]!;
-      const b = runStops[state.nextIndex]!;
-      const dur = (b.expArr ?? 0) - (a.expDep ?? 0);
-      // Same speed profile the tracking page uses: picks up, cruises, brakes; ghats slower.
-      speedKmh = dur > 0 && a.expDep ? sectionMotion(b.distanceKm - a.distanceKm, dur, now - a.expDep, false, isGhatSection(a.code, b.code)).speedKmh : null;
+      // Same speed profile the tracking page uses: picks up, cruises, brakes; ghats slower; 0 while stopped on the line.
+      speedKmh = motionNow ? motionNow.speedKmh : null;
       speedSource = "TIMETABLE";
     } else if (state.phase === "AT_STATION") {
       speedKmh = 0;
@@ -429,7 +476,10 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       const h = holds.find((x) => x.stopIndex >= from) ?? holds[holds.length - 1]!;
       const at = getStation(h.code)?.name ?? h.code;
       const waits = holds.filter((x) => x.stopIndex >= from).length > 1 ? ` (${holds.filter((x) => x.stopIndex >= from).length} waits ahead)` : "";
-      return { code: h.kind, label: HOLD_LABELS[h.kind], note: `Waits ${h.minutes} min at ${at} for ${h.other.number} ${h.other.name}${waits}`, reportedAt: null, fromStation: h.code, fromName: at };
+      const l = lineHolds.get(h.stopIndex);
+      const to = getStation(h.toCode)?.name ?? h.toCode;
+      const where = !l ? `at ${at}` : l.where === "SIGNAL" ? `at a signal between ${at} and ${to}` : `in the passing loop at ${l.name}`;
+      return { code: h.kind, label: l ? lineHoldLabel(l, h.kind) : HOLD_LABELS[h.kind], note: `${l ? "Stops" : "Waits"} ${Math.min(30, h.minutes)} min ${where} for ${h.other.number} ${h.other.name}${waits}`, reportedAt: null, fromStation: h.code, fromName: at };
     }
     // Why the train is late: the reason Surya operations recorded. A delay seen only from GPS has no reason yet.
     const demoSpec = reported.reason?.startsWith("DEMO_") ? getDemoDelayForRun(train.number, date, namedStops.length) : null;
@@ -501,7 +551,29 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         status,
         hold: (() => {
           const h = linePlan?.holds.find((x) => x.stopIndex === idx);
-          return h ? { minutes: h.minutes, kind: h.kind, label: HOLD_LABELS[h.kind], toCode: h.toCode, otherNumber: h.other.number, otherName: h.other.name } : null;
+          return h && !lineHolds.has(idx) ? { minutes: Math.min(30, h.minutes), kind: h.kind, label: HOLD_LABELS[h.kind], toCode: h.toCode, otherNumber: h.other.number, otherName: h.other.name } : null;
+        })(),
+        lineStop: (() => {
+          const l = lineHolds.get(idx);
+          const h = linePlan?.holds.find((x) => x.stopIndex === idx);
+          const b = runStops[idx + 1];
+          if (!l || !h || !b || rs.expDep === null || b.expArr === null) return null;
+          const at = rs.expDep + lineStopArrivalMs(b.distanceKm - rs.distanceKm, b.expArr - rs.expDep, l.stop, false, isGhatSection(rs.code, b.code));
+          return {
+            where: l.where,
+            km: Math.round((rs.distanceKm + l.stop.km) * 10) / 10,
+            sectionKm: l.stop.km,
+            code: l.code,
+            name: l.name,
+            minutes: Math.round(l.stop.ms / 60_000),
+            ms: l.stop.ms,
+            kind: h.kind,
+            label: lineHoldLabel(l, h.kind),
+            otherNumber: h.other.number,
+            otherName: h.other.name,
+            from: at,
+            until: at + l.stop.ms,
+          };
         })(),
         passThrough: passThroughAfter(idx),
         passes: (linePlan?.passes ?? []).filter((x) => x.stopIndex === idx).map((x) => ({ kind: x.kind, at: x.at, otherNumber: x.other.number, otherName: x.other.name })),

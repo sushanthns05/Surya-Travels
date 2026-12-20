@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
 import { formatLeft, useNow } from "@/components/booking/TatkalCountdown";
-import { ghatRangeKm, isGhatSection, sectionMotion, type SectionPhase } from "@shared";
+import { ghatRangeKm, isGhatSection, sectionMotionWithStop, type SectionPhase } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
@@ -17,6 +17,7 @@ import {
   trackingApi,
   type TrainLiveStatus,
   type TrainStationStatus,
+  type TrainLineStop,
   type TrainSearchSuggestion,
 } from "@/services/tracking";
 
@@ -42,6 +43,8 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
       departsAt: null as number | null,
       phase: null as SectionPhase | null,
       ghat: false,
+      /** Standing out on the line (signal or passing loop): which stop, and when it moves off. */
+      lineStop: null as TrainLineStop | null,
       fromIndex: ci,
       nextIndex: serverNext >= 0 ? serverNext : ci >= 0 && ci + 1 < stops.length ? ci + 1 : -1,
     };
@@ -86,12 +89,14 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
       if (now < arr) {
         if (!hasCoords(i) || !hasCoords(i + 1)) return base;
         const span = stops[i + 1]!.distanceKm - stops[i]!.distanceKm;
-        const m = sectionMotion(span, arr - dep, now - dep, (status.delayMinutes ?? 0) > 0, isGhatSection(stops[i]!.code, stops[i + 1]!.code));
+        const ls = stops[i]!.lineStop ?? null;
+        const m = sectionMotionWithStop(span, arr - dep, now - dep, !ls && (status.delayMinutes ?? 0) > 0, isGhatSection(stops[i]!.code, stops[i + 1]!.code), ls ? { km: ls.sectionKm, ms: ls.ms } : null);
         const km = stops[i]!.distanceKm + m.km;
         // "Ghat section" only while the train is on the ghat part of this section.
         const range = ghatRangeKm(stops[i]!.code, stops[i + 1]!.code, span);
         const onGhat = range !== null && m.km >= range[0] && m.km <= range[1];
-        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: null, phase: m.phase, ghat: onGhat, fromIndex: i, nextIndex: i + 1 };
+        const stopped = m.phase === "STOPPED" && ls ? ls : null;
+        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: stopped ? stopped.until : null, phase: m.phase, ghat: onGhat, lineStop: stopped, fromIndex: i, nextIndex: i + 1 };
       }
     }
     return base;
@@ -622,9 +627,14 @@ export function TrainTrackingDetailPage() {
                     />
                   </div>
                   {onThisStretch && livePos ? (
-                    <LiveStretch from={s} next={status.stops[idx + 1]!} km={livePos.km} speed={livePos.speed} halts={halts} />
+                    <LiveStretch from={s} next={status.stops[idx + 1]!} km={livePos.km} speed={livePos.speed} halts={halts} lineStop={s.lineStop ?? null} stoppedNow={Boolean(livePos.lineStop)} />
                   ) : (
-                    halts.map((h) => <PassThroughRow key={h.code} halt={h} passed={haltPassed(h)} />)
+                    <>
+                      {[...halts.filter((h) => !(s.lineStop?.where === "LOOP" && s.lineStop.code === h.code)).map((h) => ({ km: h.distanceKm, el: <PassThroughRow key={h.code} halt={h} passed={haltPassed(h)} /> })),
+                        ...(s.lineStop ? [{ km: s.lineStop.km, el: <LineStopRow key="line-stop" stop={s.lineStop} passed={Boolean(livePos && livePos.fromIndex > idx) || now >= s.lineStop.until} /> }] : [])]
+                        .sort((p, q) => p.km - q.km)
+                        .map((x) => x.el)}
+                    </>
                   )}
                 </div>
               );
@@ -728,8 +738,14 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
         <Gauge className="size-8 shrink-0 text-amber-400" />
         <div>
           <p className="text-[11px] uppercase tracking-wide text-white/70">{status.speedSource === "GPS" ? "Live speed" : "Estimated speed (timetable)"}</p>
-          <p className="text-2xl font-bold tabular-nums leading-tight">{halted ? "Halted" : speed !== null && speed !== undefined ? `${speed} km/h` : "—"}</p>
-          {!halted && live?.phase && (
+          <p className="text-2xl font-bold tabular-nums leading-tight">{halted ? "Halted" : live?.lineStop ? "Stopped" : speed !== null && speed !== undefined ? `${speed} km/h` : "—"}</p>
+          {live?.lineStop && (
+            <p className="text-[11px] text-white/80">
+              {live.lineStop.where === "SIGNAL" ? "At a signal" : `In the loop at ${live.lineStop.name}`}
+              {live.departsAt ? <> · moves off in <b className="tabular-nums text-white">{formatLeft(live.departsAt - now)}</b></> : null}
+            </p>
+          )}
+          {!halted && !live?.lineStop && live?.phase && (
             <p className="text-[11px] text-white/80">
               {live.phase === "ACCELERATING" ? "▲ Picking up speed" : live.phase === "BRAKING" ? `▼ Slowing for ${nx?.name ?? "the next stop"}` : live.ghat ? "Ghat section · slow running" : "Cruising"}
             </p>
@@ -772,6 +788,48 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
 /** The moving train between two stops in the timeline. */
 
 /** A halt (substation) the train runs through without stopping: only Surya Local trains stop there. */
+/** A stop out on the line between two stations: at a signal (line ahead busy) or in a halt's passing loop. */
+function LineStopRow({ stop, passed }: { stop: TrainLineStop; passed: boolean }) {
+  const rail = passed ? "bg-emerald-400" : "bg-slate-200";
+  return (
+    <div className="flex" title={stop.label}>
+      <div className="w-[78px] shrink-0 whitespace-nowrap pr-2 pt-1 text-right">
+        <p className="text-[11px] tabular-nums text-rose-700">{formatTimeIST(stop.from)}</p>
+        <p className="text-[10px] tabular-nums text-slate-400">to {formatTimeIST(stop.until)}</p>
+      </div>
+      <div className="flex w-6 shrink-0 flex-col items-center">
+        <span className={`h-1.5 w-0.5 ${rail}`} />
+        <LineStopIcon stop={stop} passed={passed} />
+        <span className={`w-0.5 flex-1 ${rail}`} />
+      </div>
+      <div className="min-w-0 flex-1 pb-2 pl-4">
+        <div className="flex items-center gap-2">
+          <p className={`truncate text-xs font-semibold ${passed ? "text-slate-400" : "text-rose-800"}`}>
+            {stop.where === "SIGNAL" ? "Signal stop" : `Passing loop · ${stop.name}`}
+          </p>
+          <span className="shrink-0 text-[10px] text-slate-400">{stop.km} km</span>
+          <span className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium ${passed ? "bg-slate-100 text-slate-500" : "bg-rose-50 text-rose-700 ring-1 ring-rose-200"}`}>
+            {passed ? `Waited ${stop.minutes} min` : `~${stop.minutes} min stop`}
+          </span>
+        </div>
+        <p className="mt-0.5 text-[11px] leading-4 text-slate-500">
+          {stop.where === "SIGNAL" ? "Line ahead busy" : stop.kind === "CROSSING" ? "Crossing train" : "Being overtaken"} · <strong className="text-slate-600">{stop.otherNumber}</strong> {stop.otherName}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function LineStopIcon({ stop, passed }: { stop: TrainLineStop; passed: boolean }) {
+  return stop.where === "SIGNAL" ? (
+    <span className={`grid size-3.5 shrink-0 place-items-center rounded-full ${passed ? "bg-slate-300" : "bg-rose-600 ring-2 ring-rose-200"}`} aria-hidden>
+      <span className="size-1.5 rounded-full bg-white" />
+    </span>
+  ) : (
+    <span className={`size-2.5 shrink-0 rotate-45 border-2 ${passed ? "border-slate-300 bg-white" : "border-rose-500 bg-rose-50"}`} aria-hidden />
+  );
+}
+
 function PassThroughRow({ halt, passed }: { halt: NonNullable<TrainStationStatus["passThrough"]>[number]; passed: boolean }) {
   const t = halt.expectedPass ?? halt.scheduledPass;
   const rail = passed ? "bg-emerald-400" : "bg-slate-200";
@@ -806,12 +864,16 @@ function LiveStretch({
   from,
   speed,
   halts,
+  lineStop,
+  stoppedNow,
 }: {
   next: { distanceKm: number; name: string; expectedArrival?: number | null; scheduledArrival: number | null };
   km: number | null;
   from: { distanceKm: number; name: string };
   speed: number | null;
   halts: NonNullable<TrainStationStatus["passThrough"]>;
+  lineStop: TrainLineStop | null;
+  stoppedNow: boolean;
 }) {
   const span = Math.max(0.1, next.distanceKm - from.distanceKm);
   const f = km !== null ? Math.min(1, Math.max(0, (km - from.distanceKm) / span)) : 0;
@@ -821,6 +883,8 @@ function LiveStretch({
   const PAD = 14;
   const y = (x: number) => PAD + x * (H - 2 * PAD);
   const fracOf = (h: (typeof halts)[number]) => Math.min(1, Math.max(0, (h.distanceKm - from.distanceKm) / span));
+  const stopF = lineStop ? Math.min(1, Math.max(0, lineStop.sectionKm / span)) : 0;
+  const stopPassed = lineStop !== null && !stoppedNow && f >= stopF;
   // When a halt sits right next to the train, its label moves to the far side so the two don't overlap.
   const nearest = halts.map((h) => y(fracOf(h)) - y(f)).filter((d) => Math.abs(d) < 22).sort((p, q) => Math.abs(p) - Math.abs(q))[0];
   const labelTop = nearest === undefined ? y(f) : nearest >= 0 ? Math.max(8, y(f) + nearest - 22) : Math.min(H - 8, y(f) + nearest + 22);
@@ -832,6 +896,13 @@ function LiveStretch({
             {formatTimeIST(h.expectedPass ?? h.scheduledPass)}
           </p>
         ))}
+        {lineStop && (
+          <p className="absolute right-2 -translate-y-1/2 whitespace-nowrap text-right text-[11px] tabular-nums leading-3 text-rose-700" style={{ top: y(stopF) }}>
+            {formatTimeIST(lineStop.from)}
+            <br />
+            <span className="text-[10px] text-slate-400">to {formatTimeIST(lineStop.until)}</span>
+          </p>
+        )}
       </div>
       <div className="relative w-6 shrink-0">
         <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-slate-200" />
@@ -849,17 +920,32 @@ function LiveStretch({
             />
           );
         })}
+        {lineStop && (
+          <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ top: y(stopF) }}>
+            <LineStopIcon stop={lineStop} passed={stopPassed} />
+          </span>
+        )}
         <span
-          className="absolute left-1/2 z-10 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-navy-900 text-sm shadow-lg ring-[3px] ring-amber-300 transition-[top] duration-1000 ease-linear"
+          className={`absolute left-1/2 z-10 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-navy-900 text-sm shadow-lg ring-[3px] transition-[top] duration-1000 ease-linear ${stoppedNow ? "ring-rose-400" : "ring-amber-300"}`}
           style={{ top: y(f) }}
           aria-label={`Train, ${remaining} km before ${next.name}`}
         >
-          <span className="absolute inset-0 animate-ping rounded-full bg-amber-300/40 motion-reduce:animate-none" aria-hidden />
+          {!stoppedNow && <span className="absolute inset-0 animate-ping rounded-full bg-amber-300/40 motion-reduce:animate-none" aria-hidden />}
           <span aria-hidden>🚆</span>
         </span>
       </div>
       <div className="relative min-w-0 flex-1 pl-1.5">
-        {halts.map((h) => {
+        {lineStop && !stoppedNow && (
+          <div className="absolute inset-x-0 flex -translate-y-1/2 items-center gap-2 pl-2.5" style={{ top: y(stopF) }}>
+            <p className={`truncate text-xs font-semibold ${stopPassed ? "text-slate-400" : "text-rose-800"}`}>
+              {lineStop.where === "SIGNAL" ? "Signal stop" : `Loop · ${lineStop.name}`}
+            </p>
+            <span className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium ${stopPassed ? "bg-slate-100 text-slate-500" : "bg-rose-50 text-rose-700 ring-1 ring-rose-200"}`}>
+              {stopPassed ? `Waited ${lineStop.minutes} min` : `~${lineStop.minutes} min · ${lineStop.otherNumber}`}
+            </span>
+          </div>
+        )}
+        {halts.filter((h) => !(lineStop?.where === "LOOP" && lineStop.code === h.code)).map((h) => {
           const passed = fracOf(h) <= f;
           return (
             <div key={h.code} className="absolute inset-x-0 flex -translate-y-1/2 items-center gap-2 pl-2.5" style={{ top: y(fracOf(h)) }}>
@@ -873,9 +959,15 @@ function LiveStretch({
           className="absolute inset-x-0 z-10 flex -translate-y-1/2 items-center gap-1.5 pl-2.5 transition-[top] duration-1000 ease-linear"
           style={{ top: labelTop }}
         >
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-navy-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white shadow">
-            <Gauge className="size-2.5 text-amber-400" /> {speed ?? 0} km/h
-          </span>
+          {stoppedNow && lineStop ? (
+            <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+              <Timer className="size-2.5" /> {lineStop.where === "SIGNAL" ? "Stopped at signal" : "In the loop"} · {lineStop.otherNumber}
+            </span>
+          ) : (
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-navy-900 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white shadow">
+              <Gauge className="size-2.5 text-amber-400" /> {speed ?? 0} km/h
+            </span>
+          )}
           <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium tabular-nums text-amber-900 ring-1 ring-amber-200">
             <span className="shrink-0">{remaining} km</span>
             {eta ? <span className="shrink-0 font-semibold">· {formatTimeIST(eta)}</span> : null}

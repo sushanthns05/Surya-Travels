@@ -41,6 +41,8 @@ export interface TrainStationStatus {
   haltMinutes: number | null;
   /** Line control: this train waits here for another train before going on. */
   hold?: { minutes: number; kind: string; label: string; toCode: string; otherNumber: string; otherName: string } | null;
+  /** A stop out on the line between this station and the next (at a signal, or in a halt's passing loop). */
+  lineStop?: TrainLineStop | null;
   /** Line control: trains that wait here for this one (it crosses or overtakes them here). */
   passes?: { kind: string; at: number; otherNumber: string; otherName: string }[];
   /** Halts (substations) between this stop and the next that this train runs through without stopping. */
@@ -147,3 +149,22 @@ export interface BusLiveLocation {
   driverContactAvailable: boolean;
 }
 
+
+export interface TrainLineStop {
+  where: "SIGNAL" | "LOOP";
+  /** Distance from the train's first station. */
+  km: number;
+  /** Distance from this section's first station. */
+  sectionKm: number;
+  code: string | null;
+  name: string | null;
+  minutes: number;
+  ms: number;
+  kind: string;
+  label: string;
+  otherNumber: string;
+  otherName: string;
+  /** When the train is expected to stop there, and to move off again. */
+  from: number;
+  until: number;
+}

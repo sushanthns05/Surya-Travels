@@ -158,7 +158,8 @@ export interface DelayUpdate {
   fromName: string | null;
 }
 
-export type SectionPhase = "ACCELERATING" | "CRUISING" | "BRAKING";
+/** STOPPED: standing out on the line (at a signal or in a passing loop), not at a station. */
+export type SectionPhase = "ACCELERATING" | "CRUISING" | "BRAKING" | "STOPPED";
 
 /** Normal cruising speed cap for Surya Travels trains (km/h). */
 export const NORMAL_TRAIN_SPEED_KMH = 175;
@@ -223,7 +224,7 @@ export function isGhatSection(fromCode: string, toCode: string): boolean {
  * `delayedAt` is the station where Surya operations reported a delay: the train leaves there late as reported,
  * however early it gets there.
  */
-export function applyEarlyRunning(stops: RunStop[], fromIndex = 0, delayedAt = -1): RunStop[] {
+export function applyEarlyRunning(stops: RunStop[], fromIndex = 0, delayedAt = -1, lineStops?: Map<number, LineStop>): RunStop[] {
   const out = stops.map((x) => ({ ...x }));
   for (let k = Math.max(1, fromIndex); k < out.length; k++) {
     const prev = out[k - 1]!;
@@ -232,7 +233,10 @@ export function applyEarlyRunning(stops: RunStop[], fromIndex = 0, delayedAt = -
     const span = cur.distanceKm - prev.distanceKm;
     if (span <= 0) continue;
     const late = prev.schDep !== null && prev.expDep - prev.schDep > 60_000;
-    const run = naturalRunMs(span, late, isGhatSection(prev.code, cur.code));
+    const ghat = isGhatSection(prev.code, cur.code);
+    // A stop out on the line costs its wait plus a second stop-and-start.
+    const ls = lineStops?.get(k);
+    const run = ls ? lineStopRunMs(span, ls, late, ghat) : naturalRunMs(span, late, ghat);
     const arr = prev.expDep + run;
     if (arr >= cur.expArr) continue;
     const oldArr = cur.expArr;
@@ -381,4 +385,49 @@ export function sectionMotion(
   }
   v *= stretch;
   return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.min(catchingUp ? MAX_TRAIN_SPEED_KMH : CRUISE_KMH + 3, Math.max(0, Math.round(v))), phase, ghat };
+}
+
+/**
+ * A stop out on the line between two stations: at a signal while the line ahead is busy, or in a halt's passing
+ * loop while another train crosses or overtakes. `km` is measured from the section's first station.
+ */
+export interface LineStop {
+  km: number;
+  ms: number;
+}
+
+const lineStopKm = (spanKm: number, stop: LineStop) => Math.min(Math.max(0.5, stop.km), Math.max(0.5, spanKm - 0.5));
+
+/** Line-speed time for a section with a stop on the line: two runs (each with its own pick-up and braking) and the wait. */
+export function lineStopRunMs(spanKm: number, stop: LineStop, catchingUp = false, ghat = false): number {
+  const d1 = lineStopKm(spanKm, stop);
+  return naturalRunMs(d1, catchingUp, ghat) + naturalRunMs(Math.max(0.01, spanKm - d1), catchingUp, ghat) + stop.ms;
+}
+
+/** When, after leaving the first station, the train reaches the stop on the line (ms), splitting the running time by distance and speed. */
+export function lineStopArrivalMs(spanKm: number, durationMs: number, stop: LineStop, catchingUp = false, ghat = false): number {
+  const d1 = lineStopKm(spanKm, stop);
+  const n1 = naturalRunMs(d1, catchingUp, ghat);
+  const n2 = naturalRunMs(Math.max(0.01, spanKm - d1), catchingUp, ghat);
+  const run = Math.max(1, durationMs - stop.ms);
+  return Math.round((run * n1) / (n1 + n2));
+}
+
+/** sectionMotion for a section with a stop on the line: runs to the stop, stands there, then picks up again. */
+export function sectionMotionWithStop(
+  spanKm: number,
+  durationMs: number,
+  elapsedMs: number,
+  catchingUp = false,
+  ghat = false,
+  stop?: LineStop | null,
+): { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean } {
+  if (!stop || stop.ms <= 0 || spanKm < 1.5) return sectionMotion(spanKm, durationMs, elapsedMs, catchingUp, ghat);
+  const d1 = lineStopKm(spanKm, stop);
+  const r1 = lineStopArrivalMs(spanKm, durationMs, stop, catchingUp, ghat);
+  const r2 = Math.max(1, durationMs - stop.ms - r1);
+  if (elapsedMs < r1) return sectionMotion(d1, r1, elapsedMs, catchingUp, ghat);
+  if (elapsedMs < r1 + stop.ms) return { km: d1, speedKmh: 0, phase: "STOPPED", ghat };
+  const m = sectionMotion(spanKm - d1, r2, elapsedMs - r1 - stop.ms, catchingUp, ghat);
+  return { ...m, km: d1 + m.km };
 }

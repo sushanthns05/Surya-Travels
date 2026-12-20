@@ -988,3 +988,43 @@ describe("Faster Express timetable", () => {
     expect(s3.results.find((r) => r.trainId === t.trainId)!.arrival).toBe(t.arrival);
   });
 });
+
+describe("Stops out on the line", () => {
+  it("a train held because the line ahead is busy stops at a signal between stations, not in the station", async () => {
+    Object.assign(process.env, { TRAIN_TRACKING_PROVIDER: "timetable", ALLOW_TIMETABLE_ESTIMATES: "true" });
+    const { refreshLinePlan } = await import("../tracking/lineControl");
+    const { getTrainTrackingProvider, forgetTrainStatus } = await import("../tracking/train.provider");
+    const day = addDays(todayIST(), 1);
+    const plan = await refreshLinePlan();
+    const trains = (await db().collection("trains").get()).docs.map((d) => ({ id: d.id, ...(d.data() as { number: string; stops: { code: string; distanceKm: number }[] }) }));
+    const byId = new Map(trains.map((t) => [t.id, t]));
+    // A FOLLOWING wait on a stretch of 4 km or more, alone at its station.
+    let found: { number: string; stopIndex: number; minutes: number } | null = null;
+    for (const [key, run] of plan.runs) {
+      if (!key.endsWith(`_${day}`)) continue;
+      const t = byId.get(key.slice(0, -day.length - 1));
+      for (const h of run.holds) {
+        const a = t?.stops[h.stopIndex];
+        const b = t?.stops[h.stopIndex + 1];
+        if (h.kind === "FOLLOWING" && a && b && b.distanceKm - a.distanceKm >= 4 && run.holds.filter((x) => x.stopIndex === h.stopIndex).length === 1) {
+          found = { number: t!.number, stopIndex: h.stopIndex, minutes: Math.min(30, h.minutes) };
+          break;
+        }
+      }
+      if (found) break;
+    }
+    expect(found).toBeTruthy();
+    forgetTrainStatus(found!.number);
+    const live = await getTrainTrackingProvider().getLiveStatus(found!.number, day, Date.now());
+    const st = live.stops[found!.stopIndex]!;
+    expect(st.hold).toBeNull();
+    expect(st.lineStop).toMatchObject({ where: "SIGNAL", minutes: found!.minutes });
+    const next = live.stops[found!.stopIndex + 1]!;
+    expect(st.lineStop!.km).toBeGreaterThan(st.distanceKm);
+    expect(st.lineStop!.km).toBeLessThan(next.distanceKm);
+    // It leaves the station when it is due to, stands at the signal, and reaches the next station after the wait.
+    expect(st.lineStop!.from).toBeGreaterThan(st.expectedDeparture!);
+    expect(st.lineStop!.until - st.lineStop!.from).toBe(st.lineStop!.ms);
+    expect(next.expectedArrival!).toBeGreaterThan(st.lineStop!.until);
+  });
+});
