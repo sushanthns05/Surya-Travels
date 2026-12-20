@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { indianMobile, sendEmail, sendSms, setDeliveryFetch } from "../notifications/delivery";
+import { sendEmail, setDeliveryFetch } from "../notifications/delivery";
 
 const calls: { url: string; headers: Record<string, string>; body: string }[] = [];
 const fake = (ok = true) =>
@@ -40,29 +40,5 @@ describe("email delivery", () => {
     expect(r.status).toBe("FAILED");
     expect(r.error).toContain("401");
     expect(JSON.parse(calls[0]!.body)).toMatchObject({ from: "tickets@example.com", attachments: [{ filename: "t.pdf", content: "JVBERi0=" }] });
-  });
-});
-
-describe("SMS delivery", () => {
-  it("normalises Indian mobile numbers", () => {
-    expect(indianMobile("+91 98765 43210")).toBe("9876543210");
-    expect(indianMobile("09876543210")).toBe("9876543210");
-    expect(indianMobile("12345")).toBeNull();
-  });
-
-  it("uses DLT templates with MSG91 and skips kinds without a template", async () => {
-    fake();
-    Object.assign(process.env, { SMS_PROVIDER: "msg91", MSG91_AUTH_KEY: "m", SMS_TEMPLATE_BOOKING: "tpl-1" });
-    expect(await sendSms("9876543210", "BOOKING", ["STT-1", "93701 SBC-KAWR"], "text")).toEqual({ status: "SENT" });
-    expect(JSON.parse(calls[0]!.body)).toEqual({ template_id: "tpl-1", short_url: "0", recipients: [{ mobiles: "919876543210", var1: "STT-1", var2: "93701 SBC-KAWR" }] });
-    expect(await sendSms("9876543210", "CHART", ["STT-1"], "text")).toEqual({ status: "DISABLED" });
-  });
-
-  it("sends the full text with Twilio", async () => {
-    fake();
-    Object.assign(process.env, { SMS_PROVIDER: "twilio", TWILIO_ACCOUNT_SID: "AC1", TWILIO_AUTH_TOKEN: "tok", TWILIO_FROM: "+15550001111" });
-    expect(await sendSms("9876543210", "CHART", [], "Chart prepared")).toEqual({ status: "SENT" });
-    expect(calls[0]!.url).toContain("/Accounts/AC1/Messages.json");
-    expect(new URLSearchParams(calls[0]!.body).get("To")).toBe("+919876543210");
   });
 });

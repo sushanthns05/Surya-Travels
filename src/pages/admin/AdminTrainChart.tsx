@@ -401,7 +401,7 @@ function BlockBerths({ trainId, classCode, startDate, current, onClose, onSaved 
   );
 }
 
-interface DeliverySetup { email: { provider: string; from: string } | null; sms: { provider: string } | null; chartEmailTo: string[] }
+interface DeliverySetup { email: { provider: string; from: string } | null; chartEmailTo: string[] }
 
 /** Sends the reservation chart (PDF + CSV) to operations now, and optionally each passenger's ticket or final status. */
 function EmailChart({ trainId, startDate, onClose, onSent }: { trainId: string; startDate: string; onClose: () => void; onSent: (msg: string) => void }) {
@@ -450,7 +450,7 @@ function EmailChart({ trainId, startDate, onClose, onSent }: { trainId: string; 
       <div className="space-y-3 text-sm">
         <p className="text-muted">The chart is emailed automatically 4 hours before departure. Use this to send it again, or before then (it shows the status at this moment).</p>
         {setup && !setup.email && <Alert kind="warning">Email is not set up on the server yet: set EMAIL_PROVIDER, EMAIL_FROM and the provider key on Render.</Alert>}
-        {setup?.email && <p className="text-xs text-muted">Sending from {setup.email.from} via {setup.email.provider}{setup.sms ? `; SMS via ${setup.sms.provider}` : "; SMS not set up"}.</p>}
+        {setup?.email && <p className="text-xs text-muted">Sending from {setup.email.from} via {setup.email.provider}.</p>}
         <TextInput label="Send the chart (PDF + CSV) to" placeholder="ops@example.com, station@example.com" value={to} onChange={(e) => setTo(e.target.value)} />
         <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-1" checked={passengers} onChange={(e) => setPassengers(e.target.checked)} />

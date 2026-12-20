@@ -214,11 +214,12 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
   );
 }
 
-type Delivery = { email: string; sms: string; error: string | null; at?: number };
-const DELIVERY_TEXT: Record<string, string> = { SENT: "sent", DISABLED: "not set up", FAILED: "failed" };
-export const deliveryText = (r: Delivery) => `Email ${DELIVERY_TEXT[r.email] ?? r.email}, SMS ${DELIVERY_TEXT[r.sms] ?? r.sms}${r.error ? ` (${r.error})` : ""}`;
+type Delivery = { email: string; error: string | null; at?: number; attempts?: number };
+const DELIVERY_TEXT: Record<string, string> = { SENT: "sent", DISABLED: "not sent: email is not set up yet (it will go automatically once it is)", FAILED: "failed" };
+export const deliveryText = (r: Delivery) =>
+  `Email ${DELIVERY_TEXT[r.email] ?? r.email}${r.error ? ` (${r.error})` : ""}${r.email === "FAILED" && (r.attempts ?? 0) < 8 ? ". Retrying automatically" : ""}`;
 
-/** Shows what was emailed/texted for a booking and lets any admin send the ticket or chart status again. */
+/** Shows what was emailed for a booking and lets any admin send the ticket or chart status again. */
 function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: boolean) => void | Promise<void> }) {
   const [busy, setBusy] = useState<"ticket" | "chart" | null>(null);
   const delivery = (b as Booking & { delivery?: Record<string, Delivery> }).delivery ?? {};
@@ -238,7 +239,8 @@ function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: b
   const labels: Record<string, string> = { ticket: "Ticket", chart: "Chart status", notConfirmed: "Not confirmed" };
   return (
     <div className="rounded-lg border border-line p-3 text-sm">
-      <h3 className="font-semibold">Emails and SMS</h3>
+      <h3 className="font-semibold">Emails</h3>
+      <p className="mt-0.5 text-xs text-muted">The ticket email goes automatically when the booking is confirmed, and the chart email 4 hours before departure. Use these buttons only to send again.</p>
       {Object.keys(delivery).length ? (
         <ul className="mt-1 space-y-0.5 text-xs text-muted">
           {Object.entries(delivery).map(([k, r]) => (
@@ -250,8 +252,8 @@ function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: b
       )}
       {b.status === "CONFIRMED" && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" loading={busy === "ticket"} onClick={() => send("ticket")}>Send ticket email + SMS</Button>
-          {b.mode === "train" && <Button size="sm" variant="outline" loading={busy === "chart"} disabled={!b.chartPrepared} title={b.chartPrepared ? undefined : "Available once the chart is prepared (4 hours before departure)"} onClick={() => send("chart")}>Send chart status</Button>}
+          <Button size="sm" variant="outline" loading={busy === "ticket"} onClick={() => send("ticket")}>Send ticket email</Button>
+          {b.mode === "train" && <Button size="sm" variant="outline" loading={busy === "chart"} disabled={!b.chartPrepared} title={b.chartPrepared ? undefined : "Available once the chart is prepared (4 hours before departure)"} onClick={() => send("chart")}>Send chart email</Button>}
         </div>
       )}
     </div>

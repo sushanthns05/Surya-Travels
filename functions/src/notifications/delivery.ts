@@ -1,5 +1,5 @@
 /**
- * Email and SMS delivery through the provider chosen in the server environment. Nothing is sent (and nothing
+ * Email delivery through the provider chosen in the server environment. Nothing is sent (and nothing
  * claims to be sent) unless a provider is configured; every attempt reports SENT, DISABLED or FAILED.
  *
  * Email (EMAIL_PROVIDER):
@@ -9,11 +9,6 @@
  *   EMAIL_FROM      "Surya Travels <tickets@your-domain>" (must be a sender verified with the provider)
  *   EMAIL_REPLY_TO  optional
  *
- * SMS (SMS_PROVIDER). Indian numbers need DLT-registered templates (TRAI); set the template ids below.
- *   msg91     MSG91_AUTH_KEY, SMS_TEMPLATE_BOOKING, SMS_TEMPLATE_CHART, SMS_TEMPLATE_NOT_CONFIRMED (flow ids;
- *             variables ##var1##, ##var2##, …)
- *   fast2sms  FAST2SMS_API_KEY, SMS_SENDER_ID, SMS_TEMPLATE_* (DLT message ids; variables {#var#} in order)
- *   twilio    TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM (full text is sent)
  */
 import { logger } from "firebase-functions";
 
@@ -104,59 +99,10 @@ export async function sendEmail(m: Email): Promise<{ status: DeliveryStatus; err
     }
     return { status: "SENT" };
   } catch (e) {
-    const error = (e as Error).message;
+    let error = (e as Error).message;
+    if (provider === "brevo" && /\b40[13]\b/.test(error))
+      error += " - Brevo refused the key: use an API key (starts xkeysib-, not an SMTP key), make sure transactional email is activated on the Brevo account, and turn off IP blocking under Security → Authorized IPs";
     logger.warn("Email delivery failed", { provider, subject: m.subject, err: error });
-    return { status: "FAILED", error };
-  }
-}
-
-export type SmsKind = "BOOKING" | "CHART" | "NOT_CONFIRMED";
-const TEMPLATE_ENV: Record<SmsKind, string> = { BOOKING: "SMS_TEMPLATE_BOOKING", CHART: "SMS_TEMPLATE_CHART", NOT_CONFIRMED: "SMS_TEMPLATE_NOT_CONFIRMED" };
-
-/** Indian 10-digit mobile → digits with country code (91XXXXXXXXXX), or null. */
-export function indianMobile(phone: string): string | null {
-  const d = phone.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "");
-  return /^[6-9]\d{9}$/.test(d) ? d : null;
-}
-
-/** `vars` fill the DLT template in order; `text` is the full message (used where the provider takes free text). */
-export async function sendSms(phone: string, kind: SmsKind, vars: string[], text: string): Promise<{ status: DeliveryStatus; error?: string }> {
-  const provider = env("SMS_PROVIDER").toLowerCase();
-  if (!provider || provider === "none") return { status: "DISABLED" };
-  const mobile = indianMobile(phone);
-  if (!mobile) return { status: "FAILED", error: "Not an Indian mobile number" };
-  const template = env(TEMPLATE_ENV[kind]);
-  const clean = vars.map((v) => v.replace(/[|#{}]/g, " ").slice(0, 30));
-  try {
-    if (provider === "msg91") {
-      if (!template) return { status: "DISABLED" };
-      await post(
-        "https://control.msg91.com/api/v5/flow",
-        { authkey: env("MSG91_AUTH_KEY"), "content-type": "application/json", accept: "application/json" },
-        JSON.stringify({ template_id: template, short_url: "0", recipients: [{ mobiles: `91${mobile}`, ...Object.fromEntries(clean.map((v, i) => [`var${i + 1}`, v])) }] }),
-      );
-    } else if (provider === "fast2sms") {
-      if (!template) return { status: "DISABLED" };
-      await post(
-        "https://www.fast2sms.com/dev/bulkV2",
-        { authorization: env("FAST2SMS_API_KEY"), "content-type": "application/json" },
-        JSON.stringify({ route: "dlt", sender_id: env("SMS_SENDER_ID"), message: template, variables_values: clean.join("|"), flash: 0, numbers: mobile }),
-      );
-    } else if (provider === "twilio") {
-      const sid = env("TWILIO_ACCOUNT_SID");
-      const body = new URLSearchParams({ To: `+91${mobile}`, From: env("TWILIO_FROM"), Body: text }).toString();
-      await post(
-        `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
-        { authorization: `Basic ${Buffer.from(`${sid}:${env("TWILIO_AUTH_TOKEN")}`).toString("base64")}`, "content-type": "application/x-www-form-urlencoded" },
-        body,
-      );
-    } else {
-      return { status: "FAILED", error: `Unknown SMS_PROVIDER "${provider}"` };
-    }
-    return { status: "SENT" };
-  } catch (e) {
-    const error = (e as Error).message;
-    logger.warn("SMS delivery failed", { provider, kind, err: error });
     return { status: "FAILED", error };
   }
 }

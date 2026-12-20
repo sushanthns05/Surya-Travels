@@ -1,5 +1,5 @@
 /**
- * Customer and operations messages for a booking: ticket confirmation (email with the e-ticket PDF, and SMS),
+ * Customer and operations messages for a booking: ticket confirmation (email with the e-ticket PDF),
  * chart prepared (final status 4 hours before departure, with the updated ticket), tickets not confirmed at
  * chart time, and the full reservation chart for operations staff.
  */
@@ -11,7 +11,7 @@ import { db } from "../lib/firebase";
 import { formatDateIST, formatINR } from "../shared";
 import { SURYA_CONTACT } from "../shared/defaultContent";
 import { buildChartPdf, buildTicketPdf, verificationUrl, type ChartPdfRow, type TicketPdfBooking } from "../shared/ticketPdf";
-import { sendEmail, sendSms, type DeliveryStatus } from "./delivery";
+import { sendEmail, type DeliveryStatus } from "./delivery";
 
 const SITE = "https://suryatravels.web.app";
 const libs = { jsPDF: jsPDF as never, QR: QR as never };
@@ -75,22 +75,25 @@ async function load(bookingId: string): Promise<BookingData | null> {
 
 export interface DeliveryResult {
   email: DeliveryStatus;
-  sms: DeliveryStatus;
   error: string | null;
 }
 type Outcome = DeliveryResult | { skipped: string };
 
-async function record(bookingId: string, key: string, email: { status: DeliveryStatus; error?: string }, sms: { status: DeliveryStatus; error?: string }): Promise<DeliveryResult> {
-  const result = { email: email.status, sms: sms.status, error: email.error ?? sms.error ?? null };
+async function record(bookingId: string, key: string, email: { status: DeliveryStatus; error?: string }, prevAttempts = 0): Promise<DeliveryResult> {
+  const result = { email: email.status, error: email.error ?? null };
+  // Failed sends are counted so the automatic retry (retryFailedEmails) backs off and eventually stops.
+  const attempts = email.status === "FAILED" ? prevAttempts + 1 : 0;
   await db()
     .collection("bookings")
     .doc(bookingId)
-    .set({ delivery: { [key]: { email: email.status, sms: sms.status, error: email.error ?? sms.error ?? null, at: Date.now() } }, emailStatus: email.status, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
+    .set({ delivery: { [key]: { email: email.status, error: result.error, at: Date.now(), attempts } }, emailStatus: email.status, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
     .catch(() => undefined);
   return result;
 }
 
-/** Ticket confirmed: email with the e-ticket PDF attached, and an SMS. */
+const attemptsOf = (b: BookingData, key: string) => Number((b as { delivery?: Record<string, { attempts?: number }> }).delivery?.[key]?.attempts ?? 0);
+
+/** Ticket confirmed: email with the e-ticket PDF attached. */
 export async function deliverTicket(bookingId: string): Promise<Outcome> {
   try {
     const b = await load(bookingId);
@@ -119,14 +122,10 @@ export async function deliverTicket(bookingId: string): Promise<Outcome> {
       ),
       attachments: [await ticketAttachment(b, sup)],
     });
-    const status = b.mode === "train" ? b.passengers.map((p) => p.allocation?.label ?? "-").join(",") : b.passengers.map((p) => p.seatId).join(",");
-    const what = b.mode === "train" ? `${b.journey.trainNumber} ${b.journey.from}-${b.journey.to}` : `${b.journey.fromCity}-${b.journey.toCity}`;
-    const when = `${b.journey.journeyDate} ${b.journey.departure}`;
-    const sms = await sendSms(b.contact.phone, "BOOKING", [b.reference, what, when, status], `Surya Travels: ticket ${b.reference} confirmed. ${what} ${when}. ${status}. E-ticket sent to your email.`);
-    return await record(bookingId, "ticket", email, sms);
+    return await record(bookingId, "ticket", email, attemptsOf(b, "ticket"));
   } catch (e) {
     logger.warn("Ticket delivery failed", { bookingId, err: (e as Error).message });
-    return { email: "FAILED", sms: "FAILED", error: (e as Error).message };
+    return { email: "FAILED", error: (e as Error).message };
   }
 }
 
@@ -147,12 +146,10 @@ export async function deliverChartStatus(bookingId: string): Promise<Outcome> {
       html: html("Chart prepared: your final status", "The reservation chart for your train has been prepared. These are your final coach and berth details.", b, `<p style="margin:14px 0 0;font-size:14px">RAC passengers travel sharing a side-lower berth. Your updated e-ticket is attached.</p>`, sup),
       attachments: [await ticketAttachment(b, sup)],
     });
-    const status = b.passengers.map((p) => p.allocation?.label ?? "-").join(",");
-    const sms = await sendSms(b.contact.phone, "CHART", [b.reference, `${b.journey.trainNumber}`, status], `Surya Travels: chart prepared for ${b.reference} (${b.journey.trainNumber}, ${b.journey.journeyDate}). Final status: ${status}. Happy journey.`);
-    return await record(bookingId, "chart", email, sms);
+    return await record(bookingId, "chart", email, attemptsOf(b, "chart"));
   } catch (e) {
     logger.warn("Chart status delivery failed", { bookingId, err: (e as Error).message });
-    return { email: "FAILED", sms: "FAILED", error: (e as Error).message };
+    return { email: "FAILED", error: (e as Error).message };
   }
 }
 
@@ -169,8 +166,7 @@ export async function deliverNotConfirmed(bookingId: string, refundPaise: number
       text: `We're sorry: your waitlisted ticket ${b.reference} was not confirmed when the chart was prepared, so it has been cancelled.\n\n${journeyLine(b)}\n\n${refund}\nHelp: ${sup.email} | ${sup.phone}`,
       html: html("Your waitlisted ticket was not confirmed", "We're sorry: no berth became free before the chart was prepared, so this ticket has been cancelled. You cannot travel on it.", b, refund ? `<p style="margin:14px 0 0">${esc(refund)}</p>` : "", sup),
     });
-    const sms = await sendSms(b.contact.phone, "NOT_CONFIRMED", [b.reference, b.journey.trainNumber ?? "", refundPaise > 0 ? formatINR(refundPaise).replace("₹", "Rs ") : "Rs 0"], `Surya Travels: waitlisted ticket ${b.reference} was not confirmed at chart time and is cancelled. Refund ${formatINR(refundPaise).replace("₹", "Rs ")} started.`);
-    await record(bookingId, "notConfirmed", email, sms);
+    await record(bookingId, "notConfirmed", email, attemptsOf(b, "notConfirmed"));
   } catch (e) {
     logger.warn("Not-confirmed delivery failed", { bookingId, err: (e as Error).message });
   }
@@ -238,7 +234,8 @@ export async function deliverRunChart(trainId: string, startDate: string, now = 
       });
       if (r.status !== "SENT") failed = true;
     }
-    await runRef.set({ passengers: rows.length, email: failed ? "FAILED" : "SENT" }, { merge: true });
+    const prev = (await runRef.get()).data()?.attempts ?? 0;
+    await runRef.set({ passengers: rows.length, email: failed ? "FAILED" : "SENT", attempts: failed ? prev + 1 : 0, lastAttemptAt: now }, { merge: true });
     return failed ? "FAILED" : "SENT";
   } catch (e) {
     logger.warn("Run chart delivery failed", { trainId, startDate, err: (e as Error).message });
@@ -251,7 +248,58 @@ export function deliverySetup() {
   const e = (k: string) => (process.env[k] ?? "").trim();
   return {
     email: e("EMAIL_PROVIDER") && e("EMAIL_PROVIDER") !== "none" && e("EMAIL_FROM") ? { provider: e("EMAIL_PROVIDER"), from: e("EMAIL_FROM") } : null,
-    sms: e("SMS_PROVIDER") && e("SMS_PROVIDER") !== "none" ? { provider: e("SMS_PROVIDER") } : null,
     chartEmailTo: e("CHART_EMAIL_TO").split(",").map((s) => s.trim()).filter(Boolean),
   };
+}
+
+const MAX_ATTEMPTS = 8;
+/** Wait before the next try after n failures: 5, 10, 20, 40 minutes… up to 2 hours. */
+const backoffMs = (n: number) => Math.min(2 * 3_600_000, 5 * 60_000 * 2 ** Math.max(0, n - 1));
+
+/**
+ * Runs with the upkeep every 5 minutes, so emails go out automatically even when the first try failed or email
+ * wasn't set up yet: ticket, chart-status and not-confirmed emails that FAILED are tried again with back-off
+ * (up to 8 times), and ones skipped because email wasn't configured are sent once it is. Only for journeys
+ * that haven't departed. Operations chart emails for recent runs are retried the same way.
+ */
+export async function retryFailedEmails(now = Date.now()): Promise<{ retried: number }> {
+  if (!deliverySetup().email) return { retried: 0 };
+  let retried = 0;
+  for (const status of ["FAILED", "DISABLED"] as const) {
+    const snap = await db().collection("bookings").where("emailStatus", "==", status).get();
+    for (const d of snap.docs) {
+      const b = d.data() as BookingData & { delivery?: Record<string, { email: string; at?: number; attempts?: number }>; journey: { departureEpoch?: number } };
+      if (typeof b.journey.departureEpoch === "number" && b.journey.departureEpoch < now) continue;
+      const due = (key: string) => {
+        const r = b.delivery?.[key];
+        if (!r || (r.email !== "FAILED" && r.email !== "DISABLED")) return false;
+        const n = r.attempts ?? 0;
+        return r.email === "DISABLED" || (n < MAX_ATTEMPTS && now - (r.at ?? 0) >= backoffMs(n));
+      };
+      try {
+        if (b.status === "CANCELLED" && due("notConfirmed")) {
+          await deliverNotConfirmed(d.id, Number((b as { refund?: { amountPaise?: number } }).refund?.amountPaise ?? 0));
+          retried++;
+        } else if (b.status === "CONFIRMED" && b.chartPrepared && due("chart")) {
+          await deliverChartStatus(d.id);
+          retried++;
+        } else if (b.status === "CONFIRMED" && due("ticket")) {
+          await deliverTicket(d.id);
+          retried++;
+        }
+      } catch (e) {
+        logger.warn("Email retry failed", { bookingId: d.id, err: (e as Error).message });
+      }
+    }
+  }
+  const runs = await db().collection("chartRuns").where("preparedAt", ">=", now - 24 * 3_600_000).get();
+  for (const r of runs.docs) {
+    const x = r.data() as { trainId: string; startDate: string; email?: string; attempts?: number; lastAttemptAt?: number; preparedAt: number };
+    const n = x.attempts ?? 0;
+    const due = x.email === "DISABLED" || (x.email === "FAILED" && n < MAX_ATTEMPTS && now - (x.lastAttemptAt ?? x.preparedAt) >= backoffMs(n));
+    if (!due || !deliverySetup().chartEmailTo.length) continue;
+    await deliverRunChart(x.trainId, x.startDate, now, { force: true });
+    retried++;
+  }
+  return { retried };
 }

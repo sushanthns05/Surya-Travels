@@ -29,7 +29,7 @@ export async function createNotification(uid: string, n: { type: NotificationTyp
   }
 }
 
-/** Booking confirmed: in-app notification, then the email (with the e-ticket PDF) and SMS. */
+/** Booking confirmed: in-app notification, then the email with the e-ticket PDF. */
 export async function sendBookingConfirmation(b: { id: string; uid: string; reference: string; mode: string; isDemo: boolean; contact: { email: string }; summary: string }): Promise<void> {
   await createNotification(b.uid, {
     type: "BOOKING_CONFIRMED",

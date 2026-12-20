@@ -1,5 +1,6 @@
 import http from "node:http";
 import { invalidateCaches } from "./lib/catalogCache";
+import { retryFailedEmails } from "./notifications/messages";
 import { adminAuth, ROLE_CLAIM, BLOCK_CLAIM } from "./lib/firebase";
 import { dispatch, type OpMap } from "./lib/dispatcher";
 import { toHttpsError } from "./lib/errors";
@@ -180,7 +181,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const result = { ...(await expireStaleBookings()), ...(await prepareDueCharts()) };
+      const result = { ...(await expireStaleBookings()), ...(await prepareDueCharts()), ...(await retryFailedEmails()) };
       invalidateCaches();
       sendJson(res, 200, { data: result });
     } catch (e) {
@@ -239,6 +240,7 @@ setInterval(() => {
   if (upkeepRunning) return;
   upkeepRunning = true;
   Promise.all([expireStaleBookings(), prepareDueCharts()])
+    .then(() => retryFailedEmails())
     .then(() => invalidateCaches())
     .catch((e) => console.error("Upkeep failed", e instanceof Error ? e.message : String(e)))
     .finally(() => (upkeepRunning = false));

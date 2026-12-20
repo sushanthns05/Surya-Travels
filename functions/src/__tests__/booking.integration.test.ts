@@ -15,6 +15,7 @@ import type { CallContext } from "../lib/context";
 import { adminOps, customerOps, paymentOps, publicOps } from "../api";
 import { seedDemoCatalog } from "../admin/seed";
 import { setDeliveryFetch } from "../notifications/delivery";
+import { retryFailedEmails } from "../notifications/messages";
 import { prepareDueCharts } from "../trains/waitlist";
 import { expireBooking, finalizeBooking } from "../bookings/service";
 import { addDays, tatkalOpensAt, todayIST, type AdminRole, type BusSearchResult, type TrainSearchResult } from "../shared";
@@ -629,7 +630,7 @@ describe("Ticket and chart emails", () => {
       const ref = db().collection("bookings").doc(c.bookingId);
       const b = (await ref.get()).data()!;
       expect(b.chartAt).toBe(b.journey.departureEpoch - 4 * 3600_000);
-      expect(b.delivery.ticket).toMatchObject({ email: "SENT", sms: "DISABLED" });
+      expect(b.delivery.ticket).toMatchObject({ email: "SENT", attempts: 0 });
 
       await prepareDueCharts(b.chartAt + 1000);
       // Other tests' bookings are charted in the same sweep; look at this booking's messages only.
@@ -644,6 +645,51 @@ describe("Ticket and chart emails", () => {
     } finally {
       setDeliveryFetch(null);
       for (const k of ["EMAIL_PROVIDER", "EMAIL_FROM", "BREVO_API_KEY", "CHART_EMAIL_TO"]) delete process.env[k];
+    }
+  });
+});
+
+describe("Automatic email retry", () => {
+  it("retries a failed ticket email with back-off, and sends ones made before email was set up", async () => {
+    let up = false;
+    const sent: string[] = [];
+    setDeliveryFetch(async (_url, init) => {
+      if (!up) return { ok: false, status: 403, text: async () => '{"code":"permission_denied"}' };
+      sent.push((JSON.parse(init.body) as { subject: string }).subject);
+      return { ok: true, status: 201, text: async () => "{}" };
+    });
+    try {
+      const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: addDays(DATE, 10) });
+      const t = s.results[0]!;
+      const book = async (uid: string) => {
+        const c = await call<{ bookingId: string; reference: string }>(customerOps, ctx(uid), "createBooking", {
+          mode: "train", trainId: t.trainId, date: t.journeyDate, from: t.from, to: t.to, classCode: t.classes[0]!.classCode,
+          passengers: [{ name: "Retry Rider", age: 30, gender: "M" }], contact: { phone: "9876512346", email: `${uid}@example.com` }, idempotencyKey: key(),
+        });
+        await call(paymentOps, ctx(uid), "completeDemoPayment", { bookingId: c.bookingId, outcome: "success" });
+        return c;
+      };
+      const early = await book("u-retry-early"); // email not set up yet
+      expect((await db().collection("bookings").doc(early.bookingId).get()).data()!.delivery.ticket.email).toBe("DISABLED");
+
+      Object.assign(process.env, { EMAIL_PROVIDER: "brevo", EMAIL_FROM: "Surya Travels <tickets@example.com>", BREVO_API_KEY: "k" });
+      const failed = await book("u-retry-failed"); // provider refuses the first try
+      const ref = db().collection("bookings").doc(failed.bookingId);
+      expect((await ref.get()).data()!.delivery.ticket).toMatchObject({ email: "FAILED", attempts: 1 });
+
+      up = true;
+      const at = (await ref.get()).data()!.delivery.ticket.at as number;
+      await retryFailedEmails(at + 60_000); // too soon: waits 5 minutes after the first failure
+      expect(sent.filter((x) => x.includes(failed.reference))).toHaveLength(0);
+      expect(sent.filter((x) => x.includes(early.reference))).toHaveLength(1); // set up now: sent at once
+      await retryFailedEmails(at + 6 * 60_000);
+      expect(sent.filter((x) => x.includes(failed.reference))).toHaveLength(1);
+      expect((await ref.get()).data()!.delivery.ticket).toMatchObject({ email: "SENT", attempts: 0 });
+      await retryFailedEmails(at + 60 * 60_000); // nothing is sent twice
+      expect(sent.filter((x) => x.includes(failed.reference) || x.includes(early.reference))).toHaveLength(2);
+    } finally {
+      setDeliveryFetch(null);
+      for (const k of ["EMAIL_PROVIDER", "EMAIL_FROM", "BREVO_API_KEY"]) delete process.env[k];
     }
   });
 });
