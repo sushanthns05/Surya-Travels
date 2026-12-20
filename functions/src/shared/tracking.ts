@@ -160,6 +160,9 @@ export interface DelayUpdate {
 
 export type SectionPhase = "ACCELERATING" | "CRUISING" | "BRAKING";
 
+/** Maximum permitted operating speed for Surya Travels trains (km/h). */
+export const MAX_TRAIN_SPEED_KMH = 190;
+
 /**
  * How a train moves through one section on its timetable when no GPS is available: it picks up speed after
  * leaving the station, cruises (with gentle rises and dips, larger on a ghat), and brakes for the next stop.
@@ -197,5 +200,5 @@ export function sectionMotion(spanKm: number, durationMs: number, elapsedMs: num
     km = spanKm - (vc * left * left) / (2 * ramp);
     phase = "BRAKING";
   }
-  return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.max(0, Math.round(v)), phase, ghat };
+  return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.min(MAX_TRAIN_SPEED_KMH, Math.max(0, Math.round(v))), phase, ghat };
 }
