@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { AlertTriangle, ChevronDown, ChevronUp, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
+import { AlertTriangle, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
 import { formatLeft, useNow } from "@/components/booking/TatkalCountdown";
 import { sectionMotion, type SectionPhase } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
@@ -198,7 +198,6 @@ export function TrainTrackingDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(REFRESH_SEC);
-  const [expandedStop, setExpandedStop] = useState<string | null>(null);
   const now = useNow(1000);
   const timelineRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
@@ -464,7 +463,7 @@ export function TrainTrackingDetailPage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-semibold tracking-tight text-white">Route timeline</h2>
-                <p className="text-[11px] text-white/65">Tap a station for scheduled and expected times</p>
+                <p className="text-[11px] text-white/65">Arrival on the left, departure on the right · <span className="text-emerald-300">on time</span> · <span className="text-red-300">late</span></p>
               </div>
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white/90">
                 <Clock className="size-3" /> IST
@@ -501,22 +500,13 @@ export function TrainTrackingDetailPage() {
           </div>
           <div ref={timelineRef} className="relative max-h-[470px] overflow-y-auto py-3 pl-2 pr-4">
             {status.stops.map((s, idx) => {
-              const isExpanded = expandedStop === s.code;
               const isFirst = idx === 0;
               const isLast = idx === status.stops.length - 1;
               const liveCurrent = livePos && livePos.fromIndex >= 0 ? idx === livePos.fromIndex : s.status === "CURRENT";
               const isPassed = s.status === "COMPLETED" || (livePos && livePos.fromIndex > idx);
               const isReached = isPassed || liveCurrent;
-              const isEarly = isReached && s.delayMinutes < 0;
-              const isLate = isReached && s.delayMinutes > 0;
-              const projectedLate = !isReached && s.delayMinutes > 0;
-              const projectedEarly = !isReached && s.delayMinutes < 0;
               const held = Boolean(s.hold) && isReached;
               const hasPasses = Boolean(s.passes && s.passes.length > 0);
-              const scheduled = s.scheduledArrival ?? s.scheduledDeparture;
-              const actual = s.actualArrival ?? s.expectedArrival ?? s.scheduledArrival ?? s.expectedDeparture ?? s.scheduledDeparture;
-              const expected = s.expectedArrival ?? s.expectedDeparture;
-              const timeColor = isLate ? "text-red-600" : isEarly ? "text-emerald-600" : "text-navy-900";
               const dot = liveCurrent
                 ? "size-4 bg-amber-400 ring-4 ring-amber-100"
                 : held
@@ -533,20 +523,18 @@ export function TrainTrackingDetailPage() {
               const haltPassed = (h: NonNullable<typeof s.passThrough>[number]) =>
                 onThisStretch && livePos?.km != null ? h.distanceKm <= livePos.km : h.passed || Boolean(livePos && livePos.fromIndex > idx);
               const halts = s.passThrough ?? [];
+              // Departed: the train has left this stop (it is past it, or moving on the stretch after it).
+              const departed = Boolean(isPassed || onThisStretch);
               return (
                 <div key={s.code} data-stop={s.code}>
                   <div className="flex">
-                    <div className="w-[78px] shrink-0 whitespace-nowrap pr-2 pt-2 text-right">
-                      <p className={`text-[13px] font-semibold leading-4 tabular-nums ${isReached ? timeColor : "text-navy-900"}`}>
-                        {formatTimeIST(isReached ? actual : scheduled)}
-                      </p>
-                      {isReached && (isLate || isEarly) && <p className="mt-0.5 text-[10px] text-slate-400 line-through tabular-nums">{formatTimeIST(scheduled)}</p>}
-                      {(projectedLate || projectedEarly) && (
-                        <p className={`mt-0.5 text-[10px] font-medium tabular-nums ${projectedLate ? "text-amber-700" : "text-emerald-700"}`}>
-                          Exp {formatTimeIST(expected)}
-                        </p>
-                      )}
-                    </div>
+                    <TimeCell
+                      className="w-[78px] pr-2 text-right"
+                      scheduled={s.scheduledArrival}
+                      actual={isReached && !isFirst ? (s.actualArrival ?? s.expectedArrival ?? null) : null}
+                      expected={s.expectedArrival}
+                      empty={isFirst ? "Starts" : null}
+                    />
                     <div className="flex w-6 shrink-0 flex-col items-center">
                       <span className={`h-2.5 w-0.5 ${topRail}`} />
                       {liveCurrent && livePos?.halted ? (
@@ -559,29 +547,17 @@ export function TrainTrackingDetailPage() {
                       <span className={`w-0.5 flex-1 ${bottomRail}`} />
                     </div>
                     <div className={`min-w-0 flex-1 pl-1.5 ${isLast ? "pb-1" : "pb-3"}`}>
-                      <button
-                        type="button"
-                        onClick={() => setExpandedStop(isExpanded ? null : s.code)}
-                        aria-expanded={isExpanded}
-                        className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition ${
-                          liveCurrent ? "bg-amber-50 ring-1 ring-amber-200" : "hover:bg-canvas"
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className={`text-sm font-semibold leading-5 ${isPassed && !liveCurrent ? "text-navy-900/80" : "text-navy-900"}`}>{s.name}</p>
-                            <span className="rounded bg-canvas px-1 py-px font-mono text-[10px] font-semibold text-muted">{s.code}</span>
-                            {isLate && <span className="rounded-full bg-red-50 px-1.5 py-px text-[10px] font-bold text-red-600 ring-1 ring-red-100">+{s.delayMinutes}m</span>}
-                            {isEarly && <span className="rounded-full bg-emerald-50 px-1.5 py-px text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-100">{Math.abs(s.delayMinutes)}m early</span>}
-                            {held && <span className="rounded-full bg-violet-50 px-1.5 py-px text-[10px] font-bold text-violet-700 ring-1 ring-violet-100">Waits {s.hold!.minutes}m</span>}
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-muted">
-                            {isFirst ? "Starts" : isLast ? "Ends" : `Day ${s.day}`} · {s.distanceKm} km
-                            {s.haltMinutes ? ` · ${s.haltMinutes} min stop` : ""}
-                          </p>
+                      <div className={`rounded-xl px-2.5 py-1.5 ${liveCurrent ? "bg-amber-50 ring-1 ring-amber-200" : ""}`}>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className={`text-sm font-semibold leading-5 ${isPassed && !liveCurrent ? "text-navy-900/80" : "text-navy-900"}`}>{s.name}</p>
+                          <span className="rounded bg-canvas px-1 py-px font-mono text-[10px] font-semibold text-muted">{s.code}</span>
+                          {held && <span className="rounded-full bg-violet-50 px-1.5 py-px text-[10px] font-bold text-violet-700 ring-1 ring-violet-100">Waits {s.hold!.minutes}m</span>}
                         </div>
-                        {isExpanded ? <ChevronUp className="mt-1 size-4 shrink-0 text-muted" /> : <ChevronDown className="mt-1 size-4 shrink-0 text-muted" />}
-                      </button>
+                        <p className="mt-0.5 text-[11px] text-muted">
+                          {isFirst ? "Starts" : isLast ? "Ends" : `Day ${s.day}`} · {s.distanceKm} km
+                          {s.haltMinutes ? ` · ${s.haltMinutes} min stop` : ""}
+                        </p>
+                      </div>
 
                       {held && (
                         <p className="mx-2.5 mt-1.5 flex items-start gap-1.5 text-[11px] leading-4 text-violet-800">
@@ -602,23 +578,14 @@ export function TrainTrackingDetailPage() {
                         </div>
                       )}
 
-                      {isExpanded && (
-                        <div className="mx-1 mt-2 grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl bg-canvas p-3 text-xs">
-                          {[
-                            ["Arrival", s.scheduledArrival, s.actualArrival ?? s.expectedArrival ?? null],
-                            ["Departure", s.scheduledDeparture, s.actualDeparture ?? s.expectedDeparture ?? null],
-                          ].map(([label, sch, exp]) => (
-                            <div key={label as string}>
-                              <p className="text-[10px] font-medium uppercase tracking-wide text-muted">{label as string}</p>
-                              <p className="mt-0.5 tabular-nums text-navy-900">
-                                <span className="font-semibold">{formatTimeIST(exp as number | null)}</span>
-                                {sch !== exp && sch ? <span className="ml-1.5 text-[11px] text-slate-400">sch {formatTimeIST(sch as number)}</span> : null}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
-                      )}
                     </div>
+                    <TimeCell
+                      className="w-[70px] pl-1 text-right"
+                      scheduled={s.scheduledDeparture}
+                      actual={departed && !isLast ? (s.actualDeparture ?? s.expectedDeparture ?? null) : null}
+                      expected={s.expectedDeparture}
+                      empty={isLast ? "Ends" : null}
+                    />
                   </div>
                   {onThisStretch && livePos ? (
                     <LiveStretch from={s} next={status.stops[idx + 1]!} km={livePos.km} speed={livePos.speed} halts={halts} />
@@ -769,6 +736,52 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
 }
 
 /** The moving train between two stops in the timeline. */
+/**
+ * One side of a station's timings (arrival or departure). On top, the timetable time; under it, once it has
+ * happened, the actual time: green when on time or early, red when late. Before then, a later expected time
+ * shows in amber.
+ */
+function TimeCell({
+  scheduled,
+  actual,
+  expected,
+  empty,
+  className,
+}: {
+  scheduled: number | null;
+  actual: number | null;
+  expected: number | null | undefined;
+  empty: string | null;
+  className: string;
+}) {
+  if (scheduled === null) {
+    return (
+      <div className={`shrink-0 whitespace-nowrap pt-2 ${className}`}>
+        <p className="text-[11px] text-slate-300">{empty ?? "—"}</p>
+      </div>
+    );
+  }
+  const late = actual !== null ? Math.round((actual - scheduled) / 60_000) : 0;
+  const expLate = actual === null && expected != null ? Math.round((expected - scheduled) / 60_000) : 0;
+  return (
+    <div className={`shrink-0 whitespace-nowrap pt-2 ${className}`}>
+      <p className="text-[13px] font-semibold leading-4 tabular-nums text-navy-900">{formatTimeIST(scheduled)}</p>
+      {actual !== null ? (
+        <p
+          className={`mt-1 text-[12px] font-semibold leading-4 tabular-nums ${late > 0 ? "text-red-600" : "text-emerald-600"}`}
+          title={late > 0 ? `${late} min late` : late < 0 ? `${-late} min early` : "On time"}
+        >
+          {formatTimeIST(actual)}
+        </p>
+      ) : expLate > 0 ? (
+        <p className="mt-1 text-[11px] font-medium leading-4 tabular-nums text-amber-600" title={`Expected ${expLate} min late`}>
+          exp {formatTimeIST(expected!)}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** A halt (substation) the train runs through without stopping: only Surya Local trains stop there. */
 function PassThroughRow({ halt, passed }: { halt: NonNullable<TrainStationStatus["passThrough"]>[number]; passed: boolean }) {
   const t = halt.expectedPass ?? halt.scheduledPass;
