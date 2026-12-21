@@ -193,6 +193,9 @@ export interface BusLiveLocation {
   scheduledArrival: number | null;
   stops: BusStopPoint[];
   routePolyline: [number, number][];
+  routeLegStarts?: number[];
+  /** A refresh without the road (the page keeps the one it has). */
+  lite?: boolean;
   driverContactAvailable: boolean;
   event?: { kind: string; text: string; since: number | null } | null;
   incident?: { code: string; label: string; note: string; minutes: number; start: number; end: number } | null;
@@ -231,8 +234,8 @@ export const trackingApi = {
     requestJson<TrainLiveStatus>(`/api/tracking/trains/${encodeURIComponent(trainNumber)}/status?date=${encodeURIComponent(date)}`),
   searchBuses: (q: string) =>
     requestJson<{ results: BusSearchResult[] }>(`/api/tracking/buses/search?q=${encodeURIComponent(q)}`),
-  getBusLocation: (busId: string, tripId: string) =>
-    requestJson<BusLiveLocation>(`/api/tracking/buses/${encodeURIComponent(busId)}/location?tripId=${encodeURIComponent(tripId)}`),
+  getBusLocation: (busId: string, tripId: string, lite = false) =>
+    requestJson<BusLiveLocation>(`/api/tracking/buses/${encodeURIComponent(busId)}/location?tripId=${encodeURIComponent(tripId)}${lite ? "&lite=1" : ""}`),
   startBusSession: (busId: string, tripId: string, demo = false) =>
     requestJson<{ sessionId: string; status: string; dataMode: DataMode }>(
       "/api/tracking/buses/start",

@@ -9,8 +9,11 @@ import {
   buildBusRun,
   busCities,
   busMotionAt,
+  busCorridor,
   busPointAtKm,
+  busRoadPointAtKm,
   busRunIncidents,
+  roadCum,
   busStops,
   getCity,
   istToEpoch,
@@ -18,6 +21,7 @@ import {
   type Bus,
   type BusRunStopIn,
 } from "../shared";
+import { busRoad } from "../catalog/demoCatalog";
 import {
   classifyFreshness,
   getCityCoords,
@@ -168,6 +172,33 @@ function defaultStopsForBus(bus: Bus): MetaStop[] {
       ];
 }
 
+/**
+ * The real road the bus drives, joined up from its route's mapped stretches, with the point where each stretch
+ * starts. Only for a bus that calls at its route's bus stands in order (not one an admin has re-stopped).
+ */
+function roadForBus(bus: Bus): { poly: [number, number][]; legStarts: number[] } | null {
+  const found = busCorridor(bus.fromCityId, bus.toCityId);
+  if (!found) return null;
+  const legs = busRoad(found.corridor);
+  if (!legs) return null;
+  const c = found.corridor;
+  const names = [...c.start.map((p) => p[0]), ...c.via.map((p) => p[1]), ...c.end.map((p) => p[0])];
+  const stops = busStops(bus).map((p) => p.name);
+  const ordered = found.reversed ? [...names].reverse() : names;
+  if (stops.length !== ordered.length || stops.some((n, i) => n !== ordered[i])) return null;
+  const parts = found.reversed ? [...legs].reverse().map((l) => [...l.pts].reverse()) : legs.map((l) => l.pts);
+  const poly: [number, number][] = [];
+  const legStarts: number[] = [];
+  for (const part of parts) {
+    if (poly.length) poly.pop(); // the stretches share their bus stand
+    legStarts.push(poly.length);
+    poly.push(...part);
+  }
+  return { poly, legStarts };
+}
+
+const roadCumCache = new Map<string, number[]>();
+
 async function resolveBusMeta(busId: string) {
   try {
     const snap = await db().collection("buses").doc(busId).get();
@@ -184,6 +215,7 @@ async function resolveBusMeta(busId: string) {
         arrivalTime:
           b.droppingPoints[b.droppingPoints.length - 1]?.time ?? "12:00",
         stops: defaultStopsForBus(b),
+        road: roadForBus(b),
         durationMin: b.durationMin,
         cities: busCities(b),
         isDemo: b.isDemo,
@@ -392,7 +424,8 @@ export function formatBusLocation(
     scheduledDeparture: schDep,
     scheduledArrival: schArr,
     stops,
-    routePolyline: stopsRaw.map((s) => [s.lat, s.lng]),
+    routePolyline: meta.road ? meta.road.poly : stopsRaw.map((s) => [s.lat, s.lng]),
+    routeLegStarts: meta.road?.legStarts,
     driverContactAvailable: false,
   };
 }
@@ -447,7 +480,10 @@ function simulateBusLocation(meta: Meta, tripId: string, now: number): BusLiveLo
   const motion = busMotionAt(truth.segs, now);
   const started = depKnown[0] !== null;
   const finished = arrKnown[last] !== null;
-  const pos = busPointAtKm(stops, motion.km);
+  const road = meta.road;
+  let cum = road ? roadCumCache.get(meta.id) : undefined;
+  if (road && (!cum || cum.length !== road.poly.length)) roadCumCache.set(meta.id, (cum = roadCum(road.poly)));
+  const pos = road && cum ? busRoadPointAtKm(road.poly, cum, road.legStarts, stops.map((s) => s.km), motion.km) : busPointAtKm(stops, motion.km);
   const nextIdx = started && !finished ? stops.findIndex((_, i) => i > 0 && arrKnown[i] === null) : finished ? -1 : 0;
   const atStop = motion.seg?.kind === "DWELL" && motion.seg.stop != null ? motion.seg.stop : null;
 
@@ -551,7 +587,8 @@ function simulateBusLocation(meta: Meta, tripId: string, now: number): BusLiveLo
     scheduledDeparture: stops[0]!.schDep,
     scheduledArrival: stops[last]!.schArr,
     stops: out,
-    routePolyline: stops.map((s) => [s.lat, s.lng]),
+    routePolyline: road ? road.poly : stops.map((s) => [s.lat, s.lng]),
+    routeLegStarts: road?.legStarts,
     driverContactAvailable: false,
     event,
     incident: current ? { code: current.code, label: current.label, note: current.note, minutes: current.minutes, start: current.start, end: current.end } : null,
@@ -658,6 +695,8 @@ export async function getBusLiveLocation(
 ): Promise<BusLiveLocation> {
   const meta = await resolveBusMeta(busId);
   if (!meta) fail("not-found", "Bus not found.");
+  // No date given: the run on the road now (one that left last night), or the next one.
+  if (tripId === "current") tripId = currentRunDate(meta!.departureTime, meta!.durationMin, now);
 
   let doc: BusTrackingDoc | null = null;
   if (supabaseEnabled()) {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Bus, Clock, Copy, Gauge, MapPin, RefreshCw, Share2, Navigation } from "lucide-react";
-import { busMotionAt, busPointAtKm } from "@shared";
+import { busMotionAt, busPointAtKm, busRoadPointAtKm, roadCum } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
@@ -100,7 +100,8 @@ export function BusTrackingSearchPage() {
 }
 
 export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boolean }) {
-  const { busId = "", tripId = todayDateInput(), shareToken = "" } = useParams();
+  // No date in the link: the run on the road now (one that left last night), or the next.
+  const { busId = "", tripId = "current", shareToken = "" } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   useDocumentTitle(shareMode ? "Shared Live Bus Journey" : `Bus ${busId} Live Tracking`);
@@ -119,10 +120,11 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
     if (inFlight.current) return;
     inFlight.current = true;
     try {
+      // After the first load the road is already on the page: refreshes leave it out.
       const data = shareMode
         ? await trackingApi.resolveShareLink(shareToken)
-        : await trackingApi.getBusLocation(busId, tripId);
-      setLoc(data);
+        : await trackingApi.getBusLocation(busId, tripId, hasLoc.current);
+      setLoc((prev) => keepRoad(prev, data));
       hasLoc.current = true;
       setError(null);
       setReconnecting(false);
@@ -155,7 +157,7 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
       }
       const sub = shareMode ? { type: "share", shareToken } : { type: "bus", busId, tripId };
       socket.emit("tracking:subscribe", sub);
-      socket.on("bus:location", (next: BusLiveLocation) => setLoc(next));
+      socket.on("bus:location", (next: BusLiveLocation) => setLoc((prev) => keepRoad(prev, next)));
       cleanup = () => {
         socket.emit("tracking:unsubscribe", sub);
         socket.disconnect();
@@ -258,7 +260,7 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
 
         {!shareMode && (
           <div className="mt-4">
-            <DayStrip value={tripId} onPick={(d) => navigate(`/tracking/buses/${encodeURIComponent(busId)}/${d}`)} />
+            <DayStrip value={tripId === "current" ? loc.tripId : tripId} onPick={(d) => navigate(`/tracking/buses/${encodeURIComponent(busId)}/${d}`)} />
           </div>
         )}
 
@@ -424,6 +426,12 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
 
 type Live = ReturnType<typeof useBusLive>;
 
+/** A refresh without the road keeps the road already on the page. */
+function keepRoad(prev: BusLiveLocation | null, next: BusLiveLocation): BusLiveLocation {
+  if (next.routePolyline.length || !prev || prev.busId !== next.busId) return next;
+  return { ...next, routePolyline: prev.routePolyline, routeLegStarts: prev.routeLegStarts };
+}
+
 /**
  * Where the bus is this second. With a driver's GPS it is the last fix; otherwise it follows the bus's run, which the
  * server sends a few minutes ahead, so the bus moves smoothly between refreshes.
@@ -438,6 +446,13 @@ function useBusLive(loc: BusLiveLocation | null) {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+  // The real road and how far along it each point is, worked out once per road.
+  const road = useMemo(() => {
+    const poly = loc?.routePolyline ?? [];
+    const legStarts = loc?.routeLegStarts;
+    if (!legStarts || legStarts.length !== (loc?.stops.length ?? 0) - 1 || poly.length < 2) return null;
+    return { poly, legStarts, cum: roadCum(poly) };
+  }, [loc?.routePolyline, loc?.routeLegStarts, loc?.stops.length]);
   return useMemo(() => {
     const blank = { lat: null as number | null, lng: null as number | null, km: 0, speed: null as number | null, moving: false, started: false, finished: false, atStop: null as number | null, legFrom: -1, next: null as BusLiveLocation["stops"][number] | null, nextKm: 0, event: null as BusLiveLocation["event"] };
     if (!loc) return blank;
@@ -456,7 +471,7 @@ function useBusLive(loc: BusLiveLocation | null) {
       const m = busMotionAt(run, t);
       km = m.km;
       speed = m.speedKmh;
-      const p = busPointAtKm(pts, km);
+      const p = road ? busRoadPointAtKm(road.poly, road.cum, road.legStarts, pts.map((x) => x.km), km) : busPointAtKm(pts, km);
       lat = p.lat;
       lng = p.lng;
       if (m.seg?.kind === "DWELL" && m.seg.stop != null) atStop = m.seg.stop;
@@ -495,7 +510,7 @@ function useBusLive(loc: BusLiveLocation | null) {
       nextKm: next ? Math.round(Math.max(0, next.distanceKmFromStart - km) * 10) / 10 : 0,
       event,
     };
-  }, [loc, now]);
+  }, [loc, now, road]);
 }
 
 const EVENT_TONE: Record<string, string> = {

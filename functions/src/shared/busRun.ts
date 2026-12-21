@@ -266,3 +266,49 @@ export function busPointAtKm(stops: { km: number; lat: number; lng: number }[], 
   const z = stops[stops.length - 1]!;
   return { lat: z.lat, lng: z.lng };
 }
+
+/** Kilometres along a road line at each of its points. */
+export function roadCum(poly: [number, number][]): number[] {
+  const cum = [0];
+  for (let i = 1; i < poly.length; i++) {
+    const [la1, ln1] = poly[i - 1]!;
+    const [la2, ln2] = poly[i]!;
+    const x = (ln2 - ln1) * 111.32 * Math.cos(((la1 + la2) / 2) * (Math.PI / 180));
+    const y = (la2 - la1) * 110.54;
+    cum.push(cum[i - 1]! + Math.hypot(x, y));
+  }
+  return cum;
+}
+
+/**
+ * The point on the real road at road km `km` from the first stop: within the stretch between two bus stands it goes
+ * the same share of the way along the drawn road, so the bus follows every bend and ghat hairpin.
+ */
+export function busRoadPointAtKm(
+  poly: [number, number][],
+  cum: number[],
+  legStarts: number[],
+  stopsKm: number[],
+  km: number,
+): { lat: number; lng: number } {
+  const n = stopsKm.length;
+  let i = 0;
+  while (i < n - 2 && km > stopsKm[i + 1]!) i++;
+  const a = legStarts[i]!;
+  const b = i + 1 < legStarts.length ? legStarts[i + 1]! : poly.length - 1;
+  const span = stopsKm[i + 1]! - stopsKm[i]!;
+  const f = span > 0 ? Math.min(1, Math.max(0, (km - stopsKm[i]!) / span)) : km >= stopsKm[i + 1]! ? 1 : 0;
+  const target = cum[a]! + f * (cum[b]! - cum[a]!);
+  let lo = a;
+  let hi = b;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid]! <= target) lo = mid;
+    else hi = mid;
+  }
+  const seg = cum[hi]! - cum[lo]!;
+  const t = seg > 0 ? (target - cum[lo]!) / seg : 0;
+  const p = poly[lo]!;
+  const q = poly[hi]!;
+  return { lat: p[0] + (q[0] - p[0]) * t, lng: p[1] + (q[1] - p[1]) * t };
+}

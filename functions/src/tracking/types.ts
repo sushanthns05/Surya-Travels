@@ -166,6 +166,8 @@ export interface BusLiveLocation {
   scheduledArrival: number | null;
   stops: BusStopPoint[];
   routePolyline: [number, number][];
+  /** Where each stretch between two stops starts in routePolyline (the real road). */
+  routeLegStarts?: number[];
   driverContactAvailable: boolean;
   /** Without live GPS: what the bus is doing now, what is holding it up, and what has held it up. */
   event?: BusRunEvent | null;

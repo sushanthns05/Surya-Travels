@@ -158,7 +158,8 @@ export async function seedDemoCatalog(db: Firestore): Promise<Record<string, num
   const synced = await syncCatalogTrains(db, trains);
   counts.trains = synced.inserted;
   counts.trainsUpdated = synced.updated;
-  const busSync = await syncCatalogBuses(db, buildDemoBuses(start));
+  // Buses are already on the road: a bus route added now runs from yesterday, so its overnight buses are running.
+  const busSync = await syncCatalogBuses(db, buildDemoBuses(addDays(todayIST(), -1)));
   counts.buses = busSync.inserted;
   counts.busesUpdated = busSync.updated;
   await insertMissing("operators", DEMO_OPERATORS.map((o) => ({ ...o, active: true })));

@@ -4,6 +4,7 @@
  */
 import { NETWORK_CORRIDORS, TRUNK_CORRIDORS } from "./networkCorridors";
 import { buildCityLinks, LINK_CC_BASE } from "./cityLinks";
+import BUS_ROADS from "./busRoads.json";
 import {
   getLayout,
   getStation,
@@ -865,7 +866,13 @@ const SLOT_MINUTES: Record<string, number> = {
 const BUSY_BUS_ROUTES = new Set(["bengaluru-mysuru", "bengaluru-chennai", "bengaluru-hyderabad", "bengaluru-mangaluru", "mumbai-pune", "hyderabad-vijayawada", "delhi-jaipur"]);
 
 /** Ghat roads and hill stretches, where buses climb slowly: [town before, town after] by city id. */
-const BUS_GHATS = new Set(["sakleshpur>uppinangady", "uppinangady>sakleshpur", "panvel>lonavala", "lonavala>panvel", "mandi>kullu", "kullu>mandi", "sundernagar>mandi", "mandi>sundernagar", "kullu>manali", "manali>kullu", "belagavi>panaji", "panaji>belagavi"]);
+const BUS_GHATS = new Set(["sakleshpur>uppinangady", "uppinangady>sakleshpur", "panvel>lonavala", "lonavala>panvel", "mandi>kullu", "kullu>mandi", "sundernagar>mandi", "mandi>sundernagar", "kullu>manali", "manali>kullu", "belagavi>panaji", "panaji>belagavi", "yellapur>ankola", "ankola>yellapur", "sirsi>kumta", "kumta>sirsi", "kushalnagar>madikeri", "madikeri>kushalnagar"]);
+
+/** The mapped road of a corridor, one stretch per pair of bus stands, if it matches the corridor's stops. */
+export function busRoad(c: BusCorridor): { km: number; pts: [number, number][] }[] | null {
+  const legs = (BUS_ROADS as unknown as Record<string, { km: number; pts: [number, number][] }[]>)[`${c.from}-${c.to}`];
+  return legs && legs.length === c.start.length + c.via.length + c.end.length - 1 ? legs : null;
+}
 
 /** Average road speed between two points (km/h), halts excluded. */
 function busLegSpeed(a: { cityId: string; kind: string }, b: { cityId: string; kind: string }, km: number): number {
@@ -882,12 +889,21 @@ function busLegSpeed(a: { cityId: string; kind: string }, b: { cityId: string; k
  */
 export function busTimetable(corridor: BusCorridor, reversed: boolean, depMin: number) {
   type P = { name: string; km: number; lat: number; lng: number; cityId: string; kind: "BOARDING" | "STOP" | "DROPPING" };
-  const total = corridor.end[corridor.end.length - 1]![1];
   const fwd: P[] = [
     ...corridor.start.map(([name, km, lat, lng]) => ({ name, km, lat, lng, cityId: corridor.from, kind: "BOARDING" as const })),
     ...corridor.via.map(([cityId, name, km, lat, lng]) => ({ name, km, lat, lng, cityId, kind: "STOP" as const })),
     ...corridor.end.map(([name, km, lat, lng]) => ({ name, km, lat, lng, cityId: corridor.to, kind: "DROPPING" as const })),
   ];
+  // Real road distances between the bus stands, where the road has been mapped.
+  const road = busRoad(corridor);
+  if (road) {
+    let km = 0;
+    fwd.forEach((p, i) => {
+      if (i > 0) km += road[i - 1]!.km;
+      p.km = Math.round(km * 10) / 10;
+    });
+  }
+  const total = fwd[fwd.length - 1]!.km;
   // The return run calls at the destination's points first (in the opposite order) and ends at the origin's.
   const pts: P[] = reversed
     ? fwd.reverse().map((p) => ({ ...p, km: total - p.km, kind: p.kind === "BOARDING" ? "DROPPING" : p.kind === "DROPPING" ? "BOARDING" : "STOP" }))
@@ -1029,7 +1045,7 @@ export function buildDemoRoutes() {
         source: a,
         destination: b,
         stops: a === r.from ? towns : towns.reverse(),
-        distanceKm: r.corridor.end[r.corridor.end.length - 1]![1],
+        distanceKm: busTimetable(r.corridor, false, 0).distanceKm,
         durationMin: r.durationMin,
         isDemo: false,
         active: true,

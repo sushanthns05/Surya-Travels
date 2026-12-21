@@ -48,3 +48,38 @@ describe("Surya bus routes", () => {
     expect(busStartDateFor(b, "bengaluru", "2026-12-24")).toBe("2026-12-24");
   });
 });
+
+describe("bus roads", () => {
+  it("every route has its real road, and the bus is on it at each bus stand", async () => {
+    const { busRoad } = await import("../catalog/demoCatalog");
+    const { BUS_CORRIDORS, busRoadPointAtKm, roadCum } = await import("../shared");
+    for (const c of BUS_CORRIDORS) {
+      const legs = busRoad(c);
+      expect(legs, `${c.from}-${c.to}`).toBeTruthy();
+      const stands = [...c.start.map((p) => [p[2], p[3]]), ...c.via.map((p) => [p[3], p[4]]), ...c.end.map((p) => [p[2], p[3]])];
+      const poly: [number, number][] = [];
+      const legStarts: number[] = [];
+      for (const l of legs!) {
+        if (poly.length) poly.pop();
+        legStarts.push(poly.length);
+        poly.push(...l.pts);
+      }
+      const km = [0];
+      for (const l of legs!) km.push(km[km.length - 1]! + l.km);
+      const cum = roadCum(poly);
+      stands.forEach(([lat, lng], i) => {
+        const p = busRoadPointAtKm(poly, cum, legStarts, km, km[i]!);
+        // Within about 600 m of the bus stand (the road passes in front of it).
+        expect(Math.hypot((p.lat - lat!) * 110.5, (p.lng - lng!) * 108), `${c.from}-${c.to} stop ${i}`).toBeLessThan(0.6);
+      });
+    }
+  });
+
+  it("timetables use the real road distance", () => {
+    const b = find("bengaluru", "karwar");
+    expect(b.droppingPoints.at(-1)!.km).toBeGreaterThan(550);
+    expect(busCities(b)).toEqual(expect.arrayContaining(["hubballi", "yellapur", "ankola"]));
+    expect(busSegment(find("mangaluru", "karwar"), "udupi", "murdeshwar")).toBeTruthy();
+    expect(find("bengaluru", "kalaburagi")).toBeTruthy();
+  });
+});
