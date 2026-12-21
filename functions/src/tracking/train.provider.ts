@@ -288,8 +288,12 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     const lineStopsByArrival = new Map([...lineHolds].map(([i, l]) => [i + 1, l.stop]));
     // Slow running on a stretch: the train still runs, just slower, so the stretch takes longer.
     const slowByArrival = new Map(usedCauses.filter((c) => c.kind === "SLOW").map((c) => [c.stopIndex + 1, c.minutes * 60_000]));
-    const withHolds = (rs: RunStop[], fromIdx: number): RunStop[] => {
-      const holds = [...cappedHolds(fromIdx), ...incidentHolds.filter((h) => h.stopIndex >= fromIdx), ...causeHolds.filter((h) => h.stopIndex >= fromIdx)];
+    const withHolds = (rs: RunStop[], fromIdx: number, shown?: { incident: (i: number) => boolean; cause: (i: number) => boolean }): RunStop[] => {
+      const holds = [
+        ...cappedHolds(fromIdx),
+        ...incidentHolds.filter((h) => h.stopIndex >= fromIdx && (!shown || shown.incident(h.stopIndex))),
+        ...causeHolds.filter((h, ci) => h.stopIndex >= fromIdx && (!shown || shown.cause(ci))),
+      ];
       if (!holds.length) return rs;
       const off = holdOffsets(rs.length, holds);
       // A wait out on the line delays arrival at the next station, not departure from this one.
@@ -308,6 +312,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         )
       : [];
     let state = computeRunState(runStops, now, cancelled || !runs);
+    const delayMinutesBase = delayMinutes;
 
     // Live GPS from the train crew, when it is coming in: real position and speed, and the delay worked out from
     // where the train really is (it replaces the timetable estimate and any manually reported delay).
@@ -422,6 +427,33 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       }),
     ].sort((x, y) => x.at - y.at);
 
+    // What passengers are told: delays show only once they have happened. A stop on the line, slow running, a late
+    // start or a longer halt still ahead is not known yet, so expected times further on leave it out (the train
+    // itself, on the map and the timeline, runs as it really does). Small slips at the platform show only once they
+    // happen too.
+    const shownCause = new Set(usedCauses.map((c, ci) => ({ c, ci })).filter(({ c }) => { const at = causeAt(c); return at !== null && now >= at; }).map(({ ci }) => ci));
+    const shownIncident = new Set(reachedIncidents);
+    const arrivedBy = (k: number) => { const x = runStops[k]; return Boolean(x && x.expArr !== null && x.expArr <= now); };
+    const forecastStops: RunStop[] =
+      gps || !runs || cancelled || runStops.length < 2
+        ? runStops
+        : applyEarlyRunning(
+            withHolds(buildRunStops(date, namedStops, delayMinutesBase, delayFromIndex), 0, { incident: (i) => shownIncident.has(i), cause: (ci) => shownCause.has(ci) }),
+            0,
+            delayMinutesBase > 0 ? delayFromIndex : -1,
+            new Map([...lineStopsByArrival].filter(([k]) => !lineHolds.get(k - 1)?.incident || shownIncident.has(k - 1))),
+            (k) => { const e = earlyAllowanceMs(train.number, date, namedStops[k]?.code ?? ""); return arrivedBy(k) ? e : Math.max(0, e); },
+            new Map([...slowByArrival].filter(([k]) => usedCauses.some((c, ci) => c.kind === "SLOW" && c.stopIndex === k - 1 && shownCause.has(ci)))),
+            (k) => ((runStops[k]?.schDep ?? Infinity) <= now ? departSlipMs(train.number, date, namedStops[k]?.code ?? "") : 0),
+          );
+    // A stop's expected times as passengers see them: what really happened once it has, the forecast before.
+    const shownAt = (k: number): RunStop => {
+      const truth = runStops[k]!;
+      const fc = forecastStops[k] ?? truth;
+      const stState = state.stopStates[k];
+      return { ...truth, expArr: stState === "UPCOMING" ? fc.expArr : truth.expArr, expDep: stState === "DEPARTED" ? truth.expDep : fc.expDep };
+    };
+
     let liveStatus: TrainLiveRunStatus = "NOT_STARTED";
     if (!runs || cancelled) liveStatus = "CANCELLED";
     else if (state.phase === "COMPLETED") liveStatus = "COMPLETED";
@@ -525,7 +557,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       speedKmh = 0;
       speedSource = "TIMETABLE";
     }
-    const next = state.nextIndex >= 0 ? runStops[state.nextIndex] : undefined;
+    const next = state.nextIndex >= 0 ? shownAt(state.nextIndex) : undefined;
     const recorded = runs && !cancelled ? await delayUpdates(train.id, date) : [];
     // Each everyday stop the train has reached, newest first with the recorded updates.
     const lateLeaving = (x: RunStop) => Math.round(((x.expDep ?? x.expArr ?? 0) - (x.schDep ?? x.schArr ?? 0)) / 60_000);
@@ -579,8 +611,9 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     // Halts this train runs through (only Local trains stop at them): placed on the stretch by distance, with the
     // time the train gets to the halt and the time it clears it, on the same speed curve the live position uses.
     const passThroughAfter = (idx: number): NonNullable<TrainStationStatus["passThrough"]> => {
-      const a = runStops[idx];
-      const b = runStops[idx + 1];
+      const started = idx <= state.lastIndex;
+      const a = started ? runStops[idx] : forecastStops[idx];
+      const b = started ? runStops[idx + 1] : forecastStops[idx + 1];
       if (!a || !b) return [];
       const at = (x: number | null, y: number | null, f: number) => (x !== null && y !== null ? Math.round(x + (y - x) * f) : null);
       return haltsBetween(a.code, b.code).map((h) => {
@@ -649,10 +682,13 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         actualArrival: stState !== "UPCOMING" ? rs.expArr : null,
         scheduledDeparture: rs.schDep,
         actualDeparture: stState === "DEPARTED" ? rs.expDep : null,
-        expectedArrival: rs.expArr,
-        expectedDeparture: rs.expDep,
+        expectedArrival: shownAt(idx).expArr,
+        expectedDeparture: shownAt(idx).expDep,
+        // How the train really runs (the live position follows these); the expected times above are what is known now.
+        runArrival: rs.expArr,
+        runDeparture: rs.expDep,
         haltMinutes: rs.schArr && rs.schDep ? Math.round((rs.schDep - rs.schArr) / 60_000) : null,
-        delayMinutes: lateAt(rs),
+        delayMinutes: lateAt(shownAt(idx)),
         status,
         hold: (() => {
           const h = linePlan?.holds.find((x) => x.stopIndex === idx);
@@ -663,6 +699,8 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           const h = linePlan?.holds.find((x) => x.stopIndex === idx);
           const b = runStops[idx + 1];
           if (!l || (!h && !l.incident) || !b || rs.expDep === null || b.expArr === null) return null;
+          // An everyday stop shows from the moment the train stops there, not before.
+          if (l.incident && !shownIncident.has(idx)) return null;
           const at = rs.expDep + lineStopArrivalMs(b.distanceKm - rs.distanceKm, b.expArr - rs.expDep, l.stop, false, isGhatSection(rs.code, b.code));
           return {
             where: l.where,
@@ -681,9 +719,15 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
             until: at + l.stop.ms,
           };
         })(),
+        // A stop on the line the train will make but nobody knows of yet: only where it is (for the moving train).
+        motionStop: (() => {
+          const l = lineHolds.get(idx);
+          return l?.incident && !shownIncident.has(idx) ? { sectionKm: l.stop.km, ms: l.stop.ms } : null;
+        })(),
         slowRunning: (() => {
-          const c = usedCauses.find((x) => x.kind === "SLOW" && x.stopIndex === idx);
-          return c ? { label: c.label, minutes: c.minutes } : null;
+          const ci = usedCauses.findIndex((x) => x.kind === "SLOW" && x.stopIndex === idx);
+          const c = usedCauses[ci];
+          return c && shownCause.has(ci) ? { label: c.label, minutes: c.minutes } : null;
         })(),
         passThrough: passThroughAfter(idx),
         passes: (linePlan?.passes ?? []).filter((x) => x.stopIndex === idx).map((x) => ({ kind: x.kind, at: x.at, otherNumber: x.other.number, otherName: x.other.name })),
@@ -706,9 +750,9 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       source: { code: s0.code, name: getStation(s0.code)?.name ?? s0.code, lat: srcCoords?.lat ?? null, lng: srcCoords?.lng ?? null },
       destination: { code: sLast.code, name: getStation(sLast.code)?.name ?? sLast.code, lat: dstCoords?.lat ?? null, lng: dstCoords?.lng ?? null },
       scheduledDeparture: first?.schDep ?? null,
-      expectedDeparture: first?.expDep ?? null,
+      expectedDeparture: first ? shownAt(0).expDep : null,
       scheduledArrival: last?.schArr ?? null,
-      expectedArrival: last?.expArr ?? null,
+      expectedArrival: last ? shownAt(runStops.length - 1).expArr : null,
       currentStationCode,
       currentStationName,
       currentSection,
@@ -738,7 +782,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           ? `Live GPS from the train, updated ${Math.max(0, Math.round((now - gps.at) / 1000))} s ago${gps.accuracyM !== null ? ` (accurate to about ${gps.accuracyM} m)` : ""}. Delay and arrival times are worked out from the train's real position.`
           : fix && fixAge < 60 * 60_000 && runs && !cancelled
             ? `GPS from the train was last received ${Math.round(fixAge / 60_000)} min ago (no signal now, e.g. in a ghat section or tunnel). Showing the timetable estimate until it returns.`
-            : "No live GPS from this train right now: the position is estimated from the Surya Travels timetable and delays reported by Surya operations."),
+            : ""),
       lastUpdatedAt: now,
       stale: false,
       stops,

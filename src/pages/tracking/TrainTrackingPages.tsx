@@ -73,8 +73,10 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
     // a halt at its expected departure and the speed changes the moment it enters a new section, without waiting
     // for the server.
     if (status.status === "NOT_STARTED" || status.status === "COMPLETED" || status.status === "CANCELLED" || ci < 0) return base;
-    const arrOf = (i: number) => stops[i]!.actualArrival ?? stops[i]!.expectedArrival ?? stops[i]!.scheduledArrival;
-    const depOf = (i: number) => stops[i]!.actualDeparture ?? stops[i]!.expectedDeparture ?? stops[i]!.scheduledDeparture;
+    // The train moves as it really runs (runArrival/runDeparture), which can differ from the expected times shown
+    // while a delay ahead has not happened yet.
+    const arrOf = (i: number) => stops[i]!.runArrival ?? stops[i]!.actualArrival ?? stops[i]!.expectedArrival ?? stops[i]!.scheduledArrival;
+    const depOf = (i: number) => stops[i]!.runDeparture ?? stops[i]!.actualDeparture ?? stops[i]!.expectedDeparture ?? stops[i]!.scheduledDeparture;
     for (let i = ci; i < stops.length; i++) {
       const dep = depOf(i);
       if (dep === null) return i === ci ? base : { ...base, lat: stops[i]!.lat ?? base.lat, lng: stops[i]!.lng ?? base.lng, km: stops[i]!.distanceKm, speed: 0, halted: true, fromIndex: i, nextIndex: -1 };
@@ -91,13 +93,16 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
         if (!hasCoords(i) || !hasCoords(i + 1)) return base;
         const span = stops[i + 1]!.distanceKm - stops[i]!.distanceKm;
         const ls = stops[i]!.lineStop ?? null;
-        const m = sectionMotionWithStop(span, arr - dep, now - dep, !ls && (status.delayMinutes ?? 0) > 0, isGhatSection(stops[i]!.code, stops[i + 1]!.code), ls ? { km: ls.sectionKm, ms: ls.ms } : null);
+        // A stop on the line nobody knows of yet still stops the train; it is told once the train has stopped.
+        const ms = stops[i]!.motionStop ?? null;
+        const stopAt = ls ? { km: ls.sectionKm, ms: ls.ms } : ms ? { km: ms.sectionKm, ms: ms.ms } : null;
+        const m = sectionMotionWithStop(span, arr - dep, now - dep, !stopAt && (status.delayMinutes ?? 0) > 0, isGhatSection(stops[i]!.code, stops[i + 1]!.code), stopAt);
         const km = stops[i]!.distanceKm + m.km;
         // "Ghat section" only while the train is on the ghat part of this section.
         const range = ghatRangeKm(stops[i]!.code, stops[i + 1]!.code, span);
         const onGhat = range !== null && m.km >= range[0] && m.km <= range[1];
         const stopped = m.phase === "STOPPED" && ls ? ls : null;
-        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: stopped ? stopped.until : null, phase: m.phase, ghat: onGhat, restricted: Boolean(m.restricted), lineStop: stopped, fromIndex: i, nextIndex: i + 1 };
+        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: stopped ? stopped.until : null, phase: m.phase, ghat: onGhat, restricted: Boolean(m.restricted), lineStop: stopped, suddenStop: m.phase === "STOPPED" && !stopped, fromIndex: i, nextIndex: i + 1 };
       }
     }
     return base;
@@ -138,7 +143,7 @@ function liveEvent(status: TrainLiveStatus, live: ReturnType<typeof useLivePosit
   if (!a) return null;
   const MIN = 60_000;
   if (live.halted) {
-    const arr = a.actualArrival ?? a.expectedArrival ?? a.scheduledArrival;
+    const arr = a.runArrival ?? a.actualArrival ?? a.expectedArrival ?? a.scheduledArrival;
     if (live.fromIndex === 0 || arr === null) return { text: `At ${a.name}, ready to depart`, short: "At platform", tone: "halted" };
     if (live.nextIndex < 0 || now - arr < MIN) return { text: `Arrived at ${a.name}`, short: "Arrived", tone: "arrived" };
     return { text: `Halted at ${a.name}`, short: "Halted here", tone: "halted" };
@@ -155,7 +160,7 @@ function liveEvent(status: TrainLiveStatus, live: ReturnType<typeof useLivePosit
     });
     if (left) return { text: `Departed ${left.name} (no stop)`, short: `Departed ${left.name}`, tone: "departed" };
   }
-  const dep = a.actualDeparture ?? a.expectedDeparture ?? a.scheduledDeparture;
+  const dep = a.runDeparture ?? a.actualDeparture ?? a.expectedDeparture ?? a.scheduledDeparture;
   if (dep !== null && now >= dep && now - dep < MIN) return { text: `Departed ${a.name}`, short: `Departed ${a.name}`, tone: "departed" };
   return null;
 }
@@ -256,7 +261,7 @@ export function TrainTrackingSearchPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded bg-navy-900 px-2 py-0.5 text-xs font-bold text-white">{t.trainNumber}</span>
                     <span className="truncate font-semibold text-navy-900">{t.trainName}</span>
-                    <Badge tone={t.dataMode === "LIVE" ? "green" : "amber"}>{t.dataMode}</Badge>
+                    {t.dataMode === "LIVE" && <Badge tone="green">LIVE GPS</Badge>}
                   </div>
                   <p className="mt-1 text-xs text-muted">
                     {t.sourceName} ({t.sourceCode}) → {t.destinationName} ({t.destinationCode}) · Dep {t.scheduledDeparture}
@@ -418,7 +423,7 @@ export function TrainTrackingDetailPage() {
             ? "Live GPS position"
             : livePos.halted
             ? `Halted at ${liveWhere(status, livePos).at ?? ""}`
-            : `Estimated on section: ${liveWhere(status, livePos).section ?? ""}`,
+            : liveWhere(status, livePos).section ?? "",
         kind: "train",
       });
     }
@@ -483,9 +488,7 @@ export function TrainTrackingDetailPage() {
                 <Train className="size-3.5" /> {status.trainNumber}
               </span>
               {status.featured && <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2.5 py-1 text-xs font-bold text-white shadow-sm">★ Featured</span>}
-              <Badge tone={status.dataMode === "LIVE" ? "green" : status.dataMode === "SCHEDULE" ? "amber" : "neutral"}>
-                {status.dataMode}
-              </Badge>
+              {status.dataMode === "LIVE" && <Badge tone="green">LIVE GPS</Badge>}
               <Badge tone={status.status === "ON_TIME" || status.status === "COMPLETED" ? "green" : status.status === "RUNNING_LATE" ? "red" : "blue"}>
                 {status.status.replace(/_/g, " ")}
               </Badge>
@@ -528,7 +531,7 @@ export function TrainTrackingDetailPage() {
           </button>
         )}
 
-        {status.providerMessage && (
+        {status.providerMessage?.trim() && (
           <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
             <span>{status.providerMessage}</span>
@@ -582,15 +585,11 @@ export function TrainTrackingDetailPage() {
         <TrackingMap
           polyline={status.routePolyline}
           markers={markers}
-          dataMode={status.dataMode}
+          dataMode={status.dataMode === "LIVE" ? "LIVE" : undefined}
           focusPoint={livePos ? [livePos.lat, livePos.lng] : null}
           estimatedLabel={
             status.positionType === "GPS"
               ? `Live GPS${status.gps?.accuracyM ? ` · ±${status.gps.accuracyM} m` : ""}`
-              : status.positionType === "SECTION_ESTIMATE"
-              ? "Estimated from timetable"
-              : status.positionType === "STATION_ESTIMATE"
-              ? "Estimated station position"
               : null
           }
           heightClass="h-[460px]"
@@ -856,15 +855,16 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
       <div className="flex items-center gap-3 rounded-xl bg-navy-900 p-3 text-white">
         <Gauge className="size-8 shrink-0 text-amber-400" />
         <div>
-          <p className="text-[11px] uppercase tracking-wide text-white/70">{status.speedSource === "GPS" ? "Live speed" : "Estimated speed (timetable)"}</p>
-          <p className="text-2xl font-bold tabular-nums leading-tight">{halted ? "Halted" : live?.lineStop ? "Stopped" : speed !== null && speed !== undefined ? `${speed} km/h` : "—"}</p>
+          <p className="text-[11px] uppercase tracking-wide text-white/70">{status.speedSource === "GPS" ? "Live speed" : "Speed"}</p>
+          <p className="text-2xl font-bold tabular-nums leading-tight">{halted ? "Halted" : live?.lineStop || (live && "suddenStop" in live && live.suddenStop) ? "Stopped" : speed !== null && speed !== undefined ? `${speed} km/h` : "—"}</p>
+          {live && "suddenStop" in live && live.suddenStop && !live.lineStop && <p className="text-[11px] text-white/80">Stopped on the line · reason coming in</p>}
           {live?.lineStop && (
             <p className="text-[11px] text-white/80">
               {live.lineStop.kind === "INCIDENT" ? live.lineStop.label : live.lineStop.where === "SIGNAL" ? "At a signal" : `In the loop at ${live.lineStop.name}`}
               {live.departsAt ? <> · moves off in <b className="tabular-nums text-white">{formatLeft(live.departsAt - now)}</b></> : null}
             </p>
           )}
-          {!halted && !live?.lineStop && live?.phase && (
+          {!halted && !live?.lineStop && live?.phase && live.phase !== "STOPPED" && (
             <p className="text-[11px] text-white/80">
               {live.phase === "ACCELERATING"
                 ? "▲ Picking up speed"
@@ -901,12 +901,12 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
         </div>
       </div>
       <div className="flex items-center gap-3 rounded-xl border border-line bg-white p-3">
-        <Satellite className={`size-7 shrink-0 ${status.positionType === "GPS" ? "text-emerald-600" : "text-amber-500"}`} />
+        {status.positionType === "GPS" ? <Satellite className="size-7 shrink-0 text-emerald-600" /> : <MapPin className="size-7 shrink-0 text-royal-600" />}
         <div className="min-w-0">
           <p className="text-[11px] uppercase tracking-wide text-muted">Position</p>
-          <p className="font-bold text-navy-900">{status.positionType === "GPS" ? "Live GPS from the train" : "Estimated from timetable"}</p>
+          <p className="truncate font-bold text-navy-900">{status.positionType === "GPS" ? "Live GPS from the train" : liveWhere(status, live).name ?? "—"}</p>
           <p className="text-xs text-muted">
-            {status.positionType === "GPS" && gpsAge !== null ? `Updated ${gpsAge}s ago${status.gps?.accuracyM ? ` · ±${status.gps.accuracyM} m` : ""}` : "Using the timetable and reported delays"}
+            {status.positionType === "GPS" && gpsAge !== null ? `Updated ${gpsAge}s ago${status.gps?.accuracyM ? ` · ±${status.gps.accuracyM} m` : ""}` : "Updates every second"}
           </p>
         </div>
       </div>

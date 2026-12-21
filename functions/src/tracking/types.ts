@@ -48,6 +48,11 @@ export interface TrainStationStatus {
   /** Line control: trains that wait here for this one (it crosses or overtakes them here). */
   passes?: { kind: string; at: number; otherNumber: string; otherName: string }[];
   /** Halts (substations) between this stop and the next that this train runs through without stopping. */
+  /** How the train really runs (the moving position follows these; expected times are what is known now). */
+  runArrival?: number | null;
+  runDeparture?: number | null;
+  /** A stop on the line ahead that is not known yet: only where it is and how long, for the moving train. */
+  motionStop?: { sectionKm: number; ms: number } | null;
   passThrough?: { code: string; name: string; lat: number | null; lng: number | null; distanceKm: number; scheduledPass: number | null; expectedPass: number | null; scheduledLeave?: number | null; expectedLeave?: number | null; passed: boolean }[];
   delayMinutes: number;
   status: "COMPLETED" | "CURRENT" | "UPCOMING";
