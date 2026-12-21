@@ -264,23 +264,91 @@ export function applyEarlyRunning(stops: RunStop[], fromIndex = 0, delayedAt = -
   return out;
 }
 
-/** Pick-up rate after leaving a station: a steady, normal climb, about 2¾ min from 0 to 178 km/h (≈0.3 m/s²). */
-const ACCEL_KMH_PER_H = 4_000;
+/**
+ * Leaving a station like a real train: it eases out of the platform (≈0.25 m/s²) to 30 km/h and keeps to 30 km/h
+ * over the station's points (the first 0.8 km), then climbs with full power. The climb is quick at low speed and
+ * tapers off as the train nears line speed (power and air resistance), so 30→100 km/h takes about a minute,
+ * 100→150 another minute and a half, and the last stretch to 175+ km/h a couple of minutes more.
+ */
+const START_ACCEL_KMH_PER_H = 3_240;
+/** Speed over the station's points, and how far they reach. */
+const YARD_KMH = 30;
+const YARD_KM = 0.8;
+/** The climb approaches a speed this much above line speed, so it reaches line speed in a finite time. */
+const CLIMB_HEADROOM_KMH = 5;
+/** Time constant of the climb at line speed (s), shorter for a lower line speed (a ghat). */
+const CLIMB_TAU_S = 85;
+/** The climb never pulls harder than this (≈0.4 m/s²): power builds up smoothly after the points. */
+const CLIMB_MAX_ACCEL_KMH_PER_H = 5_184;
 /** Line speed: cruising at 175+ km/h (with small rises and dips, 175–181 km/h). */
 const CRUISE_KMH = 178;
 /** Line speed when late and catching up (184–190 km/h). */
 const CATCH_UP_CRUISE_KMH = 187;
 /** Line speed on a ghat. */
 const GHAT_CRUISE_KMH = 60;
-/** Braking rate: Surya trains brake firmly (≈0.9 m/s²). */
-const BRAKE_KMH_PER_H = 11_700;
-/** Distance before a station where a train starts slowing for it. */
+/**
+ * Arriving like a real train: from 15 km out it eases off steadily (speed falls evenly, never a hard brake), takes
+ * the station's points (the last 0.8 km) at 30 km/h, and rolls to a gentle stop at the platform (≈0.25 m/s²).
+ * Speed only rises after leaving a station; it falls only on the way into the next.
+ */
 const APPROACH_KM = 15;
+/** Final stop at the platform, as gentle as the start (≈0.25 m/s²). */
+const STOP_DECEL_KMH_PER_H = START_ACCEL_KMH_PER_H;
+
+/** Leaving a station: ease out to the yard speed, hold it over the points, then climb to `vc`. */
+interface Pickup {
+  vy: number;
+  ta: number;
+  da: number;
+  tw: number;
+  dw: number;
+  /** Steady pull from the yard speed up to `vs`, then the tapering climb from `vs` to line speed. */
+  vs: number;
+  ts: number;
+  ds: number;
+  tau: number;
+  vinf: number;
+  tclimb: number;
+  dclimb: number;
+}
+
+function pickupFor(vc: number, spanKm: number): Pickup {
+  const yardKm = Math.min(YARD_KM, spanKm * 0.2);
+  const vy = Math.min(vc, YARD_KMH, Math.sqrt(2 * START_ACCEL_KMH_PER_H * yardKm));
+  const ta = vy / START_ACCEL_KMH_PER_H;
+  const da = (vy * vy) / (2 * START_ACCEL_KMH_PER_H);
+  const dw = Math.max(0, yardKm - da);
+  const tw = vy > 0 ? dw / vy : 0;
+  const tau = (CLIMB_TAU_S * Math.sqrt(Math.min(1, vc / CRUISE_KMH))) / 3600;
+  const vinf = vc + CLIMB_HEADROOM_KMH;
+  // Where the tapering climb would pull harder than the cap, the train pulls steadily at the cap instead.
+  const vs = Math.min(vc, Math.max(vy, vinf - CLIMB_MAX_ACCEL_KMH_PER_H * tau));
+  const ts = (vs - vy) / CLIMB_MAX_ACCEL_KMH_PER_H;
+  const ds = (vs * vs - vy * vy) / (2 * CLIMB_MAX_ACCEL_KMH_PER_H);
+  const tclimb = vc > vs ? tau * Math.log((vinf - vs) / (vinf - vc)) : 0;
+  const dclimb = vc > vs ? vinf * tclimb - (vinf - vs) * tau * (1 - Math.exp(-tclimb / tau)) : 0;
+  return { vy, ta, da, tw, dw, vs, ts, ds, tau, vinf, tclimb: ts + tclimb, dclimb: ds + dclimb };
+}
+
+/** Speed and distance `t` hours after leaving the station, during the pick-up. */
+function pickupAt(k: Pickup, t: number): { v: number; km: number } {
+  if (t < k.ta) return { v: START_ACCEL_KMH_PER_H * t, km: (START_ACCEL_KMH_PER_H * t * t) / 2 };
+  if (t < k.ta + k.tw) return { v: k.vy, km: k.da + k.vy * (t - k.ta) };
+  const u0 = Math.min(t - k.ta - k.tw, k.tclimb);
+  if (u0 < k.ts) return { v: k.vy + CLIMB_MAX_ACCEL_KMH_PER_H * u0, km: k.da + k.dw + k.vy * u0 + (CLIMB_MAX_ACCEL_KMH_PER_H * u0 * u0) / 2 };
+  const u = u0 - k.ts;
+  const e = Math.exp(-u / k.tau);
+  return { v: k.vinf - (k.vinf - k.vs) * e, km: k.da + k.dw + k.ds + k.vinf * u - (k.vinf - k.vs) * k.tau * (1 - e) };
+}
 
 interface Profile {
   vc: number;
+  /** Speed over the next station's points. */
   va: number;
-  /** Phase durations (h): pick-up, cruise, brake to approach speed, approach, final stop. */
+  pickup: Pickup;
+  /** Steady slowdown from cruise speed to `va` (km/h per hour). */
+  b: number;
+  /** Phase durations (h): pick-up, cruise, slow down, over the points, final stop. */
   t1: number;
   tc: number;
   t2: number;
@@ -294,17 +362,22 @@ interface Profile {
   d4: number;
 }
 
-/** The run through a section at cruise speed `vc`: pick up, cruise, brake to approach speed at 15 km out, stop. */
+/** The run through a section at cruise speed `vc`: pick up, cruise, ease off from 15 km out, points, stop. */
 function profileAt(spanKm: number, vc: number): Profile | null {
   const zone = Math.min(APPROACH_KM, spanKm * 0.35);
-  const va = Math.min(vc, Math.max(30, vc * 0.55));
-  const d1 = (vc * vc) / (2 * ACCEL_KMH_PER_H);
-  const d2 = (vc * vc - va * va) / (2 * BRAKE_KMH_PER_H);
-  const d4 = (va * va) / (2 * BRAKE_KMH_PER_H);
-  const d3 = zone - d2 - d4;
+  const yardKm = Math.min(YARD_KM, spanKm * 0.2);
+  const va = Math.min(vc, YARD_KMH, Math.sqrt(2 * STOP_DECEL_KMH_PER_H * yardKm));
+  const pickup = pickupFor(vc, spanKm);
+  const d1 = pickup.da + pickup.dw + pickup.dclimb;
+  const t1 = pickup.ta + pickup.tw + pickup.tclimb;
+  const d4 = (va * va) / (2 * STOP_DECEL_KMH_PER_H);
+  const d3 = Math.max(0, yardKm - d4);
+  const d2 = zone - d3 - d4;
   const dc = spanKm - d1 - zone;
-  if (d3 < 0 || dc < 0) return null;
-  return { vc, va, t1: vc / ACCEL_KMH_PER_H, tc: dc / vc, t2: (vc - va) / BRAKE_KMH_PER_H, t3: d3 / va, t4: va / BRAKE_KMH_PER_H, d1, dc, d2, d3, d4 };
+  if (d2 <= 0 || dc < 0) return null;
+  const b = vc > va ? (vc * vc - va * va) / (2 * d2) : 0;
+  const t2 = vc > va ? (vc - va) / b : d2 / Math.max(vc, 1);
+  return { vc, va, pickup, b, t1, tc: dc / vc, t2, t3: va > 0 ? d3 / va : 0, t4: va / STOP_DECEL_KMH_PER_H, d1, dc, d2, d3, d4 };
 }
 const totalH = (p: Profile) => p.t1 + p.tc + p.t2 + p.t3 + p.t4;
 
@@ -347,7 +420,7 @@ export function sectionMotion(
   // Find the cruise speed whose run takes exactly T. Slower cruise → longer run, so bisect.
   let stretch = 1; // > 1 only when even the fastest run is too slow: the profile is then squeezed to fit T.
   if (!p) {
-    p = { vc: span / T, va: span / T, t1: 0, tc: T, t2: 0, t3: 0, t4: 0, d1: 0, dc: span, d2: 0, d3: 0, d4: 0 };
+    p = { vc: span / T, va: span / T, pickup: pickupFor(0, span), b: 0, t1: 0, tc: T, t2: 0, t3: 0, t4: 0, d1: 0, dc: span, d2: 0, d3: 0, d4: 0 };
   } else if (totalH(p) >= T) {
     stretch = totalH(p) / T;
   } else {
@@ -373,8 +446,7 @@ export function sectionMotion(
   const e2 = ec + p.t2;
   const e3 = e2 + p.t3;
   if (tt < e1) {
-    v = ACCEL_KMH_PER_H * tt;
-    km = (ACCEL_KMH_PER_H * tt * tt) / 2;
+    ({ v, km } = pickupAt(p.pickup, tt));
     phase = "ACCELERATING";
   } else if (tt < ec) {
     const u = tt - e1;
@@ -383,8 +455,8 @@ export function sectionMotion(
     phase = "CRUISING";
   } else if (tt < e2) {
     const u = tt - ec;
-    v = p.vc - BRAKE_KMH_PER_H * u;
-    km = p.d1 + p.dc + p.vc * u - (BRAKE_KMH_PER_H * u * u) / 2;
+    v = p.vc - p.b * u;
+    km = p.d1 + p.dc + p.vc * u - (p.b * u * u) / 2;
     phase = "BRAKING";
   } else if (tt < e3) {
     v = p.va;
@@ -392,8 +464,8 @@ export function sectionMotion(
     phase = "BRAKING";
   } else {
     const left = Math.max(0, totalH(p) - tt);
-    v = BRAKE_KMH_PER_H * left;
-    km = span - (BRAKE_KMH_PER_H * left * left) / 2;
+    v = STOP_DECEL_KMH_PER_H * left;
+    km = span - (STOP_DECEL_KMH_PER_H * left * left) / 2;
     phase = "BRAKING";
   }
   v *= stretch;
