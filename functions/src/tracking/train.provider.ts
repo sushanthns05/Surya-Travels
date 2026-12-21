@@ -288,9 +288,9 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     const lineStopsByArrival = new Map([...lineHolds].map(([i, l]) => [i + 1, l.stop]));
     // Slow running on a stretch: the train still runs, just slower, so the stretch takes longer.
     const slowByArrival = new Map(usedCauses.filter((c) => c.kind === "SLOW").map((c) => [c.stopIndex + 1, c.minutes * 60_000]));
-    const withHolds = (rs: RunStop[], fromIdx: number, shown?: { incident: (i: number) => boolean; cause: (i: number) => boolean }): RunStop[] => {
+    const withHolds = (rs: RunStop[], fromIdx: number, shown?: { incident: (i: number) => boolean; cause: (i: number) => boolean; hold: (i: number) => boolean }): RunStop[] => {
       const holds = [
-        ...cappedHolds(fromIdx),
+        ...cappedHolds(fromIdx).filter((h) => !shown || shown.hold(h.stopIndex)),
         ...incidentHolds.filter((h) => h.stopIndex >= fromIdx && (!shown || shown.incident(h.stopIndex))),
         ...causeHolds.filter((h, ci) => h.stopIndex >= fromIdx && (!shown || shown.cause(ci))),
       ];
@@ -431,6 +431,21 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     // start or a longer halt still ahead is not known yet, so expected times further on leave it out (the train
     // itself, on the map and the timeline, runs as it really does). Small slips at the platform show only once they
     // happen too.
+    // A wait line control has planned shows once the train is waiting: in the station when it gets there, out on
+    // the line when it stops at the signal or in the loop.
+    const lineStopAt = (i: number): number | null => {
+      const l = lineHolds.get(i);
+      const a = runStops[i];
+      const b = runStops[i + 1];
+      if (!l || !a || !b || a.expDep === null || b.expArr === null) return null;
+      return a.expDep + lineStopArrivalMs(b.distanceKm - a.distanceKm, b.expArr - a.expDep, l.stop, false, isGhatSection(a.code, b.code));
+    };
+    const holdShown = (i: number): boolean => {
+      if (lineHolds.has(i)) { const at = lineStopAt(i); return at !== null && now >= at; }
+      const x = runStops[i];
+      const at = x ? (x.expArr ?? x.schDep) : null;
+      return at !== null && now >= at;
+    };
     const shownCause = new Set(usedCauses.map((c, ci) => ({ c, ci })).filter(({ c }) => { const at = causeAt(c); return at !== null && now >= at; }).map(({ ci }) => ci));
     const shownIncident = new Set(reachedIncidents);
     const arrivedBy = (k: number) => { const x = runStops[k]; return Boolean(x && x.expArr !== null && x.expArr <= now); };
@@ -438,10 +453,10 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       gps || !runs || cancelled || runStops.length < 2
         ? runStops
         : applyEarlyRunning(
-            withHolds(buildRunStops(date, namedStops, delayMinutesBase, delayFromIndex), 0, { incident: (i) => shownIncident.has(i), cause: (ci) => shownCause.has(ci) }),
+            withHolds(buildRunStops(date, namedStops, delayMinutesBase, delayFromIndex), 0, { incident: (i) => shownIncident.has(i), cause: (ci) => shownCause.has(ci), hold: holdShown }),
             0,
             delayMinutesBase > 0 ? delayFromIndex : -1,
-            new Map([...lineStopsByArrival].filter(([k]) => !lineHolds.get(k - 1)?.incident || shownIncident.has(k - 1))),
+            new Map([...lineStopsByArrival].filter(([k]) => (lineHolds.get(k - 1)?.incident ? shownIncident.has(k - 1) : holdShown(k - 1)))),
             (k) => { const e = earlyAllowanceMs(train.number, date, namedStops[k]?.code ?? ""); return arrivedBy(k) ? e : Math.max(0, e); },
             new Map([...slowByArrival].filter(([k]) => usedCauses.some((c, ci) => c.kind === "SLOW" && c.stopIndex === k - 1 && shownCause.has(ci)))),
             (k) => ((runStops[k]?.schDep ?? Infinity) <= now ? departSlipMs(train.number, date, namedStops[k]?.code ?? "") : 0),
@@ -576,7 +591,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     ].sort((x, y) => y.at - x.at);
     // A wait planned by line control explains a delay that operations have not given a reason for.
     function holdReason() {
-      const holds = linePlan?.holds ?? [];
+      const holds = (linePlan?.holds ?? []).filter((h) => holdShown(h.stopIndex));
       if (!holds.length) return null;
       const from = Math.max(0, state.lastIndex);
       const h = holds.find((x) => x.stopIndex >= from) ?? holds[holds.length - 1]!;
@@ -692,7 +707,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         status,
         hold: (() => {
           const h = linePlan?.holds.find((x) => x.stopIndex === idx);
-          return h && !lineHolds.has(idx) ? { minutes: Math.min(30, h.minutes), kind: h.kind, label: HOLD_LABELS[h.kind], toCode: h.toCode, otherNumber: h.other.number, otherName: h.other.name } : null;
+          return h && !lineHolds.has(idx) && holdShown(idx) ? { minutes: Math.min(30, h.minutes), kind: h.kind, label: HOLD_LABELS[h.kind], toCode: h.toCode, otherNumber: h.other.number, otherName: h.other.name } : null;
         })(),
         lineStop: (() => {
           const l = lineHolds.get(idx);
@@ -700,7 +715,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           const b = runStops[idx + 1];
           if (!l || (!h && !l.incident) || !b || rs.expDep === null || b.expArr === null) return null;
           // An everyday stop shows from the moment the train stops there, not before.
-          if (l.incident && !shownIncident.has(idx)) return null;
+          if (l.incident ? !shownIncident.has(idx) : !holdShown(idx)) return null;
           const at = rs.expDep + lineStopArrivalMs(b.distanceKm - rs.distanceKm, b.expArr - rs.expDep, l.stop, false, isGhatSection(rs.code, b.code));
           return {
             where: l.where,
@@ -722,7 +737,8 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         // A stop on the line the train will make but nobody knows of yet: only where it is (for the moving train).
         motionStop: (() => {
           const l = lineHolds.get(idx);
-          return l?.incident && !shownIncident.has(idx) ? { sectionKm: l.stop.km, ms: l.stop.ms } : null;
+          const hidden = l && (l.incident ? !shownIncident.has(idx) : !holdShown(idx));
+          return l && hidden ? { sectionKm: l.stop.km, ms: l.stop.ms } : null;
         })(),
         slowRunning: (() => {
           const ci = usedCauses.findIndex((x) => x.kind === "SLOW" && x.stopIndex === idx);
