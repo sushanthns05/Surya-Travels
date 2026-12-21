@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEarlyRunning, earlyAllowanceMs, naturalRunMs, sectionMotion, timetableRunMs, type RunStop } from "../shared";
+import { applyEarlyRunning, departSlipMs, earlyAllowanceMs, naturalRunMs, sectionMotion, timetableRunMs, type RunStop } from "../shared";
 
 const MIN = 60_000;
 
@@ -115,7 +115,7 @@ describe("train speed profile", () => {
     const c = { upTo3: 0, upTo7: 0, upTo15: 0, upTo20: 0, upTo30: 0 };
     for (let i = 0; i < 4000; i++) {
       const m = earlyAllowanceMs(String(90000 + i), "2026-12-22", "KNGL") / MIN;
-      expect(m).toBeGreaterThanOrEqual(0);
+      expect(m).toBeGreaterThanOrEqual(-1.5);
       expect(m).toBeLessThanOrEqual(30);
       if (m <= 3) c.upTo3++;
       else if (m <= 7) c.upTo7++;
@@ -141,6 +141,33 @@ describe("train speed profile", () => {
     expect(slow[1]!.expArr).toBe(base + 70 * MIN);
     // With no limit it runs at line speed.
     expect(applyEarlyRunning([st("YPR", 6, 0, 5), st("KNGL", 73, 68, 70)])[1]!.expArr).toBe(base + 5 * MIN + naturalRunMs(67));
+  });
+
+  it("gets in a minute late now and then, and about half the time leaves a minute or so after its booked time", () => {
+    let lateIn = 0;
+    let slipped = 0;
+    for (let i = 0; i < 2000; i++) {
+      if (earlyAllowanceMs(String(90000 + i), "2026-12-22", "SKLR") < 0) lateIn++;
+      const d = departSlipMs(String(90000 + i), "2026-12-22", "SKLR");
+      expect(d).toBeGreaterThanOrEqual(0);
+      expect(d).toBeLessThanOrEqual(100_000);
+      if (d >= 40_000) slipped++;
+    }
+    expect(lateIn).toBeGreaterThan(200);
+    expect(lateIn).toBeLessThan(700);
+    expect(slipped).toBeGreaterThan(850);
+    expect(slipped).toBeLessThan(1150);
+    const base = Date.UTC(2026, 11, 21, 17, 15);
+    const st = (code: string, km: number, arr: number | null, dep: number | null): RunStop => ({
+      code, name: code, city: "", distanceKm: km, day: 1,
+      schArr: arr === null ? null : base + arr * MIN, schDep: dep === null ? null : base + dep * MIN,
+      expArr: arr === null ? null : base + arr * MIN, expDep: dep === null ? null : base + dep * MIN,
+    });
+    // Expected 10:45, gets in at 10:46; booked out at 11:00, leaves at 11:01. The next stop is reached later too.
+    const out = applyEarlyRunning([st("HAS", 183, -37, -35), st("SKLR", 225, 0, 15), st("SBHR", 271, 150, 152)], 0, -1, undefined, (k) => (k === 1 ? -1 * MIN : 0), undefined, (k) => (k === 1 ? 60_000 : 0));
+    expect(out[1]!.expArr).toBe(base + 1 * MIN);
+    expect(out[1]!.expDep).toBe(base + 16 * MIN);
+    expect(out[2]!.expArr).toBe(base + 150 * MIN);
   });
 
   it("with time in hand runs fast on the open line and slows for restrictions, not one low speed", () => {

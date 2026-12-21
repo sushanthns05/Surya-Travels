@@ -1,6 +1,6 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
-import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, earlyAllowanceMs, elapsedAtKm, type LineStop, routePath, pointOnSection } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, earlyAllowanceMs, departSlipMs, elapsedAtKm, type LineStop, routePath, pointOnSection } from "../shared";
 import { runPlanFor } from "./lineControl";
 import { getRetimeFrom } from "../lib/timetable";
 import { delayUpdates, findTrains, pickStartDate, reasonLabel, runStatusId } from "../trains/tracking";
@@ -304,6 +304,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           lineStopsByArrival,
           (k) => earlyAllowanceMs(train.number, date, namedStops[k]?.code ?? ""),
           slowByArrival,
+          (k) => departSlipMs(train.number, date, namedStops[k]?.code ?? ""),
         )
       : [];
     let state = computeRunState(runStops, now, cancelled || !runs);

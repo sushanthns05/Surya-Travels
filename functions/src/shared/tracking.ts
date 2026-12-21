@@ -245,6 +245,15 @@ export function isGhatSection(fromCode: string, toCode: string): boolean {
  * `delayedAt` is the station where Surya operations reported a delay: the train leaves there late as reported,
  * however early it gets there.
  */
+/** Half the time a train pulls out within 20 s of its booked time, half the time 40–100 s after it (ms). */
+export function departSlipMs(trainNumber: string, startDate: string, code: string): number {
+  let h = 2166136261;
+  for (const ch of `${trainNumber}|${startDate}|${code}|depart`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  const r = ((h >>> 0) % 10_000) / 10_000;
+  const r2 = (Math.imul(h, 2654435761) >>> 0) / 4_294_967_296;
+  return Math.round((r < 0.5 ? 20 * r2 : 40 + 60 * r2) * 1000);
+}
+
 /** The most a late train makes up on one stretch. */
 const RECOVERY_MAX_MS = 8 * 60_000;
 
@@ -257,7 +266,8 @@ export function earlyAllowanceMs(trainNumber: string, startDate: string, code: s
   for (const ch of `${trainNumber}|${startDate}|${code}|early`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   const r = ((h >>> 0) % 10_000) / 10_000;
   const r2 = (Math.imul(h, 2654435761) >>> 0) / 4_294_967_296;
-  const min = r < 0.55 ? 3 * r2 : r < 0.85 ? 3 + 4 * r2 : r < 0.96 ? 7 + 8 * r2 : r < 0.99 ? 15 + 5 * r2 : 20 + 10 * r2;
+  // The first group runs from a minute and a half behind the timetable to 3 minutes ahead of it.
+  const min = r < 0.55 ? -1.5 + 4.5 * r2 : r < 0.85 ? 3 + 4 * r2 : r < 0.96 ? 7 + 8 * r2 : r < 0.99 ? 15 + 5 * r2 : 20 + 10 * r2;
   return Math.round(min * 60_000);
 }
 
@@ -270,29 +280,40 @@ export function applyEarlyRunning(
   earlyLimitMs?: (k: number) => number,
   /** Extra running time on the section into stop k (ms): slow running behind a caution order, track work… */
   slowRunMs?: Map<number, number>,
+  /** How long after its booked time the train really pulls out of stop k (ms): a door, the guard's signal… */
+  departSlipMs?: (k: number) => number,
 ): RunStop[] {
   const out = stops.map((x) => ({ ...x }));
   for (let k = Math.max(1, fromIndex); k < out.length; k++) {
     const prev = out[k - 1]!;
     const cur = out[k]!;
+    // Trains do not leave on the stroke of the minute: about half pull out up to a minute or so after time.
+    if (departSlipMs && prev.expDep !== null && prev.schDep !== null && k - 1 !== delayedAt) prev.expDep = Math.max(prev.expDep, prev.schDep + departSlipMs(k - 1));
     if (prev.expDep === null || cur.expArr === null) continue;
     const span = cur.distanceKm - prev.distanceKm;
     if (span <= 0) continue;
-    const late = prev.schDep !== null && prev.expDep - prev.schDep > 60_000;
+    // Late enough to run at catch-up speed (a slip of a minute or so at the platform is not).
+    const late = prev.schDep !== null && prev.expDep - prev.schDep > 2 * 60_000;
     const ghat = isGhatSection(prev.code, cur.code);
     // A stop out on the line costs its wait plus a second stop-and-start.
     const ls = lineStops?.get(k);
     const extra = (slowRunMs?.get(k) ?? 0) + (ls?.ms ?? 0);
     const run = (ls ? lineStopRunMs(span, ls, late, ghat) : naturalRunMs(span, late, ghat)) + (slowRunMs?.get(k) ?? 0);
     let arr = prev.expDep + run;
+    let target: number | null = null;
     if (earlyLimitMs && cur.schArr !== null) {
       // Like a real train: with time in hand it keeps to the timetable (fast on the open line, slower through
       // restrictions) and gets in on time or a little early. What happened on the way (a stop on the line, slow
       // running) still makes it later. A late train makes up a few minutes on each stretch, not all at once.
-      arr = Math.max(arr, cur.schArr - earlyLimitMs(k) + extra);
+      target = cur.schArr - earlyLimitMs(k) + extra;
+      arr = Math.max(arr, target);
       if (late && prev.schDep !== null) arr = Math.max(arr, cur.expArr - Math.min(RECOVERY_MAX_MS, 0.25 * Math.max(0, cur.schArr - prev.schDep)));
     }
-    if (arr >= cur.expArr) continue;
+    if (arr >= cur.expArr) {
+      // Now and then it gets in a minute or so after the expected time (a slow approach, waiting at the home signal).
+      if (target === null || late || target <= cur.expArr || target - cur.expArr > 2 * 60_000) continue;
+      arr = target;
+    }
     const oldArr = cur.expArr;
     cur.expArr = arr;
     if (cur.expDep !== null && cur.schDep !== null && k !== delayedAt) {
@@ -300,6 +321,7 @@ export function applyEarlyRunning(
       // A planned wait (the train stays longer than its halt) keeps its departure time.
       const held = cur.expDep - oldArr > halt + 30_000;
       if (!held) cur.expDep = Math.max(cur.schDep, Math.min(cur.expDep, arr + halt));
+      cur.expDep = Math.max(cur.expDep, arr + 30_000);
     }
   }
   return out;
