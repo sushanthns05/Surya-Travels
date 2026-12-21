@@ -164,6 +164,10 @@ export interface DelayUpdate {
 
 /** STOPPED: standing out on the line (at a signal or in a passing loop), not at a station. */
 export type SectionPhase = "ACCELERATING" | "CRUISING" | "BRAKING" | "STOPPED";
+/** Where the train is on a stretch and how fast it is going; `restricted` while it is slowed for a speed restriction. */
+export type SectionMotion = { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean; restricted?: boolean };
+/** Phase of the speed wave where it is back at the average speed and rising (so it joins the climb and the braking smoothly). */
+const WAVE_START = 2 * Math.PI - Math.acos(1 - 2 * Math.sqrt(0.375));
 
 /** Normal cruising speed cap for Surya Travels trains (km/h). */
 export const NORMAL_TRAIN_SPEED_KMH = 175;
@@ -241,11 +245,29 @@ export function isGhatSection(fromCode: string, toCode: string): boolean {
  * `delayedAt` is the station where Surya operations reported a delay: the train leaves there late as reported,
  * however early it gets there.
  */
+/** The most a late train makes up on one stretch. */
+const RECOVERY_MAX_MS = 8 * 60_000;
+
+/**
+ * How early a train with time in hand gets to a station: mostly right on time or a few minutes early, sometimes
+ * up to a quarter of an hour, now and then 20–30 minutes. The same for a given train, date and station every time.
+ */
+export function earlyAllowanceMs(trainNumber: string, startDate: string, code: string): number {
+  let h = 2166136261;
+  for (const ch of `${trainNumber}|${startDate}|${code}|early`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  const r = ((h >>> 0) % 10_000) / 10_000;
+  const r2 = (Math.imul(h, 2654435761) >>> 0) / 4_294_967_296;
+  const min = r < 0.55 ? 3 * r2 : r < 0.85 ? 3 + 4 * r2 : r < 0.96 ? 7 + 8 * r2 : r < 0.99 ? 15 + 5 * r2 : 20 + 10 * r2;
+  return Math.round(min * 60_000);
+}
+
 export function applyEarlyRunning(
   stops: RunStop[],
   fromIndex = 0,
   delayedAt = -1,
   lineStops?: Map<number, LineStop>,
+  /** How early the train may get to stop k (ms) when it has time in hand; with no limit it runs at line speed. */
+  earlyLimitMs?: (k: number) => number,
   /** Extra running time on the section into stop k (ms): slow running behind a caution order, track work… */
   slowRunMs?: Map<number, number>,
 ): RunStop[] {
@@ -260,11 +282,16 @@ export function applyEarlyRunning(
     const ghat = isGhatSection(prev.code, cur.code);
     // A stop out on the line costs its wait plus a second stop-and-start.
     const ls = lineStops?.get(k);
+    const extra = (slowRunMs?.get(k) ?? 0) + (ls?.ms ?? 0);
     const run = (ls ? lineStopRunMs(span, ls, late, ghat) : naturalRunMs(span, late, ghat)) + (slowRunMs?.get(k) ?? 0);
-    // Like a real train: it always runs at line speed (a late one at its catch-up speed) and gets in when it gets
-    // in, early if the timetable has time to spare. It never slows down just to keep to the timetable; it waits
-    // at the platform instead and never leaves before its booked departure.
-    const arr = prev.expDep + run;
+    let arr = prev.expDep + run;
+    if (earlyLimitMs && cur.schArr !== null) {
+      // Like a real train: with time in hand it keeps to the timetable (fast on the open line, slower through
+      // restrictions) and gets in on time or a little early. What happened on the way (a stop on the line, slow
+      // running) still makes it later. A late train makes up a few minutes on each stretch, not all at once.
+      arr = Math.max(arr, cur.schArr - earlyLimitMs(k) + extra);
+      if (late && prev.schDep !== null) arr = Math.max(arr, cur.expArr - Math.min(RECOVERY_MAX_MS, 0.25 * Math.max(0, cur.schArr - prev.schDep)));
+    }
     if (arr >= cur.expArr) continue;
     const oldArr = cur.expArr;
     cur.expArr = arr;
@@ -523,8 +550,10 @@ interface Profile {
 const decel = (v0: number, v1: number, d: number) => (v0 > v1 && d > 0 ? { b: (v0 * v0 - v1 * v1) / (2 * d), t: (2 * d) / (v0 + v1) } : { b: 0, t: d / Math.max(v0, 1) });
 
 /** The run through a section at cruise speed `vc`: pick up, cruise, ease off from 15 km out, crawl in, stop. */
-function profileAt(spanKm: number, vc: number): Profile | null {
-  const zone = Math.min(APPROACH_KM, spanKm * 0.45);
+function profileAt(spanKm: number, vc: number, eased = false): Profile | null {
+  // Braking distance grows with the square of speed: from line speed the train eases off 15 km out; running easier
+  // (a stretch with time in hand) it starts much nearer the station, so it does not crawl the last quarter hour.
+  const zone = Math.min(APPROACH_KM, eased ? 2 + APPROACH_KM * Math.min(1, (vc / CRUISE_KMH) ** 2) : APPROACH_KM, spanKm * 0.45);
   const m2 = Math.min(SLOW_AT_KM, zone * 0.25);
   const m05 = Math.min(CRAWL_AT_KM, m2 * 0.3);
   const va = Math.min(vc, SLOW_KMH);
@@ -582,7 +611,7 @@ export function sectionMotion(
   catchingUp = false,
   /** Whether this is a real ghat section (see isGhatSection); never guessed from the timetable. */
   ghat = false,
-): { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean } {
+): SectionMotion {
   const T = Math.max(1, durationMs) / 3_600_000; // hours
   const t = Math.min(Math.max(0, elapsedMs), durationMs) / 3_600_000;
   const span = Math.max(0.01, spanKm);
@@ -601,14 +630,20 @@ export function sectionMotion(
     let lo = 1;
     for (let i = 0; i < 50; i++) {
       const mid = (lo + hi) / 2;
-      const q = profileAt(span, mid);
+      const q = profileAt(span, mid, true);
       if (q && totalH(q) > T) lo = mid;
       else hi = mid;
     }
-    p = profileAt(span, hi) ?? p;
+    p = profileAt(span, hi, true) ?? p;
   }
 
   const tt = t * stretch; // time along the profile
+  // With time in hand the train does not trundle along at one low speed: like a real train it runs fast on the
+  // open line and slows for speed restrictions (curves, bridges, towns, level crossings), averaging the speed the
+  // stretch needs. The faster stretches stay under line speed; a short run varies less.
+  const lineV = ghat ? GHAT_CRUISE_KMH : catchingUp ? CATCH_UP_CRUISE_KMH : CRUISE_KMH;
+  const wave = !ghat && stretch === 1 ? Math.min(0.25, Math.max(0, (lineV - p.vc) / p.vc)) * Math.min(1, (p.tc * 60) / 8) : 0;
+  let restricted = false;
   const amp = ghat ? 0.12 : 0.017;
   const cycles = Math.max(1, Math.round((p.tc * 60) / (ghat ? 4 : 9))); // whole cycles, so dips and rises cancel out
   const w = (2 * Math.PI * cycles) / Math.max(p.tc, 1e-9);
@@ -630,8 +665,20 @@ export function sectionMotion(
     phase = "ACCELERATING";
   } else if (tt < ec) {
     const u = tt - e1;
-    v = p.vc * (1 + amp * Math.sin(w * u));
-    km = p.d1 + p.vc * u + (p.vc * amp * (1 - Math.cos(w * u))) / w;
+    if (wave > 0.03) {
+      // Mostly near `top`, dipping for restrictions; whole waves, so the stretch still takes exactly its time.
+      const top = p.vc * (1 + wave);
+      const drop = (top - p.vc) / 0.375;
+      const ww = (2 * Math.PI * Math.max(1, Math.round((p.tc * 60) / 8))) / Math.max(p.tc, 1e-9);
+      const th = ww * u + WAVE_START;
+      const b = (1 - Math.cos(th)) / 2;
+      v = top - drop * b * b;
+      km = p.d1 + top * u - drop * (0.375 * u - (Math.sin(th) - Math.sin(WAVE_START)) / (2 * ww) + (Math.sin(2 * th) - Math.sin(2 * WAVE_START)) / (16 * ww));
+      restricted = wave > 0.08 && b * b > 0.6;
+    } else {
+      v = p.vc * (1 + amp * Math.sin(w * u));
+      km = p.d1 + p.vc * u + (p.vc * amp * (1 - Math.cos(w * u))) / w;
+    }
     phase = "CRUISING";
   } else if (tt < eP) {
     const u = tt - ec;
@@ -656,7 +703,7 @@ export function sectionMotion(
     phase = "BRAKING";
   }
   v *= stretch;
-  return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.min(catchingUp ? MAX_TRAIN_SPEED_KMH : CRUISE_KMH + 3, Math.max(0, Math.round(v))), phase, ghat };
+  return { km: Math.min(spanKm, Math.max(0, km)), speedKmh: Math.min(catchingUp ? MAX_TRAIN_SPEED_KMH : CRUISE_KMH + 3, Math.max(0, Math.round(v))), phase, ghat, ...(restricted ? { restricted } : {}) };
 }
 
 /**
@@ -693,7 +740,7 @@ export function sectionMotionWithStop(
   catchingUp = false,
   ghat = false,
   stop?: LineStop | null,
-): { km: number; speedKmh: number; phase: SectionPhase; ghat: boolean } {
+): SectionMotion {
   if (!stop || stop.ms <= 0 || spanKm < 1.5) return sectionMotion(spanKm, durationMs, elapsedMs, catchingUp, ghat);
   const d1 = lineStopKm(spanKm, stop);
   const r1 = lineStopArrivalMs(spanKm, durationMs, stop, catchingUp, ghat);
@@ -704,3 +751,20 @@ export function sectionMotionWithStop(
   return { ...m, km: d1 + m.km };
 }
 
+
+/**
+ * When the train reaches `km` into a stretch it runs in `durationMs` (ms after leaving the first station), on the
+ * same speed curve the live position uses (pick-up, line speed, braking, any stop on the line).
+ */
+export function elapsedAtKm(spanKm: number, durationMs: number, km: number, catchingUp = false, ghat = false, stop: LineStop | null = null): number {
+  if (durationMs <= 0 || spanKm <= 0) return 0;
+  const target = Math.min(Math.max(0, km), spanKm);
+  let lo = 0;
+  let hi = durationMs;
+  for (let i = 0; i < 40 && hi - lo > 500; i++) {
+    const mid = (lo + hi) / 2;
+    if (sectionMotionWithStop(spanKm, durationMs, mid, catchingUp, ghat, stop).km < target) lo = mid;
+    else hi = mid;
+  }
+  return Math.round(hi);
+}

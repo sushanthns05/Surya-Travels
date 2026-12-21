@@ -97,7 +97,7 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
         const range = ghatRangeKm(stops[i]!.code, stops[i + 1]!.code, span);
         const onGhat = range !== null && m.km >= range[0] && m.km <= range[1];
         const stopped = m.phase === "STOPPED" && ls ? ls : null;
-        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: stopped ? stopped.until : null, phase: m.phase, ghat: onGhat, lineStop: stopped, fromIndex: i, nextIndex: i + 1 };
+        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: stopped ? stopped.until : null, phase: m.phase, ghat: onGhat, restricted: Boolean(m.restricted), lineStop: stopped, fromIndex: i, nextIndex: i + 1 };
       }
     }
     return base;
@@ -117,6 +117,62 @@ function liveWhere(status: TrainLiveStatus, live: ReturnType<typeof useLivePosit
     return { at: null, name: `${a.name} → ${b.name}`, section: `${a.name} (${a.code}) → ${b.name} (${b.code})` };
   }
   return { at: status.currentStationName ?? null, name: status.currentStationName ?? null, section: status.currentSection ?? null };
+}
+
+type LiveEvent = { text: string; short: string; tone: "arrived" | "halted" | "departed" | "passing" };
+const EVENT_STYLE: Record<LiveEvent["tone"], string> = {
+  arrived: "bg-emerald-600 text-white",
+  halted: "bg-amber-500 text-white",
+  departed: "bg-royal-600 text-white",
+  passing: "bg-violet-600 text-white",
+};
+
+/**
+ * What the train is doing at this moment, like a station announcement: it arrives (for its first minute in the
+ * platform), is halted there, departs (for a minute after it leaves), and runs through halts it does not stop at
+ * (reaching, clearing and leaving them). Null while it is simply running between stations.
+ */
+function liveEvent(status: TrainLiveStatus, live: ReturnType<typeof useLivePosition>, now: number): LiveEvent | null {
+  if (!live || live.fromIndex < 0) return null;
+  const a = status.stops[live.fromIndex];
+  if (!a) return null;
+  const MIN = 60_000;
+  if (live.halted) {
+    const arr = a.actualArrival ?? a.expectedArrival ?? a.scheduledArrival;
+    if (live.fromIndex === 0 || arr === null) return { text: `At ${a.name}, ready to depart`, short: "At platform", tone: "halted" };
+    if (live.nextIndex < 0 || now - arr < MIN) return { text: `Arrived at ${a.name}`, short: "Arrived", tone: "arrived" };
+    return { text: `Halted at ${a.name}`, short: "Halted here", tone: "halted" };
+  }
+  if (live.lineStop) return null;
+  const km = live.km;
+  const halts = a.passThrough ?? [];
+  if (km !== null && km !== undefined) {
+    const at = halts.find((h) => km >= h.distanceKm - 0.05 && km <= h.distanceKm + 0.6);
+    if (at) return { text: `Passing through ${at.name} (no stop)`, short: `Passing ${at.name}`, tone: "passing" };
+    const left = [...halts].reverse().find((h) => {
+      const leave = h.expectedLeave ?? h.expectedPass;
+      return km > h.distanceKm + 0.6 && leave !== null && leave !== undefined && now >= leave && now - leave < MIN;
+    });
+    if (left) return { text: `Departed ${left.name} (no stop)`, short: `Departed ${left.name}`, tone: "departed" };
+  }
+  const dep = a.actualDeparture ?? a.expectedDeparture ?? a.scheduledDeparture;
+  if (dep !== null && now >= dep && now - dep < MIN) return { text: `Departed ${a.name}`, short: `Departed ${a.name}`, tone: "departed" };
+  return null;
+}
+
+/** A halt's time: the timetable time, and under it (once the train has been there) the real one, green or red if late. */
+function HaltTime({ scheduled, actual, className }: { scheduled: number | null | undefined; actual: number | null | undefined; className: string }) {
+  const late = actual != null && scheduled != null ? Math.round((actual - scheduled) / 60_000) : 0;
+  return (
+    <div className={`shrink-0 whitespace-nowrap ${className}`}>
+      <p className="text-[11px] leading-3 tabular-nums text-slate-400">{scheduled != null ? formatTimeIST(scheduled) : "—"}</p>
+      {actual != null && (
+        <p className={`mt-0.5 text-[11px] font-semibold leading-3 tabular-nums ${late > 0 ? "text-red-600" : "text-emerald-600"}`} title={late > 0 ? `${late} min late` : late < 0 ? `${-late} min early` : "On time"}>
+          {formatTimeIST(actual)}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export function TrainTrackingSearchPage() {
@@ -356,7 +412,9 @@ export function TrainTrackingDetailPage() {
         pulse: status.positionType === "GPS",
         label: `${status.trainNumber} ${status.trainName}`,
         sublabel:
-          status.positionType === "GPS"
+          liveEvent(status, livePos, Date.now())
+            ? liveEvent(status, livePos, Date.now())!.text
+            : status.positionType === "GPS"
             ? "Live GPS position"
             : livePos.halted
             ? `Halted at ${liveWhere(status, livePos).at ?? ""}`
@@ -632,6 +690,9 @@ export function TrainTrackingDetailPage() {
                           <p className={`text-sm font-semibold leading-5 ${isPassed && !liveCurrent ? "text-navy-900/80" : "text-navy-900"}`}>{s.name}</p>
                           <span className="rounded bg-canvas px-1 py-px font-mono text-[10px] font-semibold text-muted">{s.code}</span>
                           {held && <span className="rounded-full bg-violet-50 px-1.5 py-px text-[10px] font-bold text-violet-700 ring-1 ring-violet-100">Waits {s.hold!.minutes}m</span>}
+                          {liveCurrent && livePos?.halted && liveEvent(status, livePos, now) && (
+                            <span className={`rounded-full px-1.5 py-px text-[10px] font-bold ${EVENT_STYLE[liveEvent(status, livePos, now)!.tone]}`}>{liveEvent(status, livePos, now)!.short}</span>
+                          )}
                         </div>
                         <p className="mt-0.5 text-[11px] text-muted">
                           {isFirst ? "Starts" : isLast ? "Ends" : `Day ${s.day}`} · {s.distanceKm} km
@@ -668,7 +729,7 @@ export function TrainTrackingDetailPage() {
                     />
                   </div>
                   {onThisStretch && livePos ? (
-                    <LiveStretch from={s} next={status.stops[idx + 1]!} km={livePos.km} speed={livePos.speed} halts={halts} lineStop={s.lineStop ?? null} stoppedNow={Boolean(livePos.lineStop)} />
+                    <LiveStretch from={s} next={status.stops[idx + 1]!} km={livePos.km} speed={livePos.speed} halts={halts} lineStop={s.lineStop ?? null} stoppedNow={Boolean(livePos.lineStop)} event={liveEvent(status, livePos, now)} />
                   ) : (
                     <>
                       {[...halts.filter((h) => !(s.lineStop?.where === "LOOP" && s.lineStop.code === h.code)).map((h) => ({ km: h.distanceKm, el: <PassThroughRow key={h.code} halt={h} passed={haltPassed(h)} /> })),
@@ -762,6 +823,7 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
   const speed = live ? live.speed : status.speedKmh;
   const halted = live ? live.halted : speed === 0;
   const gpsAge = status.gps ? Math.max(0, Math.round((now - status.gps.updatedAt) / 1000)) : null;
+  const event = liveEvent(status, live, now);
   if (status.status === "NOT_STARTED" || status.status === "COMPLETED" || status.status === "CANCELLED" || status.status === "DATA_UNAVAILABLE") {
     return (
       <div className="mt-4 rounded-xl border border-line bg-canvas/60 p-3 text-sm text-navy-900">
@@ -778,7 +840,19 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
     );
   }
   return (
-    <div className="mt-4 grid gap-3 sm:grid-cols-3">
+    <>
+    {event && (
+      <div className="mt-4 flex" role="status" aria-live="polite">
+        <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-semibold shadow-sm ${EVENT_STYLE[event.tone]}`}>
+          <span className="relative flex size-2">
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-white/70 motion-reduce:animate-none" />
+            <span className="relative inline-flex size-2 rounded-full bg-white" />
+          </span>
+          {event.text}
+        </span>
+      </div>
+    )}
+    <div className={`${event ? "mt-2" : "mt-4"} grid gap-3 sm:grid-cols-3`}>
       <div className="flex items-center gap-3 rounded-xl bg-navy-900 p-3 text-white">
         <Gauge className="size-8 shrink-0 text-amber-400" />
         <div>
@@ -798,6 +872,8 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
                   ? `▼ Slowing for ${nx?.name ?? "the next stop"}`
                   : live.ghat
                     ? "Ghat section · slow running"
+                    : "restricted" in live && live.restricted
+                      ? "▼ Speed restriction · slows, then picks up"
                     : live.fromIndex >= 0 && status.stops[live.fromIndex]?.slowRunning
                       ? status.stops[live.fromIndex]!.slowRunning!.label
                       : "Cruising"}
@@ -835,6 +911,7 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
         </div>
       </div>
     </div>
+    </>
   );
 }
 
@@ -890,13 +967,10 @@ function LineStopIcon({ stop, passed }: { stop: TrainLineStop; passed: boolean }
 }
 
 function PassThroughRow({ halt, passed }: { halt: NonNullable<TrainStationStatus["passThrough"]>[number]; passed: boolean }) {
-  const t = halt.expectedPass ?? halt.scheduledPass;
   const rail = passed ? "bg-emerald-400" : "bg-slate-200";
   return (
-    <div className="flex" title="Halt: only Surya Local trains stop here">
-      <div className="w-[78px] shrink-0 whitespace-nowrap pr-2 pt-1 text-right">
-        <p className="text-[11px] tabular-nums text-slate-400">{formatTimeIST(t)}</p>
-      </div>
+    <div className="flex" title="Halt: only Surya Local trains stop here. Left: when the train reaches it. Right: when it has cleared it.">
+      <HaltTime className="w-[78px] pr-2 pt-1 text-right" scheduled={halt.scheduledPass} actual={passed ? halt.expectedPass : null} />
       <div className="flex w-6 shrink-0 flex-col items-center">
         <span className={`h-1.5 w-0.5 ${rail}`} />
         <span className={`size-2 shrink-0 rotate-45 border-[1.5px] bg-white ${passed ? "border-emerald-500" : "border-slate-300"}`} />
@@ -909,6 +983,7 @@ function PassThroughRow({ halt, passed }: { halt: NonNullable<TrainStationStatus
           {passed ? "Passed, no stop" : "No stop"}
         </span>
       </div>
+      <HaltTime className="w-[70px] pl-1 pt-1 text-right" scheduled={halt.scheduledLeave ?? halt.scheduledPass} actual={passed ? (halt.expectedLeave ?? halt.expectedPass) : null} />
     </div>
   );
 }
@@ -925,6 +1000,7 @@ function LiveStretch({
   halts,
   lineStop,
   stoppedNow,
+  event,
 }: {
   next: { distanceKm: number; name: string; expectedArrival?: number | null; scheduledArrival: number | null };
   km: number | null;
@@ -933,6 +1009,7 @@ function LiveStretch({
   halts: NonNullable<TrainStationStatus["passThrough"]>;
   lineStop: TrainLineStop | null;
   stoppedNow: boolean;
+  event: LiveEvent | null;
 }) {
   const span = Math.max(0.1, next.distanceKm - from.distanceKm);
   const f = km !== null ? Math.min(1, Math.max(0, (km - from.distanceKm) / span)) : 0;
@@ -951,9 +1028,9 @@ function LiveStretch({
     <div className="flex" style={{ height: H }}>
       <div className="relative w-[78px] shrink-0">
         {halts.map((h) => (
-          <p key={h.code} className="absolute right-2 -translate-y-1/2 whitespace-nowrap text-[11px] tabular-nums text-slate-400" style={{ top: y(fracOf(h)) }}>
-            {formatTimeIST(h.expectedPass ?? h.scheduledPass)}
-          </p>
+          <div key={h.code} className="absolute right-2 -translate-y-1/2" style={{ top: y(fracOf(h)) }}>
+            <HaltTime className="text-right" scheduled={h.scheduledPass} actual={fracOf(h) <= f ? h.expectedPass : null} />
+          </div>
         ))}
         {lineStop && (
           <p className="absolute right-2 -translate-y-1/2 whitespace-nowrap text-right text-[11px] tabular-nums leading-3 text-rose-700" style={{ top: y(stopF) }}>
@@ -1027,13 +1104,27 @@ function LiveStretch({
               <Gauge className="size-2.5 text-amber-400" /> {speed ?? 0} km/h
             </span>
           )}
+          {event && !stoppedNow && (
+            <span className={`inline-flex min-w-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold shadow ${EVENT_STYLE[event.tone]}`}>
+              <span className="truncate">{event.short}</span>
+            </span>
+          )}
           <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium tabular-nums text-amber-900 ring-1 ring-amber-200">
             <span className="shrink-0">{remaining} km</span>
             {eta ? <span className="shrink-0 font-semibold">· {formatTimeIST(eta)}</span> : null}
           </span>
         </div>
       </div>
-      <div className="w-[70px] shrink-0" aria-hidden />
+      <div className="relative w-[70px] shrink-0">
+        {halts.map((h) => {
+          const leaveF = Math.min(1, Math.max(0, (h.distanceKm + 0.6 - from.distanceKm) / span));
+          return (
+            <div key={h.code} className="absolute right-0 -translate-y-1/2" style={{ top: y(fracOf(h)) }}>
+              <HaltTime className="text-right" scheduled={h.scheduledLeave ?? h.scheduledPass} actual={leaveF <= f ? (h.expectedLeave ?? h.expectedPass) : null} />
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

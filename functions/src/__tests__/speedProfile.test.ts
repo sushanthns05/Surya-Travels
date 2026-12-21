@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEarlyRunning, naturalRunMs, sectionMotion, timetableRunMs, type RunStop } from "../shared";
+import { applyEarlyRunning, earlyAllowanceMs, naturalRunMs, sectionMotion, timetableRunMs, type RunStop } from "../shared";
 
 const MIN = 60_000;
 
@@ -62,9 +62,10 @@ describe("train speed profile", () => {
     }
     expect(sectionMotion(90, L, L).speedKmh).toBe(0);
     expect(sectionMotion(90, L, L).km).toBeCloseTo(90, 6);
-    // Also on a slow timetable.
+    // On a slow timetable it runs easier and, slower, needs less room to brake: it eases off nearer the station.
     const T = 80 * MIN;
-    expect(brakingStartsKmOut(90, T)).toBeGreaterThan(14);
+    expect(brakingStartsKmOut(90, T)).toBeGreaterThan(3);
+    expect(brakingStartsKmOut(90, T)).toBeLessThan(14);
     expect(sectionMotion(90, T, T).speedKmh).toBe(0);
   });
 
@@ -110,20 +111,58 @@ describe("train speed profile", () => {
     expect(timetableRunMs(67)).toBeLessThan(naturalRunMs(67));
   });
 
-  it("runs at line speed with time in hand: gets in early and waits for its departure time", () => {
-    // A slow timetable: 63 min for 67 km. The train does not crawl to fill the time.
+  it("with time in hand gets in on time or a little early, rarely 20–30 minutes", () => {
+    const c = { upTo3: 0, upTo7: 0, upTo15: 0, upTo20: 0, upTo30: 0 };
+    for (let i = 0; i < 4000; i++) {
+      const m = earlyAllowanceMs(String(90000 + i), "2026-12-22", "KNGL") / MIN;
+      expect(m).toBeGreaterThanOrEqual(0);
+      expect(m).toBeLessThanOrEqual(30);
+      if (m <= 3) c.upTo3++;
+      else if (m <= 7) c.upTo7++;
+      else if (m <= 15) c.upTo15++;
+      else if (m <= 20) c.upTo20++;
+      else c.upTo30++;
+    }
+    expect(c.upTo3).toBeGreaterThan(1900);
+    expect(c.upTo3 + c.upTo7).toBeGreaterThan(3200);
+    expect(c.upTo30).toBeLessThan(120);
+    // A slow timetable: 63 min for 67 km. The train keeps to it, 4 min early, and waits for its departure time.
     const base = Date.UTC(2026, 11, 21, 13, 35);
     const st = (code: string, km: number, arr: number | null, dep: number | null): RunStop => ({
       code, name: code, city: "", distanceKm: km, day: 1,
       schArr: arr === null ? null : base + arr * MIN, schDep: dep === null ? null : base + dep * MIN,
       expArr: arr === null ? null : base + arr * MIN, expDep: dep === null ? null : base + dep * MIN,
     });
-    const out = applyEarlyRunning([st("YPR", 6, 0, 5), st("KNGL", 73, 68, 70)]);
-    expect(out[1]!.expArr).toBe(base + 5 * MIN + naturalRunMs(67));
+    const out = applyEarlyRunning([st("YPR", 6, 0, 5), st("KNGL", 73, 68, 70)], 0, -1, undefined, () => 4 * MIN);
+    expect(out[1]!.expArr).toBe(base + 64 * MIN);
     expect(out[1]!.expDep).toBe(base + 70 * MIN);
-    // Slow running on the stretch adds to the run, the train still never leaves early.
-    const slow = applyEarlyRunning([st("YPR", 6, 0, 5), st("KNGL", 73, 68, 70)], 0, -1, undefined, new Map([[1, 6 * MIN]]));
-    expect(slow[1]!.expArr).toBe(base + 5 * MIN + naturalRunMs(67) + 6 * MIN);
-    expect(slow[1]!.expDep).toBe(base + 70 * MIN);
+    // Slow running on the stretch makes it later than that.
+    const slow = applyEarlyRunning([st("YPR", 6, 0, 5), { ...st("KNGL", 73, 68, 70), expArr: base + 74 * MIN, expDep: base + 76 * MIN }], 0, -1, undefined, () => 4 * MIN, new Map([[1, 6 * MIN]]));
+    expect(slow[1]!.expArr).toBe(base + 70 * MIN);
+    // With no limit it runs at line speed.
+    expect(applyEarlyRunning([st("YPR", 6, 0, 5), st("KNGL", 73, 68, 70)])[1]!.expArr).toBe(base + 5 * MIN + naturalRunMs(67));
+  });
+
+  it("with time in hand runs fast on the open line and slows for restrictions, not one low speed", () => {
+    // 67 km in 59 min: about 68 km/h on average.
+    const T = 59 * MIN;
+    let max = 0;
+    let min = Infinity;
+    let restricted = 0;
+    let prevKm = 0;
+    for (let ms = 0; ms <= T; ms += 5_000) {
+      const m = sectionMotion(67, T, ms);
+      expect(m.km).toBeGreaterThanOrEqual(prevKm - 1e-9);
+      prevKm = m.km;
+      if (m.phase === "CRUISING") {
+        max = Math.max(max, m.speedKmh);
+        min = Math.min(min, m.speedKmh);
+        if (m.restricted) restricted++;
+      }
+    }
+    expect(max).toBeGreaterThan(80);
+    expect(min).toBeLessThan(60);
+    expect(restricted).toBeGreaterThan(0);
+    expect(sectionMotion(67, T, T).km).toBeCloseTo(67, 3);
   });
 });

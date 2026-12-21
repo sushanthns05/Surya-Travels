@@ -1,6 +1,6 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
-import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, type LineStop, routePath, pointOnSection } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, earlyAllowanceMs, elapsedAtKm, type LineStop, routePath, pointOnSection } from "../shared";
 import { runPlanFor } from "./lineControl";
 import { getRetimeFrom } from "../lib/timetable";
 import { delayUpdates, findTrains, pickStartDate, reasonLabel, runStatusId } from "../trains/tracking";
@@ -302,6 +302,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           0,
           delayMinutes > 0 ? delayFromIndex : -1,
           lineStopsByArrival,
+          (k) => earlyAllowanceMs(train.number, date, namedStops[k]?.code ?? ""),
           slowByArrival,
         )
       : [];
@@ -574,8 +575,8 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           : holdReason() ?? { code: null, label: null, note: reported.note, reportedAt: reported.at, fromStation: null, fromName: null }
         : null;
 
-    // Halts this train runs through (only Local trains stop at them): placed on the stretch by distance, with a
-    // passing time worked out from the times at the stops either side.
+    // Halts this train runs through (only Local trains stop at them): placed on the stretch by distance, with the
+    // time the train gets to the halt and the time it clears it, on the same speed curve the live position uses.
     const passThroughAfter = (idx: number): NonNullable<TrainStationStatus["passThrough"]> => {
       const a = runStops[idx];
       const b = runStops[idx + 1];
@@ -590,7 +591,21 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
         const p = ca && cb && span > 0 ? pointOnSection(a.code, b.code, [ca.lat, ca.lng], [cb.lat, cb.lng], span, h.fraction * span) : null;
         const coords = p ? { lat: Number(p[0].toFixed(6)), lng: Number(p[1].toFixed(6)) } : getStationCoords(h.code);
         const km = Math.round((a.distanceKm + (b.distanceKm - a.distanceKm) * h.fraction) * 10) / 10;
-        const expectedPass = at(a.expDep ?? a.expArr, b.expArr ?? b.expDep, h.fraction);
+        const into = km - a.distanceKm;
+        const ghat = isGhatSection(a.code, b.code);
+        const ls = lineHolds.get(idx)?.stop ?? null;
+        const late = (delayMinutes ?? 0) > 0 && !ls;
+        // The train clears the halt's platform about 600 m after reaching it.
+        const timeAt = (from: number | null, to: number | null, dkm: number, real: boolean) =>
+          from !== null && to !== null && to > from ? from + elapsedAtKm(span, to - from, dkm, real && late, ghat, real ? ls : null) : null;
+        const expFrom = a.expDep ?? a.expArr;
+        const expTo = b.expArr ?? b.expDep;
+        const schFrom = a.schDep ?? a.schArr;
+        const schTo = b.schArr ?? b.schDep;
+        const expectedPass = timeAt(expFrom, expTo, into, true) ?? at(expFrom, expTo, h.fraction);
+        const expectedLeave = timeAt(expFrom, expTo, Math.min(span, into + 0.6), true) ?? expectedPass;
+        const scheduledPass = timeAt(schFrom, schTo, into, false) ?? at(schFrom, schTo, h.fraction);
+        const scheduledLeave = timeAt(schFrom, schTo, Math.min(span, into + 0.6), false) ?? scheduledPass;
         const passed =
           state.phase === "COMPLETED" ||
           state.lastIndex > idx ||
@@ -602,8 +617,10 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
           lat: coords?.lat ?? null,
           lng: coords?.lng ?? null,
           distanceKm: km,
-          scheduledPass: at(a.schDep ?? a.schArr, b.schArr ?? b.schDep, h.fraction),
+          scheduledPass,
+          scheduledLeave,
           expectedPass,
+          expectedLeave,
           passed,
         };
       });
