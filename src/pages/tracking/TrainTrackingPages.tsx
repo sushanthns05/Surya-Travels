@@ -693,8 +693,8 @@ export function TrainTrackingDetailPage() {
                 <span className={`mt-1.5 size-2.5 shrink-0 rounded-full ${u.delayMinutes > 0 ? "bg-red-500" : "bg-emerald-500"} ${i === 0 ? "ring-4 ring-red-100" : ""}`} />
                 <div>
                   <p className="font-semibold text-navy-900">
-                    {u.stopMinutes
-                      ? `Stopped ${u.stopMinutes} min on the line${u.delayMinutes > 0 ? ` · running ${u.delayMinutes} min late` : " · time made up"}`
+                    {u.stopMinutes || u.lostMinutes
+                      ? `${u.stopMinutes ? `Stopped ${u.stopMinutes} min on the line` : `Lost ${u.lostMinutes} min`}${u.delayMinutes > 0 ? ` · running ${u.delayMinutes} min late` : " · time made up"}`
                       : u.delayMinutes > 0
                         ? `Running ${u.delayMinutes} min late`
                         : "Back on time"}
@@ -792,7 +792,15 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
           )}
           {!halted && !live?.lineStop && live?.phase && (
             <p className="text-[11px] text-white/80">
-              {live.phase === "ACCELERATING" ? "▲ Picking up speed" : live.phase === "BRAKING" ? `▼ Slowing for ${nx?.name ?? "the next stop"}` : live.ghat ? "Ghat section · slow running" : "Cruising"}
+              {live.phase === "ACCELERATING"
+                ? "▲ Picking up speed"
+                : live.phase === "BRAKING"
+                  ? `▼ Slowing for ${nx?.name ?? "the next stop"}`
+                  : live.ghat
+                    ? "Ghat section · slow running"
+                    : live.fromIndex >= 0 && status.stops[live.fromIndex]?.slowRunning
+                      ? status.stops[live.fromIndex]!.slowRunning!.label
+                      : "Cruising"}
             </p>
           )}
           {halted && (

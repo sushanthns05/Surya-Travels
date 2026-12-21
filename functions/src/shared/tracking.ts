@@ -158,6 +158,8 @@ export interface DelayUpdate {
   fromName: string | null;
   /** A stop out on the line: how long the train stood there. */
   stopMinutes?: number;
+  /** Time lost without stopping on the line (a late start, slow running, a longer halt). */
+  lostMinutes?: number;
 }
 
 /** STOPPED: standing out on the line (at a signal or in a passing loop), not at a station. */
@@ -259,6 +261,9 @@ export function applyEarlyRunning(
     // A stop out on the line costs its wait plus a second stop-and-start.
     const ls = lineStops?.get(k);
     const run = ls ? lineStopRunMs(span, ls, late, ghat) : naturalRunMs(span, late, ghat);
+    // Live tracking (with arrival limits): a late train makes up time a little at a time (applyDelayRecovery), it
+    // does not jump straight back to early.
+    if (late && earlyLimitMs) continue;
     let arr = prev.expDep + run;
     // A train with time in hand eases off rather than arriving far ahead of the timetable.
     if (earlyLimitMs && cur.schArr !== null) arr = Math.max(arr, cur.schArr - earlyLimitMs(k));

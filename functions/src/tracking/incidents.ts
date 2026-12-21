@@ -92,3 +92,83 @@ export function runIncidents(
   }
   return out.sort((a, b) => a.stopIndex - b.stopIndex);
 }
+
+/** Why a train loses time without stopping on the line: a late start, slow running, a longer halt. */
+export interface RunCause {
+  kind: "LATE_START" | "SLOW" | "DWELL";
+  /** LATE_START: 0 (the first station). SLOW: the section from this stop. DWELL: this stop. */
+  stopIndex: number;
+  minutes: number;
+  code: string;
+  label: string;
+  note: string;
+}
+
+const LATE_START = [
+  { code: "LATE_START_RAKE", label: "Late start: train being cleaned and checked", note: "Left its first station late while the coaches were cleaned and checked" },
+  { code: "LATE_START_MAINTENANCE", label: "Late start: coach maintenance", note: "Left its first station late after a last-minute fix to a coach" },
+  { code: "LATE_START_CONNECTION", label: "Late start: waiting for connecting passengers", note: "Held at its first station for passengers from a late connecting train" },
+];
+const SLOW = [
+  { code: "SLOW_TRACK_WORK", label: "Speed restriction: track work", note: "Running slowly past track work on this stretch" },
+  { code: "SLOW_CAUTION", label: "Running at caution: track inspection", note: "A caution order is in force on this stretch while the track is inspected" },
+  { code: "SLOW_FOLLOWING", label: "Following a slower train", note: "Running behind a slower train on this stretch, with no loop to pass it" },
+  { code: "SLOW_WEATHER", label: "Slow running: rain and poor visibility", note: "Running slowly in rain and poor visibility", nightOnly: true },
+];
+const DWELL = [
+  { code: "DWELL_BOARDING", label: "Longer halt: heavy boarding", note: (at: string) => `Stood longer at ${at} while a large number of passengers boarded` },
+  { code: "DWELL_PARCELS", label: "Longer halt: parcel and luggage loading", note: (at: string) => `Stood longer at ${at} while parcels and luggage were loaded` },
+  { code: "DWELL_CREW", label: "Longer halt: crew change", note: (at: string) => `Stood longer at ${at} for the change of crew` },
+];
+
+/**
+ * The time a run loses on the way, decided once for the run (the same every time it is looked at). Most runs have a
+ * good day; some lose a few minutes; a few have a bad day, more often at night on the Karwar line. Off with
+ * RUN_INCIDENTS=false.
+ */
+export function runCauses(
+  trainNumber: string,
+  startDate: string,
+  stops: { code: string; distanceKm: number; name?: string }[],
+  departure: string | null,
+): RunCause[] {
+  if (process.env.RUN_INCIDENTS === "false" || stops.length < 2) return [];
+  const hour = Number((departure ?? "12:00").slice(0, 2));
+  const night = hour >= 18 || hour < 4;
+  const karwar = stops.some((s) => s.code === KARWAR);
+  const m = hashOf(`${trainNumber}|${startDate}|day`) % 100;
+  const [good, slight] = karwar && night ? [35, 70] : karwar ? [50, 85] : [60, 90];
+  const day = m < good ? 0 : m < slight ? 1 : 2; // good, slightly late, bad
+  const pick = <T>(list: T[], h: number) => list[h % list.length]!;
+  const out: RunCause[] = [];
+
+  // A late start.
+  const hs = hashOf(`${trainNumber}|${startDate}|start`);
+  if (hs % 100 < [5, 30, 70][day]!) {
+    const r = pick(LATE_START, hs >>> 8);
+    const minutes = day === 2 ? 5 + ((hs >>> 16) % 11) : day === 1 ? 3 + ((hs >>> 16) % 6) : 2 + ((hs >>> 16) % 3);
+    out.push({ kind: "LATE_START", stopIndex: 0, minutes, ...r });
+  }
+  // Slow running on a few stretches.
+  const slowList = SLOW.filter((x) => !x.nightOnly || night);
+  let slow = 0;
+  for (let i = 0; i < stops.length - 1 && slow < 3; i++) {
+    if (stops[i + 1]!.distanceKm - stops[i]!.distanceKm < 8) continue;
+    const h = hashOf(`${trainNumber}|${startDate}|slow|${i}`);
+    if (h % 100 >= [4, 12, 25][day]!) continue;
+    const r = pick(slowList, h >>> 8);
+    const minutes = day === 2 ? 3 + ((h >>> 16) % 7) : 2 + ((h >>> 16) % 4);
+    out.push({ kind: "SLOW", stopIndex: i, minutes, code: r.code, label: r.label, note: r.note });
+    slow++;
+  }
+  // A longer halt at a station or two.
+  let dwell = 0;
+  for (let i = 1; i < stops.length - 1 && dwell < 2; i++) {
+    const h = hashOf(`${trainNumber}|${startDate}|dwell|${i}`);
+    if (h % 100 >= [4, 10, 18][day]!) continue;
+    const r = pick(DWELL, h >>> 8);
+    out.push({ kind: "DWELL", stopIndex: i, minutes: 1 + ((h >>> 16) % 4), code: r.code, label: r.label, note: r.note(stops[i]!.name ?? stops[i]!.code) });
+    dwell++;
+  }
+  return out;
+}

@@ -43,6 +43,8 @@ export interface TrainStationStatus {
   hold?: { minutes: number; kind: string; label: string; toCode: string; otherNumber: string; otherName: string } | null;
   /** A stop out on the line between this station and the next (at a signal, or in a halt's passing loop). */
   lineStop?: TrainLineStop | null;
+  /** Slow running on the section from this stop (track work, caution, a slower train ahead). */
+  slowRunning?: { label: string; minutes: number } | null;
   /** Line control: trains that wait here for this one (it crosses or overtakes them here). */
   passes?: { kind: string; at: number; otherNumber: string; otherName: string }[];
   /** Halts (substations) between this stop and the next that this train runs through without stopping. */
