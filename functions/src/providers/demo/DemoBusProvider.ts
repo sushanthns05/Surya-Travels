@@ -16,8 +16,8 @@ export class DemoBusProvider implements BusProvider {
     return publicBus(await loadBus(busId));
   }
 
-  async getSeatAvailability(busId: string, date: string, uid: string | null, now: number) {
-    return getSeatMap(busId, date, uid, now);
+  async getSeatAvailability(busId: string, date: string, uid: string | null, now: number, from?: string | null, to?: string | null) {
+    return getSeatMap(busId, date, uid, now, from, to);
   }
 
   async getFare(busId: string, seatIds: string[]) {

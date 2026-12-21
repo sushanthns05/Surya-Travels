@@ -4,7 +4,7 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { writeAudit } from "../lib/audit";
 import type { CallContext } from "../lib/context";
-import { addDays, getCity, istToEpoch, runsOn, todayIST, type Bus, type RunStop, BUS_DELAY_REASONS, type BusDelayReason } from "../shared";
+import { addDays, busStops, getCity, istToEpoch, runsOn, todayIST, type Bus, type RunStop, BUS_DELAY_REASONS, type BusDelayReason } from "../shared";
 import { scheduleId } from "../trains/service";
 import { loadBus } from "./service";
 
@@ -18,10 +18,8 @@ const kmFor = (minutes: number) => Math.round((minutes / 60) * 55);
  * A delay reported by operations shifts every point from `fromPointId` onwards.
  */
 export function buildBusRunStops(bus: Bus, date: string, delayMin = 0, fromPointId?: string): RunStop[] {
-  const pts = [
-    ...bus.boardingPoints.map((p) => ({ ...p, kind: "Boarding" })),
-    ...bus.droppingPoints.map((p) => ({ ...p, kind: "Dropping" })),
-  ];
+  // Boarding points, the towns on the way, then the dropping points.
+  const pts = busStops(bus).map((p) => ({ ...p, kind: p.kind === "BOARDING" ? "Boarding" : p.kind === "DROPPING" ? "Dropping" : "Stop" }));
   const start = istToEpoch(date, pts[0].time, pts[0].dayOffset);
   const midnight = istToEpoch(date, "00:00");
   const fromIdx = fromPointId ? Math.max(0, pts.findIndex((p) => p.id === fromPointId)) : 0;
@@ -34,12 +32,13 @@ export function buildBusRunStops(bus: Bus, date: string, delayMin = 0, fromPoint
     return {
       code: p.id,
       name: p.name,
-      city: `${p.kind} · ${getCity(p.kind === "Boarding" ? bus.fromCityId : bus.toCityId)?.name ?? ""}`,
-      distanceKm: kmFor((t - start) / 60000),
+      city: `${p.kind} · ${getCity(p.cityId)?.name ?? ""}`,
+      distanceKm: p.km != null && bus.via?.length ? p.km : kmFor((t - start) / 60000),
       day: Math.floor((t - midnight) / 86_400_000) + 1,
-      schArr: first ? null : t,
+      // A bus stand on the way: it pulls in its halt minutes before it leaves.
+      schArr: first ? null : t - (p.kind === "Stop" ? (p.haltMin ?? 0) * 60000 : 0),
       schDep: last ? null : t,
-      expArr: first ? null : t + shift,
+      expArr: first ? null : t - (p.kind === "Stop" ? (p.haltMin ?? 0) * 60000 : 0) + shift,
       expDep: last ? null : t + shift,
     };
   });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { AlertTriangle, Bus, Copy, RefreshCw, Share2 } from "lucide-react";
+import { AlertTriangle, Bus, Clock, Copy, Gauge, MapPin, RefreshCw, Share2, Navigation } from "lucide-react";
+import { busMotionAt, busPointAtKm } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
@@ -78,14 +79,14 @@ export function BusTrackingSearchPage() {
               <button
                 key={b.busId}
                 type="button"
-                onClick={() => navigate(`/tracking/buses/${encodeURIComponent(b.busId)}/${todayDateInput()}`)}
+                onClick={() => navigate(`/tracking/buses/${encodeURIComponent(b.busId)}/${b.runDate ?? todayDateInput()}`)}
                 className="flex w-full items-center justify-between gap-4 rounded-xl border border-line bg-white p-4 text-left shadow-sm transition hover:border-emerald-600"
               >
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded bg-emerald-700 px-2 py-0.5 text-xs font-bold text-white">{b.fleetNo}</span>
                     <span className="font-semibold text-navy-900">{b.name}</span>
-                    <Badge tone={b.dataMode === "LIVE" ? "green" : b.dataMode === "SCHEDULE" ? "amber" : "neutral"}>{b.dataMode}</Badge>
+                    {b.dataMode === "LIVE" && <Badge tone="green">LIVE GPS</Badge>}
                   </div>
                   <p className="mt-1 text-xs text-muted">{b.operatorName} · {b.routeLabel} · Dep {b.departureTime}</p>
                 </div>
@@ -139,7 +140,7 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
     setError(null);
     hasLoc.current = false;
     void load();
-    const id = setInterval(() => void load(), 30_000);
+    const id = setInterval(() => void load(), 20_000);
     return () => clearInterval(id);
   }, [load]);
 
@@ -166,6 +167,8 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
     };
   }, [busId, tripId, shareMode, shareToken]);
 
+  const live = useBusLive(loc);
+
   const markers = useMemo<MapMarker[]>(() => {
     if (!loc) return [];
     const list: MapMarker[] = loc.stops.map((s, idx) => ({
@@ -173,22 +176,25 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
       lat: s.lat,
       lng: s.lng,
       label: s.name,
-      sublabel: s.eta ? `ETA: ${formatTimeIST(s.eta)}` : s.kind,
+      sublabel: s.status === "COMPLETED"
+        ? `Left ${formatTimeIST(s.actualDeparture ?? s.actualArrival ?? null)}`
+        : `Expected ${formatTimeIST(s.expectedArrival ?? s.scheduledDeparture ?? null)}`,
       kind: idx === 0 ? "source" : idx === loc.stops.length - 1 ? "destination" : "stop",
     }));
-    if (loc.latitude !== null && loc.longitude !== null) {
-      const kind = loc.freshness === "OFFLINE" ? "bus-offline" : loc.freshness === "STALE" ? "bus-stale" : "bus";
+    if (live.lat !== null && live.lng !== null) {
+      const gps = loc.dataMode === "LIVE";
+      const kind = gps && loc.freshness === "OFFLINE" ? "bus-offline" : gps && loc.freshness === "STALE" ? "bus-stale" : "bus";
       list.push({
         id: loc.busId,
-        lat: loc.latitude,
-        lng: loc.longitude,
-        label: `${loc.fleetNo} (${loc.trackingStatus})`,
-        sublabel: `Speed: ${loc.speedKmh ?? "—"} km/h · Updated ${relativeAge(loc.lastUpdatedAt)}`,
+        lat: live.lat,
+        lng: live.lng,
+        label: loc.fleetNo,
+        sublabel: `${live.event?.text ?? ""}${live.speed !== null ? ` · ${live.speed} km/h` : ""}`,
         kind,
       });
     }
     return list;
-  }, [loc]);
+  }, [loc, live.lat, live.lng, live.speed, live.event?.text]);
 
   const handleCreateShare = async () => {
     if (!loc) return;
@@ -228,12 +234,10 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
               <span className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-1 text-xs font-bold text-white">
                 <Bus className="size-3.5" /> {loc.fleetNo}
               </span>
-              <Badge tone={loc.dataMode === "LIVE" ? "green" : loc.dataMode === "SCHEDULE" ? "amber" : "neutral"}>{loc.dataMode}</Badge>
-              <Badge tone={freshnessTone(loc.freshness)}>{loc.freshness}</Badge>
-              <Badge tone="blue">{loc.trackingStatus}</Badge>
+              {loc.dataMode === "LIVE" && <Badge tone={freshnessTone(loc.freshness)}>LIVE GPS</Badge>}
             </div>
             <h1 className="mt-2 text-2xl font-bold text-navy-900">{loc.busName}</h1>
-            <p className="text-sm text-muted">{loc.operatorName} · {loc.routeLabel} · Trip {loc.tripId}</p>
+            <p className="text-sm text-muted">{loc.routeLabel} · leaves {formatTimeIST(loc.scheduledDeparture)} · {loc.totalDistanceKm ?? "—"} km</p>
           </div>
           <div className="flex items-center gap-2">
             {reconnecting && (
@@ -271,40 +275,85 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
           </div>
         )}
 
+        <LiveBanner loc={loc} live={live} />
+
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <MiniStat label="Next Stop" value={loc.nextStop?.name ?? "—"} sub={loc.nextStop ? `${loc.nextStop.distanceKm} km · ETA ${formatTimeIST(loc.nextStop.eta)}` : "No active GPS"} />
-          <MiniStat label="Speed / Accuracy" value={loc.speedKmh !== null ? `${loc.speedKmh} km/h` : "—"} sub={loc.accuracyMeters !== null ? `±${Math.round(loc.accuracyMeters)}m GPS` : "Waiting for GPS"} />
-          <MiniStat label="Last GPS Update" value={relativeAge(loc.lastUpdatedAt)} sub={formatTimeIST(loc.lastUpdatedAt)} />
-          <MiniStat label="Remaining" value={loc.distanceRemainingKm !== null ? `${loc.distanceRemainingKm} km` : "—"} sub={`ETA ${formatTimeIST(loc.expectedArrival)}`} />
+          <MiniStat
+            icon={<Gauge className="size-3.5" />}
+            label="Speed"
+            value={live.speed !== null ? `${live.speed} km/h` : "—"}
+            sub={live.moving ? (live.speed! < 15 ? "Moving slowly" : "On the move") : live.started && !live.finished ? "Standing" : loc.trackingStatus === "COMPLETED" ? "Journey over" : "Not started yet"}
+          />
+          <MiniStat
+            icon={<MapPin className="size-3.5" />}
+            label="Next stop"
+            value={live.next?.name ?? (live.finished ? "Arrived" : loc.stops[0]?.name ?? "—")}
+            sub={live.next ? `${live.nextKm} km · expected ${formatTimeIST(live.next.expectedArrival ?? live.next.scheduledArrival ?? null)}` : live.finished ? `at ${formatTimeIST(loc.stops.at(-1)?.actualArrival ?? null)}` : `leaves ${formatTimeIST(loc.scheduledDeparture)}`}
+          />
+          <MiniStat
+            icon={<Clock className="size-3.5" />}
+            label="Running"
+            value={!loc.delayMinutes ? "On time" : `${loc.delayMinutes} min late`}
+            sub={loc.delayMinutes && loc.delayReason ? loc.delayReason : `Arrives ${formatTimeIST(loc.expectedArrival)}`}
+            tone={loc.delayMinutes && loc.delayMinutes >= 5 ? "red" : loc.delayMinutes ? "amber" : "green"}
+          />
+          <MiniStat
+            icon={<Navigation className="size-3.5" />}
+            label="Remaining"
+            value={loc.totalDistanceKm !== null ? `${Math.max(0, Math.round((loc.totalDistanceKm - live.km) * 10) / 10)} km` : "—"}
+            sub={loc.dataMode === "LIVE" ? `GPS ${relativeAge(loc.lastUpdatedAt)}` : `of ${loc.totalDistanceKm ?? "—"} km · updates every second`}
+          />
         </div>
+
+        <JourneyBar loc={loc} live={live} />
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.25fr_1fr]">
-        <TrackingMap
-          polyline={loc.routePolyline}
-          markers={markers}
-          dataMode={loc.dataMode}
-          focusPoint={loc.latitude !== null && loc.longitude !== null ? [loc.latitude, loc.longitude] : null}
-          estimatedLabel={loc.freshness === "STALE" ? "Stale GPS (>2 min old)" : loc.freshness === "OFFLINE" ? "No active GPS signal" : null}
-          heightClass="h-[460px]"
-        />
+        <div className="space-y-6">
+          <TrackingMap
+            polyline={loc.routePolyline}
+            markers={markers}
+            dataMode={loc.dataMode === "LIVE" ? "LIVE" : undefined}
+            focusPoint={live.lat !== null && live.lng !== null ? [live.lat, live.lng] : null}
+            estimatedLabel={loc.dataMode === "LIVE" && loc.freshness === "STALE" ? "GPS signal is a few minutes old" : null}
+            heightClass="h-[460px]"
+          />
+          {!!loc.delayUpdates?.length && (
+            <div className="rounded-2xl border border-line bg-white p-5 shadow-sm">
+              <h2 className="font-semibold text-navy-900">Journey updates</h2>
+              <ul className="mt-3 space-y-2.5">
+                {loc.delayUpdates.map((u) => (
+                  <li key={`${u.at}-${u.code}`} className="flex gap-3 text-sm">
+                    <span className="w-12 shrink-0 tabular-nums text-muted">{formatTimeIST(u.at)}</span>
+                    <span className="text-navy-900">{u.text}{u.minutes > 0 && u.code !== "LATE_START" ? <span className="text-muted"> · about {u.minutes} min</span> : null}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
 
         <div className="flex flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-sm">
           <div className="bg-navy-900 px-5 py-4 text-white">
-            <h2 className="font-semibold tracking-tight text-white">Stops &amp; boarding points</h2>
+            <h2 className="font-semibold tracking-tight text-white">Route · {loc.stops.length} stops</h2>
             <p className="text-[11px] text-white/65">
               Arrival on the left, departure on the right · <span className="text-emerald-300">on time</span> ·{" "}
               <span className="text-red-300">late</span>
             </p>
           </div>
-          <div className="max-h-[400px] overflow-y-auto px-3 py-3">
+          <div className="max-h-[640px] overflow-y-auto px-3 py-3">
             {loc.stops.map((s, idx) => {
               const isFirst = idx === 0;
               const isLast = idx === loc.stops.length - 1;
               const done = s.status === "COMPLETED";
-              const isNext = loc.nextStop?.id === s.id;
+              const here = live.atStop === idx;
+              const isNext = !here && live.next?.id === s.id;
               const nextDone = !isLast && loc.stops[idx + 1]!.status === "COMPLETED";
               const left = Boolean(s.actualDeparture) || nextDone;
+              // The bus is on the road between this stop and the next.
+              const onLeg = live.started && !live.finished && live.atStop === null && live.legFrom === idx;
+              const legKm = !isLast ? loc.stops[idx + 1]!.distanceKmFromStart - s.distanceKmFromStart : 0;
+              const legPct = onLeg && legKm > 0 ? Math.min(100, Math.max(0, ((live.km - s.distanceKmFromStart) / legKm) * 100)) : 0;
               return (
                 <div key={s.id} className="flex">
                   <TimeCell
@@ -314,29 +363,47 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
                     expected={s.expectedArrival}
                     empty={isFirst ? "Starts" : null}
                   />
-                  <div className="flex w-6 shrink-0 flex-col items-center">
+                  <div className="relative flex w-6 shrink-0 flex-col items-center">
                     <span className={`h-2.5 w-0.5 ${isFirst ? "bg-transparent" : done ? "bg-emerald-400" : "bg-slate-200"}`} />
                     <span
                       className={`shrink-0 rounded-full ${
-                        isNext
-                          ? "size-4 bg-amber-400 ring-4 ring-amber-100"
-                          : done
-                            ? "size-3 bg-emerald-500"
-                            : isLast
-                              ? "size-3 border-2 border-navy-900 bg-white"
-                              : "size-3 border-2 border-slate-300 bg-white"
+                        here
+                          ? "size-4 bg-emerald-500 ring-4 ring-emerald-100"
+                          : isNext
+                            ? "size-4 bg-amber-400 ring-4 ring-amber-100"
+                            : done
+                              ? "size-3 bg-emerald-500"
+                              : isLast
+                                ? "size-3 border-2 border-navy-900 bg-white"
+                                : "size-3 border-2 border-slate-300 bg-white"
                       }`}
                     />
-                    <span className={`w-0.5 flex-1 ${isLast ? "bg-transparent" : left ? "bg-emerald-400" : "bg-slate-200"}`} />
+                    <span className={`relative w-0.5 flex-1 ${isLast ? "bg-transparent" : left ? "bg-emerald-400" : "bg-slate-200"}`}>
+                      {onLeg && <span className="absolute left-0 top-0 w-0.5 bg-emerald-400 transition-all duration-1000" style={{ height: `${legPct}%` }} />}
+                      {onLeg && (
+                        <span
+                          className="absolute left-1/2 z-10 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-white shadow-md ring-2 ring-white transition-all duration-1000"
+                          style={{ top: `${legPct}%` }}
+                          aria-label="The bus is here"
+                        >
+                          <Bus className="size-3.5" />
+                        </span>
+                      )}
+                    </span>
                   </div>
                   <div className={`min-w-0 flex-1 pl-1.5 ${isLast ? "pb-1" : "pb-3"}`}>
-                    <div className={`rounded-xl px-2.5 py-1.5 ${isNext ? "bg-amber-50 ring-1 ring-amber-200" : ""}`}>
-                      <p className={`text-sm font-semibold leading-5 ${done ? "text-navy-900/80" : "text-navy-900"}`}>{s.name}</p>
+                    <div className={`rounded-xl px-2.5 py-1.5 ${here ? "bg-emerald-50 ring-1 ring-emerald-200" : isNext ? "bg-amber-50 ring-1 ring-amber-200" : ""}`}>
+                      <p className={`text-sm font-semibold leading-5 ${done && !here ? "text-navy-900/80" : "text-navy-900"}`}>{s.name}</p>
                       <p className="mt-0.5 text-[11px] text-muted">
-                        {isFirst ? "Starts" : isLast ? "Ends" : s.kind === "BOARDING" ? "Boarding" : s.kind === "DROPPING" ? "Dropping" : "Stop"} ·{" "}
-                        {s.distanceKmFromStart} km{isNext && loc.nextStop ? ` · next, ${loc.nextStop.distanceKm} km away` : ""}
+                        {isFirst ? "Starts" : isLast ? "Ends" : s.kind === "BOARDING" ? "Boarding" : s.kind === "DROPPING" ? "Dropping" : (s.haltMinutes ?? 0) >= 15 ? `Meal break ${s.haltMinutes} min` : `Stop${s.haltMinutes ? ` ${s.haltMinutes} min` : ""}`} · {s.distanceKmFromStart} km
                       </p>
+                      {here && live.event && <p className="mt-1 text-[11px] font-semibold text-emerald-700">{live.event.text}</p>}
                     </div>
+                    {onLeg && (
+                      <p className="mt-1 px-2.5 text-[11px] font-medium text-emerald-700">
+                        {live.event?.kind === "INCIDENT" ? live.event.text : live.speed !== null ? `${live.speed} km/h` : "On the way"} · {live.nextKm} km to {loc.stops[idx + 1]!.name}
+                      </p>
+                    )}
                   </div>
                   <TimeCell
                     className="w-[70px] pl-1 text-right"
@@ -355,11 +422,142 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
   );
 }
 
-function MiniStat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+type Live = ReturnType<typeof useBusLive>;
+
+/**
+ * Where the bus is this second. With a driver's GPS it is the last fix; otherwise it follows the bus's run, which the
+ * server sends a few minutes ahead, so the bus moves smoothly between refreshes.
+ */
+function useBusLive(loc: BusLiveLocation | null) {
+  const [now, setNow] = useState(() => Date.now());
+  const offset = useRef(0);
+  useEffect(() => {
+    if (loc?.serverNow) offset.current = loc.serverNow - Date.now();
+  }, [loc]);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return useMemo(() => {
+    const blank = { lat: null as number | null, lng: null as number | null, km: 0, speed: null as number | null, moving: false, started: false, finished: false, atStop: null as number | null, legFrom: -1, next: null as BusLiveLocation["stops"][number] | null, nextKm: 0, event: null as BusLiveLocation["event"] };
+    if (!loc) return blank;
+    const t = now + offset.current;
+    const stops = loc.stops;
+    const pts = stops.map((s) => ({ km: s.distanceKmFromStart, lat: s.lat, lng: s.lng }));
+    const started = loc.stops[0]?.status === "COMPLETED" || loc.trackingStatus === "ACTIVE";
+    const finished = loc.trackingStatus === "COMPLETED";
+    let km = loc.distanceTravelledKm ?? 0;
+    let speed = loc.speedKmh;
+    let lat = loc.latitude;
+    let lng = loc.longitude;
+    let atStop: number | null = null;
+    const run = loc.dataMode !== "LIVE" ? loc.run ?? [] : [];
+    if (run.length && t >= run[0]!.t0 && t <= run[run.length - 1]!.t1) {
+      const m = busMotionAt(run, t);
+      km = m.km;
+      speed = m.speedKmh;
+      const p = busPointAtKm(pts, km);
+      lat = p.lat;
+      lng = p.lng;
+      if (m.seg?.kind === "DWELL" && m.seg.stop != null) atStop = m.seg.stop;
+    } else if (loc.event && ["ARRIVED", "HALTED"].includes(loc.event.kind)) {
+      atStop = stops.findIndex((s, i) => i > 0 && s.status === "COMPLETED" && (i === stops.length - 1 || stops[i + 1]!.status !== "COMPLETED"));
+      if (atStop < 0) atStop = null;
+    }
+    if (!started) atStop = 0;
+    if (finished) atStop = stops.length - 1;
+    let legFrom = 0;
+    for (let i = 0; i < stops.length; i++) if (stops[i]!.distanceKmFromStart <= km + 0.01) legFrom = i;
+    const nextIdx = atStop !== null ? atStop + 1 : legFrom + 1;
+    const next = started && !finished && nextIdx < stops.length ? stops[nextIdx]! : null;
+    // What the bus is doing, worked out again every second from where it is.
+    let event = loc.event ?? null;
+    if (run.length && started && !finished && !loc.incident) {
+      if (atStop !== null) {
+        const s = stops[atStop]!;
+        const arrived = s.actualArrival ?? null;
+        event = arrived !== null && t - arrived < 60_000 ? { kind: "ARRIVED", text: `Arrived at ${s.name}`, since: arrived } : loc.event?.kind === "HALTED" ? loc.event : { kind: "HALTED", text: `Halted at ${s.name}`, since: arrived };
+      } else if (loc.event && ["ARRIVED", "HALTED"].includes(loc.event.kind)) {
+        event = { kind: "DEPARTED", text: `Departed ${stops[legFrom]!.name}`, since: t };
+      }
+    }
+    return {
+      lat,
+      lng,
+      km,
+      speed: speed === null ? null : Math.max(0, Math.round(speed)),
+      moving: (speed ?? 0) > 0,
+      started,
+      finished,
+      atStop,
+      legFrom,
+      next,
+      nextKm: next ? Math.round(Math.max(0, next.distanceKmFromStart - km) * 10) / 10 : 0,
+      event,
+    };
+  }, [loc, now]);
+}
+
+const EVENT_TONE: Record<string, string> = {
+  ARRIVED: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  HALTED: "border-sky-200 bg-sky-50 text-sky-900",
+  BOARDING: "border-sky-200 bg-sky-50 text-sky-900",
+  DEPARTED: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  RUNNING: "border-line bg-canvas/60 text-navy-900",
+  INCIDENT: "border-amber-200 bg-amber-50 text-amber-900",
+  REACHED: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  NOT_STARTED: "border-line bg-canvas/60 text-navy-900",
+};
+
+function LiveBanner({ loc, live }: { loc: BusLiveLocation; live: Live }) {
+  const e = live.event;
+  if (!e) return null;
+  const incident = e.kind === "INCIDENT" ? loc.incident : null;
+  return (
+    <div className={`mt-4 flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 ${EVENT_TONE[e.kind] ?? EVENT_TONE.RUNNING}`} role="status" aria-live="polite">
+      <span className="relative flex size-2.5">
+        {live.started && !live.finished && <span className="absolute inline-flex size-full animate-ping rounded-full bg-current opacity-40 motion-reduce:animate-none" />}
+        <span className="relative inline-flex size-2.5 rounded-full bg-current" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold">{e.text}{e.since && ["ARRIVED", "DEPARTED", "REACHED"].includes(e.kind) ? <span className="font-normal opacity-75"> · {formatTimeIST(e.since)}</span> : null}</p>
+        {incident && <p className="text-xs opacity-80">{incident.note} · about {incident.minutes} min</p>}
+      </div>
+      {loc.dataMode === "LIVE" && <Badge tone="green">LIVE GPS</Badge>}
+    </div>
+  );
+}
+
+function JourneyBar({ loc, live }: { loc: BusLiveLocation; live: Live }) {
+  const total = loc.totalDistanceKm ?? 0;
+  if (!total) return null;
+  const pct = Math.min(100, Math.max(0, (live.km / total) * 100));
+  return (
+    <div className="mt-4">
+      <div className="flex justify-between text-[11px] text-muted">
+        <span>{loc.stops[0]?.name}</span>
+        <span>{Math.round(live.km)} of {Math.round(total)} km</span>
+        <span>{loc.stops.at(-1)?.name}</span>
+      </div>
+      <div className="relative mt-2 h-2 rounded-full bg-slate-100">
+        <div className="h-2 rounded-full bg-emerald-500 transition-all duration-1000" style={{ width: `${pct}%` }} />
+        {loc.stops.map((s) => (
+          <span key={s.id} className={`absolute top-1/2 size-1.5 -translate-y-1/2 rounded-full ${s.status === "COMPLETED" ? "bg-white" : "bg-slate-300"}`} style={{ left: `${(s.distanceKmFromStart / total) * 100}%` }} />
+        ))}
+        <span className="absolute top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-emerald-600 text-white shadow ring-2 ring-white transition-all duration-1000" style={{ left: `${pct}%` }}>
+          <Bus className="size-3.5" />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function MiniStat({ label, value, sub, icon, tone }: { label: string; value: string; sub?: string; icon?: React.ReactNode; tone?: "green" | "amber" | "red" }) {
+  const color = tone === "red" ? "text-red-600" : tone === "amber" ? "text-amber-700" : tone === "green" ? "text-emerald-700" : "text-navy-900";
   return (
     <div className="rounded-xl border border-line bg-canvas/60 p-3">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-0.5 truncate text-sm font-bold text-navy-900">{value}</p>
+      <p className="flex items-center gap-1 text-xs text-muted">{icon}{label}</p>
+      <p className={`mt-0.5 truncate text-sm font-bold tabular-nums ${color}`}>{value}</p>
       {sub && <p className="truncate text-[11px] text-muted">{sub}</p>}
     </div>
   );

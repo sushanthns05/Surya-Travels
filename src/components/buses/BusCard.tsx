@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { ArrowRight, Snowflake, Star, Armchair, BedDouble } from "lucide-react";
 import { Badge, DemoBadge } from "@/components/common/ui";
-import { formatDuration, formatINR, type BusSearchResult } from "@shared";
+import { formatDuration, formatINR, getCity, type BusSearchResult } from "@shared";
 
 export const SEAT_TYPE_LABEL: Record<string, string> = {
   SLEEPER: "Sleeper",
@@ -11,7 +11,8 @@ export const SEAT_TYPE_LABEL: Record<string, string> = {
 };
 
 export function BusCard({ b }: { b: BusSearchResult }) {
-  const href = `/buses/${b.busId}/seats?date=${b.date}`;
+  const href = `/buses/${b.busId}/seats?date=${b.date}&from=${b.fromCityId}&to=${b.toCityId}`;
+  const partRoute = !!b.routeFromCityId && (b.routeFromCityId !== b.fromCityId || b.routeToCityId !== b.toCityId);
   return (
     <article className="card overflow-hidden" aria-label={`${b.operatorName} ${b.name}`}>
       <div className="grid gap-4 p-4 sm:p-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1.5fr)_auto] xl:items-center">
@@ -21,6 +22,9 @@ export function BusCard({ b }: { b: BusSearchResult }) {
             {b.isDemo && <DemoBadge />}
           </div>
           <p className="mt-0.5 truncate text-sm text-muted">{b.name}</p>
+          {partRoute && (
+            <p className="mt-0.5 truncate text-xs text-muted">Runs {getCity(b.routeFromCityId!)?.name ?? b.routeFromCityId} → {getCity(b.routeToCityId!)?.name ?? b.routeToCityId}</p>
+          )}
           <div className="mt-2 flex flex-wrap gap-1.5">
             <Badge tone={b.acType === "AC" ? "blue" : "neutral"}>{b.acType === "AC" ? <><Snowflake className="size-3" /> AC</> : "Non-AC"}</Badge>
             <Badge>{b.seatType === "SLEEPER" ? <BedDouble className="size-3" /> : <Armchair className="size-3" />}{SEAT_TYPE_LABEL[b.seatType]}</Badge>

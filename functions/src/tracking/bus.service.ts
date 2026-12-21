@@ -4,7 +4,20 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { writeAuditAsync } from "../lib/audit";
 import type { CallContext } from "../lib/context";
-import { getCity, istToEpoch, todayIST, type Bus } from "../shared";
+import {
+  addDays,
+  buildBusRun,
+  busCities,
+  busMotionAt,
+  busPointAtKm,
+  busRunIncidents,
+  busStops,
+  getCity,
+  istToEpoch,
+  todayIST,
+  type Bus,
+  type BusRunStopIn,
+} from "../shared";
 import {
   classifyFreshness,
   getCityCoords,
@@ -89,9 +102,7 @@ async function recordStopTimes(id: string, stops: Array<{ id: string }>, cum: nu
   return times;
 }
 
-function defaultStopsForBus(
-  bus: Bus,
-): Array<{
+type MetaStop = {
   id: string;
   name: string;
   kind: "BOARDING" | "DROPPING" | "STOP";
@@ -99,7 +110,16 @@ function defaultStopsForBus(
   lng: number;
   time?: string;
   dayOffset?: number;
-}> {
+  /** Road km from the first stop, minutes halted, city: buses with a full route. */
+  km?: number;
+  haltMin?: number;
+  cityId?: string;
+};
+
+function defaultStopsForBus(bus: Bus): MetaStop[] {
+  // Buses with their full route: every bus stand, where it really is.
+  if (bus.boardingPoints[0]?.lat != null && bus.droppingPoints.every((p) => p.lat != null))
+    return busStops(bus).map((p) => ({ id: p.id, name: p.name, kind: p.kind, lat: p.lat!, lng: p.lng!, time: p.time, dayOffset: p.dayOffset ?? 0, km: p.km, haltMin: p.haltMin, cityId: p.cityId }));
   const from = getCityCoords(bus.fromCityId) ?? { lat: 12.9716, lng: 77.5946 };
   const to = getCityCoords(bus.toCityId) ?? { lat: 12.2958, lng: 76.6394 };
   const pts = [
@@ -164,6 +184,8 @@ async function resolveBusMeta(busId: string) {
         arrivalTime:
           b.droppingPoints[b.droppingPoints.length - 1]?.time ?? "12:00",
         stops: defaultStopsForBus(b),
+        durationMin: b.durationMin,
+        cities: busCities(b),
         isDemo: b.isDemo,
       };
     }
@@ -375,6 +397,179 @@ export function formatBusLocation(
   };
 }
 
+type Meta = NonNullable<Awaited<ReturnType<typeof resolveBusMeta>>>;
+
+/** Timetable at each stop of a full-route bus: arrival and departure (epoch ms). */
+function busSchedule(meta: Meta, date: string): BusRunStopIn[] {
+  const last = meta.stops.length - 1;
+  return meta.stops.map((s, i) => {
+    const t = istToEpoch(date, s.time ?? meta.departureTime, s.dayOffset ?? 0);
+    const halt = (s.haltMin ?? 0) * 60_000;
+    const schArr = i === 0 ? null : s.kind === "DROPPING" ? t : t - halt;
+    const schDep = i === last ? null : s.kind === "DROPPING" ? t + 2 * 60_000 : t;
+    return {
+      id: s.id,
+      name: s.name,
+      kind: s.kind,
+      km: s.km ?? 0,
+      lat: s.lat,
+      lng: s.lng,
+      schArr,
+      schDep,
+      haltMin: s.haltMin,
+      state: s.cityId ? getCity(s.cityId)?.state : undefined,
+      sameCity: i > 0 && !!s.cityId && s.cityId === meta.stops[i - 1]!.cityId,
+    };
+  });
+}
+
+/** The bus's run on `date` and what is known about it at `now` (shared by tracking and the operations views). */
+export function busRunAt(meta: Meta, date: string, now: number) {
+  const stops = busSchedule(meta, date);
+  const seed = `${meta.id}|${date}`;
+  const hour = Number((meta.departureTime || "12:00").slice(0, 2));
+  const night = hour >= 19 || hour < 5;
+  const all = process.env.RUN_INCIDENTS === "false" ? [] : busRunIncidents(seed, stops, night);
+  const truth = buildBusRun(seed, stops, all, { real: true });
+  // What has happened so far is known; what is still ahead of the bus is not.
+  const known = new Set(truth.incidents.filter((x) => x.start <= now).map((x) => `${x.leg}|${x.code}`));
+  const arrKnown = truth.arr.map((t) => (t !== null && t <= now ? t : null));
+  const depKnown = truth.dep.map((t) => (t !== null && t <= now ? t : null));
+  const forecast = buildBusRun(seed, stops, all, { real: false, keep: (x) => known.has(`${x.leg}|${x.code}`), fixed: { upTo: stops.length - 1, arr: arrKnown, dep: depKnown } });
+  return { stops, truth, forecast, arrKnown, depKnown };
+}
+
+function simulateBusLocation(meta: Meta, tripId: string, now: number): BusLiveLocation {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(tripId) ? tripId : todayIST(now);
+  const { stops, truth, forecast, arrKnown, depKnown } = busRunAt(meta, date, now);
+  const last = stops.length - 1;
+  const totalKm = stops[last]!.km;
+  const motion = busMotionAt(truth.segs, now);
+  const started = depKnown[0] !== null;
+  const finished = arrKnown[last] !== null;
+  const pos = busPointAtKm(stops, motion.km);
+  const nextIdx = started && !finished ? stops.findIndex((_, i) => i > 0 && arrKnown[i] === null) : finished ? -1 : 0;
+  const atStop = motion.seg?.kind === "DWELL" && motion.seg.stop != null ? motion.seg.stop : null;
+
+  const expArr = (i: number) => arrKnown[i] ?? (stops[i]!.schArr === null ? null : Math.max(stops[i]!.schArr!, forecast.arr[i] ?? stops[i]!.schArr!));
+  const expDep = (i: number) => depKnown[i] ?? (stops[i]!.schDep === null ? null : Math.max(stops[i]!.schDep!, forecast.dep[i] ?? stops[i]!.schDep!));
+
+  const out: BusStopPoint[] = stops.map((s, i) => ({
+    id: s.id,
+    name: s.name,
+    kind: s.kind,
+    lat: s.lat,
+    lng: s.lng,
+    scheduledTime: s.schDep ?? s.schArr,
+    eta: arrKnown[i] === null && i > 0 ? expArr(i) : null,
+    distanceKmFromStart: s.km,
+    status: (i === 0 ? depKnown[0] !== null : arrKnown[i] !== null) ? "COMPLETED" : "UPCOMING",
+    scheduledArrival: s.schArr,
+    scheduledDeparture: s.schDep,
+    actualArrival: i === 0 ? null : arrKnown[i]!,
+    actualDeparture: i === last ? null : depKnown[i]!,
+    expectedArrival: i === 0 ? null : expArr(i),
+    expectedDeparture: i === last ? null : expDep(i),
+    haltMinutes: s.haltMin ?? null,
+  }));
+
+  // How late the bus is, from what is known: at the next stop, or at the end once it is there.
+  const refIdx = finished ? last : nextIdx > 0 ? nextIdx : -1;
+  const delayMinutes = refIdx > 0 ? Math.max(0, Math.round(((expArr(refIdx) ?? 0) - stops[refIdx]!.schArr!) / 60_000)) : 0;
+
+  // Things that held the bus up, shown from the moment they happen.
+  const seen = truth.incidents.filter((x) => x.start <= now);
+  const current = motion.seg?.incident != null ? truth.incidents[motion.seg.incident]! : null;
+  const updates: { at: number; text: string; minutes: number; code: string }[] = seen.map((x) => ({
+    at: x.start,
+    text: `${x.label}: ${x.note.charAt(0).toLowerCase()}${x.note.slice(1)}`,
+    minutes: x.minutes,
+    code: x.code,
+  }));
+  stops.forEach((s, i) => {
+    const d = depKnown[i];
+    if (d !== null && s.schDep !== null && d - s.schDep >= 2 * 60_000 && s.kind !== "DROPPING")
+      updates.push({ at: d, text: `Left ${s.name} ${Math.round((d - s.schDep) / 60_000)} min late${i === 0 || s.kind === "BOARDING" ? " (waiting for boarding passengers)" : ""}`, minutes: Math.round((d - s.schDep) / 60_000), code: "LATE_START" });
+  });
+  updates.sort((a, b) => b.at - a.at);
+
+  let event: { kind: string; text: string; since: number | null };
+  const fmt = (t: number) => new Date(t + 330 * 60_000).toISOString().slice(11, 16);
+  if (!started) {
+    const boardingNow = now >= stops[0]!.schDep! - 15 * 60_000;
+    event = boardingNow
+      ? { kind: "BOARDING", text: `Boarding at ${stops[0]!.name}`, since: null }
+      : { kind: "NOT_STARTED", text: `Leaves ${stops[0]!.name} at ${fmt(stops[0]!.schDep!)}`, since: null };
+  } else if (finished) {
+    event = { kind: "REACHED", text: `Reached ${stops[last]!.name}`, since: arrKnown[last] };
+  } else if (current) {
+    event = { kind: "INCIDENT", text: current.label, since: current.start };
+  } else if (atStop !== null) {
+    const s = stops[atStop]!;
+    const arrived = arrKnown[atStop]!;
+    event =
+      now - arrived < 60_000
+        ? { kind: "ARRIVED", text: `Arrived at ${s.name}`, since: arrived }
+        : { kind: "HALTED", text: (s.haltMin ?? 0) >= 15 ? `Meal break at ${s.name}` : s.kind === "BOARDING" ? `Boarding at ${s.name}` : s.kind === "DROPPING" ? `Passengers getting off at ${s.name}` : `Halted at ${s.name}`, since: arrived };
+  } else {
+    const prev = [...depKnown.keys()].filter((i) => depKnown[i] !== null).pop() ?? 0;
+    const left = depKnown[prev]!;
+    event =
+      now - left < 60_000
+        ? { kind: "DEPARTED", text: `Departed ${stops[prev]!.name}`, since: left }
+        : { kind: "RUNNING", text: `On the way to ${stops[nextIdx]?.name ?? stops[last]!.name}`, since: left };
+  }
+
+  const nextStop = nextIdx > 0 ? { id: stops[nextIdx]!.id, name: stops[nextIdx]!.name, distanceKm: Math.round(Math.max(0, stops[nextIdx]!.km - motion.km) * 10) / 10, eta: expArr(nextIdx) } : null;
+  const travelled = Math.round(motion.km * 10) / 10;
+  return {
+    busId: meta.id,
+    tripId: date,
+    fleetNo: meta.fleetNo,
+    busName: meta.name,
+    operatorName: meta.operatorName,
+    routeLabel: `${getCity(meta.fromCityId)?.name ?? meta.fromCityId} → ${getCity(meta.toCityId)?.name ?? meta.toCityId}`,
+    source: { cityId: meta.fromCityId, name: getCity(meta.fromCityId)?.name ?? meta.fromCityId, lat: stops[0]!.lat, lng: stops[0]!.lng },
+    destination: { cityId: meta.toCityId, name: getCity(meta.toCityId)?.name ?? meta.toCityId, lat: stops[last]!.lat, lng: stops[last]!.lng },
+    latitude: pos.lat,
+    longitude: pos.lng,
+    speedKmh: started && !finished ? motion.speedKmh : 0,
+    heading: null,
+    accuracyMeters: null,
+    lastUpdatedAt: now,
+    trackingStatus: finished ? "COMPLETED" : started ? "ACTIVE" : "OFFLINE",
+    freshness: "FRESH",
+    dataSource: "SIMULATED",
+    dataMode: "SCHEDULE",
+    distanceTravelledKm: travelled,
+    distanceRemainingKm: Math.round(Math.max(0, totalKm - motion.km) * 10) / 10,
+    totalDistanceKm: totalKm,
+    progressPercent: Math.round((Math.min(totalKm, motion.km) / Math.max(1, totalKm)) * 100),
+    delayMinutes,
+    nextStop,
+    expectedArrival: expArr(last),
+    scheduledDeparture: stops[0]!.schDep,
+    scheduledArrival: stops[last]!.schArr,
+    stops: out,
+    routePolyline: stops.map((s) => [s.lat, s.lng]),
+    driverContactAvailable: false,
+    event,
+    incident: current ? { code: current.code, label: current.label, note: current.note, minutes: current.minutes, start: current.start, end: current.end } : null,
+    delayReason: delayMinutes > 0 ? (updates[0]?.text.split(":")[0] ?? null) : null,
+    delayUpdates: updates.slice(0, 12),
+    // The next few minutes of the run, so the page can move the bus every second between refreshes.
+    run: truth.segs.filter((g) => g.t1 >= now - 120_000 && g.t0 <= now + 15 * 60_000),
+    serverNow: now,
+  };
+}
+
+/** The run of a bus that is on the road now, or its next one: yesterday's if it is still running. */
+function currentRunDate(departureTime: string, durationMin: number, now: number): string {
+  const today = todayIST(now);
+  const y = addDays(today, -1);
+  return istToEpoch(y, departureTime) + (durationMin + 30) * 60_000 > now ? y : today;
+}
+
 export async function searchTrackedBuses(query: string) {
   const term = query.trim().toLowerCase();
   const seen = new Set<string>();
@@ -387,7 +582,10 @@ export async function searchTrackedBuses(query: string) {
     departureTime: string;
     dataMode: "LIVE" | "SCHEDULE" | "UNAVAILABLE";
     trackingStatus: BusTrackingStatus;
+    /** The run to open: the one on the road now, or the next. */
+    runDate: string;
   }> = [];
+  const now = Date.now();
 
   try {
     // Support lookup by booking reference
@@ -400,7 +598,7 @@ export async function searchTrackedBuses(query: string) {
       if (!bookingSnap.empty) {
         const b = bookingSnap.docs[0]!.data() as {
           mode?: string;
-          journey?: { busId?: string };
+          journey?: { busId?: string; journeyDate?: string };
         };
         if (b.mode === "bus" && b.journey?.busId) {
           const meta = await resolveBusMeta(b.journey.busId);
@@ -413,26 +611,25 @@ export async function searchTrackedBuses(query: string) {
               operatorName: meta.operatorName,
               routeLabel: `${getCity(meta.fromCityId)?.name ?? meta.fromCityId} → ${getCity(meta.toCityId)?.name ?? meta.toCityId}`,
               departureTime: meta.departureTime,
-              dataMode: meta.isDemo ? "SCHEDULE" : "LIVE",
+              dataMode: "SCHEDULE",
               trackingStatus: "OFFLINE",
+              runDate: b.journey.journeyDate ?? currentRunDate(meta.departureTime, meta.durationMin, now),
             });
           }
         }
       }
     }
 
-    const snap = await db()
-      .collection("buses")
-      .where("active", "==", true)
-      .limit(50)
-      .get();
+    const snap = await db().collection("buses").where("active", "==", true).get();
+    const words = term.split(/\s+/).filter(Boolean);
     for (const d of snap.docs) {
       const b = { id: d.id, ...(d.data() as Omit<Bus, "id">) };
       if (seen.has(b.id)) continue;
       const from = getCity(b.fromCityId)?.name ?? b.fromCityId;
       const to = getCity(b.toCityId)?.name ?? b.toCityId;
-      const hay = `${b.fleetNo} ${b.name} ${from} ${to}`.toLowerCase();
-      if (!term || hay.includes(term)) {
+      // Every town the bus calls at, and its bus stands, so "Hosur" or "Madiwala" finds it.
+      const hay = `${b.fleetNo} ${b.name} ${busCities(b).map((c) => getCity(c)?.name ?? c).join(" ")} ${busStops(b).map((p) => p.name).join(" ")}`.toLowerCase();
+      if (!words.length || words.every((w) => hay.includes(w))) {
         seen.add(b.id);
         results.push({
           busId: b.id,
@@ -441,8 +638,9 @@ export async function searchTrackedBuses(query: string) {
           operatorName: b.name,
           routeLabel: `${from} → ${to}`,
           departureTime: b.departureTime,
-          dataMode: b.isDemo ? "SCHEDULE" : "UNAVAILABLE",
+          dataMode: "SCHEDULE",
           trackingStatus: "OFFLINE",
+          runDate: currentRunDate(b.departureTime, b.durationMin, now),
         });
       }
     }
@@ -450,7 +648,7 @@ export async function searchTrackedBuses(query: string) {
     // Firestore unavailable
   }
 
-  return results.slice(0, 25);
+  return results.slice(0, 40);
 }
 
 export async function getBusLiveLocation(
@@ -495,6 +693,8 @@ export async function getBusLiveLocation(
     }
   }
 
+  // Without a driver's GPS the bus is shown where it is on its run.
+  if (!doc && meta!.stops.every((s) => s.km != null)) return simulateBusLocation(meta!, tripId, now);
   const stopTimes = doc ? await readStopTimes(`${busId}_${tripId}`) : {};
   return formatBusLocation(meta!, tripId, doc, now, stopTimes);
 }

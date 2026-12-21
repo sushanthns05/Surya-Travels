@@ -1,3 +1,4 @@
+import type { BusRunSeg } from "../shared/busRun";
 import type { DelayUpdate } from "../shared";
 
 export type DataMode = "LIVE" | "SCHEDULE" | "UNAVAILABLE";
@@ -125,6 +126,14 @@ export interface BusStopPoint {
   /** Expected times from where the bus is now (timetable when there is no live GPS). */
   expectedArrival: number | null;
   expectedDeparture: number | null;
+  /** Minutes the timetable allows here. */
+  haltMinutes?: number | null;
+}
+
+export interface BusRunEvent {
+  kind: "NOT_STARTED" | "BOARDING" | "ARRIVED" | "HALTED" | "DEPARTED" | "RUNNING" | "INCIDENT" | "REACHED" | string;
+  text: string;
+  since: number | null;
 }
 
 export interface BusLiveLocation {
@@ -158,6 +167,14 @@ export interface BusLiveLocation {
   stops: BusStopPoint[];
   routePolyline: [number, number][];
   driverContactAvailable: boolean;
+  /** Without live GPS: what the bus is doing now, what is holding it up, and what has held it up. */
+  event?: BusRunEvent | null;
+  incident?: { code: string; label: string; note: string; minutes: number; start: number; end: number } | null;
+  delayReason?: string | null;
+  delayUpdates?: { at: number; text: string; minutes: number; code: string }[];
+  /** The next few minutes of the run, to move the bus every second between refreshes. */
+  run?: BusRunSeg[];
+  serverNow?: number;
 }
 
 

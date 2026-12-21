@@ -36,11 +36,14 @@ export function BusSeatsPage() {
   const setQuota = (q: "GN" | "TQ") => setParams((p) => { if (q === "TQ") p.set("quota", "TQ"); else p.delete("quota"); return p; }, { replace: true });
   const [tqCount, setTqCount] = useState(1);
   const date = params.get("date") ?? "";
+  // The towns searched for: the bus may start before the first and run on after the second.
+  const fromCity = params.get("from");
+  const toCity = params.get("to");
   const navigate = useNavigate();
   const { user, initializing } = useAuth();
   const { data, loading, error, reload } = useAsync(
-    () => (isValidDateString(date) ? publicApi<SeatMapResponse>("getBusSeatAvailability", { busId, date }) : Promise.reject(new Error("Invalid date"))),
-    [busId, date, user?.uid, initializing],
+    () => (isValidDateString(date) ? publicApi<SeatMapResponse>("getBusSeatAvailability", { busId, date, from: fromCity, to: toCity }) : Promise.reject(new Error("Invalid date"))),
+    [busId, date, fromCity, toCity, user?.uid, initializing],
   );
   useDocumentTitle(data ? `Select seats · ${data.bus.operatorName}` : "Select seats");
   // Seats are taken by the second around Tatkal opening: follow this trip live (Socket.IO).
@@ -297,7 +300,7 @@ function PointSelect({ id, label, points, value, onChange }: { id: string; label
     <div>
       <label htmlFor={id} className="label">{label}</label>
       <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)}>
-        {points.map((p) => <option key={p.id} value={p.id}>{p.time}{p.dayOffset ? ` (+${p.dayOffset}d)` : ""} · {p.name}</option>)}
+        {points.map((p) => <option key={p.id} value={p.id}>{p.time}{p.dayOffset ? ` (+${p.dayOffset}d)` : ""} · {p.name}{p.cityId && !p.name.toLowerCase().includes((getCity(p.cityId)?.name ?? p.cityId).toLowerCase().split(" ")[0]!) ? `, ${getCity(p.cityId)?.name ?? p.cityId}` : ""}</option>)}
       </select>
     </div>
   );

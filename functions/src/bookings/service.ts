@@ -43,6 +43,8 @@ import {
   type TrainClass,
   type TransportMode,
   trainForJourney,
+  busFareShare,
+  busPointEpoch,
 } from "../shared";
 import {
   allocatePassengers,
@@ -60,7 +62,7 @@ import {
   type PassengerAllocation,
   type TrainInventoryState,
 } from "../trains/service";
-import { busInventoryId, busTimes, isActiveHold, layoutOf, loadBus, readInventory, seatPricePaise } from "../buses/service";
+import { busInventoryId, busJourney, isActiveHold, layoutOf, loadBus, readInventory, seatPricePaise } from "../buses/service";
 import { busTatkalRulesFor } from "../buses/tatkal";
 import { createNotification, sendBookingConfirmation } from "../notifications/service";
 import { getBusProvider, getTrainProvider } from "../providers/registry";
@@ -184,6 +186,8 @@ export interface QuoteInput {
   passengers?: { age: number }[];
   busId?: string;
   seatIds?: string[];
+  boardingPointId?: string;
+  droppingPointId?: string;
 }
 
 /** Server-side price quote (with optional coupon). The client never supplies amounts. */
@@ -208,7 +212,8 @@ export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { 
     const layout = layoutOf(bus);
     const seats = input.seatIds ?? [];
     const tatkalPerSeat = input.quota === "TQ" ? Math.round(busTatkalRulesFor(bus).chargeRupees * 100) : 0;
-    basePaise = seats.reduce((sum, s) => sum + seatPricePaise(bus, layout, s) + tatkalPerSeat, 0);
+    const share = input.boardingPointId && input.droppingPointId ? busFareShare(bus, input.boardingPointId, input.droppingPointId)?.share ?? 1 : 1;
+    basePaise = seats.reduce((sum, s) => sum + seatPricePaise(bus, layout, s, share) + tatkalPerSeat, 0);
     label = `Base fare${tatkalPerSeat ? ` incl. Tatkal ${formatINR(tatkalPerSeat)} per seat` : ""} (${seats.length} seat${seats.length > 1 ? "s" : ""})`;
   }
   let discount = 0;
@@ -526,15 +531,19 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
   }
   for (const p of input.passengers)
     if (bus.ladiesSeats.includes(p.seatId) && p.gender !== "F") fail("invalid-argument", `Seat ${p.seatId} is reserved for women passengers.`);
-  const boarding = bus.boardingPoints.find((b) => b.id === input.boardingPointId);
-  const dropping = bus.droppingPoints.find((d) => d.id === input.droppingPointId);
-  if (!boarding || !dropping) fail("invalid-argument", "Select a valid boarding and dropping point.");
+  // Passengers board in the start city or at a town on the way, and get off at a later town or the end.
+  const leg = busFareShare(bus, input.boardingPointId, input.droppingPointId);
+  if (!leg) fail("invalid-argument", "Select a valid boarding and dropping point.");
+  const { kind: _bk, ...boarding } = leg!.boarding;
+  const { kind: _dk, ...dropping } = leg!.dropping;
+  const j = busJourney(bus, hold.date, boarding.cityId, dropping.cityId)!;
+  if (busPointEpoch(hold.date, boarding) <= ctx.now) fail("failed-precondition", "The bus has already left your boarding point.");
 
   // Tatkal seats are reserved by the server (reserveBusTatkal); the booking's quota comes from the hold.
   const quota: Quota = hold.quota === "TQ" ? "TQ" : "GN";
   if ((input.quota ?? quota) !== quota) fail("invalid-argument", quota === "TQ" ? "These are Tatkal seats." : "These seats were not reserved through Tatkal.");
   const tatkalPerSeat = quota === "TQ" ? Math.round(busTatkalRulesFor(bus).chargeRupees * 100) : 0;
-  const basePaise = paxSeats.reduce((sum, s) => sum + seatPricePaise(bus, layout, s) + tatkalPerSeat, 0);
+  const basePaise = paxSeats.reduce((sum, s) => sum + seatPricePaise(bus, layout, s, leg!.share) + tatkalPerSeat, 0);
   let discount = 0;
   if (coupon) {
     const ev = evaluateCoupon(coupon.coupon, { mode: "bus", basePaise, now: ctx.now, userRedemptions: coupon.userCount });
@@ -549,7 +558,8 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
   tx.update(holdRef, { expiresAt, bookingPending: true });
   if (coupon) reserveCoupon(tx, coupon);
 
-  const t = busTimes(bus, hold.date);
+  const departureEpoch = busPointEpoch(hold.date, boarding);
+  const arrivalEpoch = busPointEpoch(hold.date, dropping);
   return {
     isDemo: bus.isDemo,
     provider: bus.provider,
@@ -560,16 +570,16 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
       fleetNo: bus.fleetNo,
       acType: bus.acType,
       seatType: bus.seatType,
-      fromCityId: bus.fromCityId,
-      fromCity: getCity(bus.fromCityId)?.name ?? bus.fromCityId,
-      toCityId: bus.toCityId,
-      toCity: getCity(bus.toCityId)?.name ?? bus.toCityId,
+      fromCityId: j.fromCityId,
+      fromCity: getCity(j.fromCityId)?.name ?? j.fromCityId,
+      toCityId: j.toCityId,
+      toCity: getCity(j.toCityId)?.name ?? j.toCityId,
       journeyDate: hold.date,
-      departure: bus.departureTime,
-      arrival: t.arrival,
-      departureEpoch: t.departureEpoch,
-      arrivalEpoch: t.arrivalEpoch,
-      durationMin: bus.durationMin,
+      departure: boarding.time,
+      arrival: dropping.time,
+      departureEpoch,
+      arrivalEpoch,
+      durationMin: Math.round((arrivalEpoch - departureEpoch) / 60000),
       boardingPoint: boarding,
       droppingPoint: dropping,
       seatIds: paxSeats,

@@ -14,6 +14,8 @@ import {
   timeToMinutes,
   type Bus,
   type BusAcType,
+  BUS_CORRIDORS,
+  type BusCorridor,
   type BusPoint,
   type BusSeatType,
   type Train,
@@ -826,34 +828,6 @@ export const DEMO_OPERATORS = [
   { id: "st-op-coastal", name: "Surya Travels Coastal", isDemo: false },
 ];
 
-const CITY_POINTS: Record<string, string[]> = {
-  bengaluru: ["Majestic (Kempegowda Bus Station)", "Madiwala", "Hebbal Flyover", "Electronic City"],
-  mysuru: ["Mysuru Suburban Bus Stand", "Hunsur Road Circle", "Bannimantap"],
-  chennai: ["Koyambedu (CMBT)", "Guindy", "Porur", "Tambaram"],
-  hyderabad: ["Ameerpet", "Lakdikapul", "Kukatpally", "LB Nagar"],
-  mumbai: ["Dadar East", "Sion", "Borivali East", "Vashi"],
-  pune: ["Swargate", "Wakad", "Hinjewadi Phase 1", "Shivajinagar"],
-  kochi: ["Vyttila Hub", "Edappally", "Kaloor"],
-  mangaluru: ["KSRTC Bus Stand Bejai", "Pumpwell Circle", "Hampankatta"],
-  hubballi: ["Hosur Bus Terminal", "Gokul Road", "Unkal Cross"],
-  coimbatore: ["Gandhipuram", "Singanallur", "Ukkadam"],
-  vijayawada: ["Pandit Nehru Bus Station", "Benz Circle", "Ramavarappadu Ring"],
-  delhi: ["Kashmere Gate ISBT", "Majnu Ka Tilla", "Dhaula Kuan", "Anand Vihar ISBT"],
-  jaipur: ["Sindhi Camp", "Narayan Singh Circle", "Durgapura"],
-  manali: ["Manali Private Bus Stand", "Mall Road"],
-  agra: ["Idgah Bus Stand", "Bhagwan Talkies"],
-  panaji: ["Kadamba Bus Stand Panaji", "Mapusa", "Porvorim"],
-  tirupati: ["Tirupati Central Bus Station", "Alipiri"],
-};
-
-function points(cityId: string, startMin: number, dayOffsetBase: number, spacing: number, prefix: string): BusPoint[] {
-  const names = CITY_POINTS[cityId] ?? [`${cityId[0].toUpperCase()}${cityId.slice(1)} Central Bus Stand`, `${cityId[0].toUpperCase()}${cityId.slice(1)} Bypass`];
-  return names.slice(0, 3).map((name, i) => {
-    const abs = startMin + i * spacing;
-    return { id: `${prefix}${i + 1}`, name, time: minutesToTime(abs), dayOffset: dayOffsetBase + Math.floor(abs / 1440) };
-  });
-}
-
 interface BusVariant {
   acType: BusAcType;
   seatType: BusSeatType;
@@ -878,23 +852,79 @@ interface BusRouteSpec {
   busy?: boolean;
 }
 
-const BUS_ROUTES: BusRouteSpec[] = [
-  { from: "bengaluru", to: "mysuru", durationMin: 200, busy: true },
-  { from: "bengaluru", to: "chennai", durationMin: 380, busy: true },
-  { from: "bengaluru", to: "hyderabad", durationMin: 620, busy: true },
-  { from: "bengaluru", to: "mangaluru", durationMin: 480, busy: true },
-  { from: "bengaluru", to: "kochi", durationMin: 600 },
-  { from: "bengaluru", to: "hubballi", durationMin: 450 },
-  { from: "bengaluru", to: "coimbatore", durationMin: 420 },
-  { from: "bengaluru", to: "panaji", durationMin: 660 },
-  { from: "bengaluru", to: "tirupati", durationMin: 300 },
-  { from: "mumbai", to: "pune", durationMin: 210, busy: true },
-  { from: "hyderabad", to: "vijayawada", durationMin: 300, busy: true },
-  { from: "chennai", to: "coimbatore", durationMin: 480 },
-  { from: "delhi", to: "jaipur", durationMin: 330, busy: true },
-  { from: "delhi", to: "manali", durationMin: 750 },
-  { from: "delhi", to: "agra", durationMin: 240 },
-];
+/**
+ * Route length class used to pick departure slots and bus types, from the original timetable. Kept as it was so
+ * every bus keeps its departure time and id (and the tickets booked on it) when the stop times change.
+ */
+const SLOT_MINUTES: Record<string, number> = {
+  "bengaluru-mysuru": 200, "bengaluru-chennai": 380, "bengaluru-hyderabad": 620, "bengaluru-mangaluru": 480, "bengaluru-kochi": 600,
+  "bengaluru-hubballi": 450, "bengaluru-coimbatore": 420, "bengaluru-panaji": 660, "bengaluru-tirupati": 300, "mumbai-pune": 210,
+  "hyderabad-vijayawada": 300, "chennai-coimbatore": 480, "delhi-jaipur": 330, "delhi-manali": 750, "delhi-agra": 240,
+};
+
+const BUSY_BUS_ROUTES = new Set(["bengaluru-mysuru", "bengaluru-chennai", "bengaluru-hyderabad", "bengaluru-mangaluru", "mumbai-pune", "hyderabad-vijayawada", "delhi-jaipur"]);
+
+/** Ghat roads and hill stretches, where buses climb slowly: [town before, town after] by city id. */
+const BUS_GHATS = new Set(["sakleshpur>uppinangady", "uppinangady>sakleshpur", "panvel>lonavala", "lonavala>panvel", "mandi>kullu", "kullu>mandi", "sundernagar>mandi", "mandi>sundernagar", "kullu>manali", "manali>kullu", "belagavi>panaji", "panaji>belagavi"]);
+
+/** Average road speed between two points (km/h), halts excluded. */
+function busLegSpeed(a: { cityId: string; kind: string }, b: { cityId: string; kind: string }, km: number): number {
+  if (a.cityId === b.cityId) return 28; // city traffic between pick-up points
+  if (BUS_GHATS.has(`${a.cityId}>${b.cityId}`)) return 34;
+  if (a.kind === "BOARDING" || b.kind === "DROPPING") return km > 40 ? 62 : 42; // getting out of / into the city
+  return km > 60 ? 72 : 62;
+}
+
+/**
+ * One direction of a bus corridor with every point's time: boarding points in the start city (the bus leaves the first
+ * at `dep`), a stop at each town on the way (5 min, or a 20-min meal break near the middle of long routes), and the
+ * dropping points at the end.
+ */
+export function busTimetable(corridor: BusCorridor, reversed: boolean, depMin: number) {
+  type P = { name: string; km: number; lat: number; lng: number; cityId: string; kind: "BOARDING" | "STOP" | "DROPPING" };
+  const total = corridor.end[corridor.end.length - 1]![1];
+  const fwd: P[] = [
+    ...corridor.start.map(([name, km, lat, lng]) => ({ name, km, lat, lng, cityId: corridor.from, kind: "BOARDING" as const })),
+    ...corridor.via.map(([cityId, name, km, lat, lng]) => ({ name, km, lat, lng, cityId, kind: "STOP" as const })),
+    ...corridor.end.map(([name, km, lat, lng]) => ({ name, km, lat, lng, cityId: corridor.to, kind: "DROPPING" as const })),
+  ];
+  // The return run calls at the destination's points first (in the opposite order) and ends at the origin's.
+  const pts: P[] = reversed
+    ? fwd.reverse().map((p) => ({ ...p, km: total - p.km, kind: p.kind === "BOARDING" ? "DROPPING" : p.kind === "DROPPING" ? "BOARDING" : "STOP" }))
+    : fwd;
+  const via = pts.filter((p) => p.kind === "STOP");
+  const meal = total >= 300 && via.length ? via.reduce((best, p) => (Math.abs(p.km - total / 2) < Math.abs(best.km - total / 2) ? p : best)) : null;
+  let t = depMin;
+  const out: (BusPoint & { kind: P["kind"] })[] = [];
+  let bi = 0, vi = 0, di = 0;
+  pts.forEach((p, i) => {
+    if (i > 0) {
+      const prev = pts[i - 1]!;
+      const km = Math.max(0.5, p.km - prev.km);
+      t += Math.max(4, Math.round((km / busLegSpeed(prev, p, km)) * 60));
+    }
+    const haltMin = p.kind === "STOP" ? (p === meal ? 20 : 5) : p.kind === "BOARDING" && i > 0 ? 3 : 0;
+    t += haltMin; // a point's time is when the bus leaves it (boarding and on the way) or arrives (dropping)
+    const id = p.kind === "BOARDING" ? `B${++bi}` : p.kind === "DROPPING" ? `D${++di}` : `V${++vi}`;
+    out.push({ id, name: p.name, time: minutesToTime(t), dayOffset: Math.floor(t / 1440), cityId: p.cityId, km: Math.round(p.km * 10) / 10, lat: p.lat, lng: p.lng, ...(haltMin ? { haltMin } : {}), kind: p.kind });
+  });
+  const strip = ({ kind: _k, ...rest }: (typeof out)[number]) => rest;
+  return {
+    boardingPoints: out.filter((p) => p.kind === "BOARDING").map(strip),
+    via: out.filter((p) => p.kind === "STOP").map(strip),
+    droppingPoints: out.filter((p) => p.kind === "DROPPING").map(strip),
+    durationMin: t - depMin,
+    distanceKm: total,
+  };
+}
+
+const BUS_ROUTES: (BusRouteSpec & { corridor: BusCorridor })[] = BUS_CORRIDORS.map((c) => ({
+  from: c.from,
+  to: c.to,
+  durationMin: busTimetable(c, false, 0).durationMin,
+  busy: BUSY_BUS_ROUTES.has(`${c.from}-${c.to}`),
+  corridor: c,
+}));
 
 /** Departure slots: short routes run through the day, long routes mostly overnight. */
 const BUS_SLOTS_SHORT = ["05:30", "06:45", "08:15", "10:00", "12:30", "14:45", "16:30", "18:15", "21:00", "23:30"];
@@ -903,7 +933,7 @@ const BUS_SLOTS_LONG_5 = ["07:00", "19:00", "20:45", "22:00", "23:15"];
 const BUS_SLOTS_SHORT_5 = ["06:30", "09:45", "14:00", "18:30", "22:30"];
 
 function busDepartures(route: BusRouteSpec): [time: string, variant: number, operator: number][] {
-  const long = route.durationMin >= 420;
+  const long = (SLOT_MINUTES[`${route.from}-${route.to}`] ?? route.durationMin) >= 420;
   const slots = route.busy ? (long ? BUS_SLOTS_LONG : BUS_SLOTS_SHORT) : long ? BUS_SLOTS_LONG_5 : BUS_SLOTS_SHORT_5;
   return slots.map((t, i) => {
     const night = timeToMinutes(t) >= 19 * 60 || timeToMinutes(t) < 5 * 60;
@@ -932,8 +962,8 @@ export function buildDemoBuses(serviceStartDate: string | null = null): Bus[] {
         const v = VARIANTS[vi];
         const op = DEMO_OPERATORS[oi];
         const depMin = timeToMinutes(dep);
-        const arrAbs = depMin + route.durationMin;
-        const hours = route.durationMin / 60;
+        const tt = busTimetable(route.corridor, dir === 1, depMin);
+        const hours = tt.durationMin / 60;
         const fares: Bus["fares"] = {};
         for (const [k, rate] of Object.entries(v.perHour)) fares[k as keyof Bus["fares"]] = Math.max(199, round10(rate * hours));
         const layoutSeats = getLayout(v.layoutKey)!.seats;
@@ -952,9 +982,10 @@ export function buildDemoBuses(serviceStartDate: string | null = null): Bus[] {
           toCityId: to,
           routeId: `st-route-bus-${from}-${to}`,
           departureTime: dep,
-          durationMin: route.durationMin,
-          boardingPoints: points(from, depMin, 0, 20, "B"),
-          droppingPoints: points(to, arrAbs - 30, 0, 15, "D"),
+          durationMin: tt.durationMin,
+          boardingPoints: tt.boardingPoints,
+          via: tt.via,
+          droppingPoints: tt.droppingPoints,
           amenities: v.amenities,
           runningDays: DAILY,
           fares,
@@ -990,14 +1021,15 @@ export function buildDemoRoutes() {
   }
   for (const r of BUS_ROUTES) {
     for (const [a, b] of [[r.from, r.to], [r.to, r.from]]) {
+      const towns = [r.from, ...r.corridor.via.map((v) => v[0]), r.to];
       routes.push({
         id: `st-route-bus-${a}-${b}`,
         mode: "bus",
         name: `${a} – ${b}`,
         source: a,
         destination: b,
-        stops: [a, b],
-        distanceKm: Math.round((r.durationMin / 60) * 55),
+        stops: a === r.from ? towns : towns.reverse(),
+        distanceKm: r.corridor.end[r.corridor.end.length - 1]![1],
         durationMin: r.durationMin,
         isDemo: false,
         active: true,

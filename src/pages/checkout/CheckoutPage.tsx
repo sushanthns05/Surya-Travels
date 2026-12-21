@@ -48,7 +48,7 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
     if (!draft) return null;
     return draft.mode === "train"
       ? { mode: "train", trainId: draft.trainId, classCode: draft.classCode, quota: draft.quota ?? "GN", date: draft.date, from: draft.from, to: draft.to, passengers: draft.passengers.map((p) => ({ age: Number(p.age) || 1 })) }
-      : { mode: "bus", busId: draft.busId, seatIds: draft.seats.map((s) => s.id), quota: draft.quota ?? "GN" };
+      : { mode: "bus", busId: draft.busId, seatIds: draft.seats.map((s) => s.id), quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id };
     // Re-quote only when ages / seats change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft?.mode, draft && JSON.stringify(draft.mode === "train" ? draft.passengers.map((p) => p.age) : draft.seats)]);

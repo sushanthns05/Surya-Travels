@@ -121,6 +121,14 @@ export interface BusPoint {
   time: string; // HH:MM
   dayOffset: number;
   address?: string;
+  /** City or town the point is in (absent on older buses: the bus's start or end city). */
+  cityId?: string;
+  /** Road kilometres from the bus's first boarding point. */
+  km?: number;
+  lat?: number;
+  lng?: number;
+  /** Minutes the bus stops here (bus stands on the way). */
+  haltMin?: number;
 }
 
 export interface Bus {
@@ -139,6 +147,8 @@ export interface Bus {
   durationMin: number;
   boardingPoints: BusPoint[];
   droppingPoints: BusPoint[];
+  /** Bus stands on the way, between the boarding and the dropping points; passengers board and get off there too. */
+  via?: BusPoint[];
   amenities: string[];
   runningDays: number[];
   fares: { seater?: number; sleeper?: number; upper?: number }; // rupees
@@ -170,6 +180,9 @@ export interface BusSearchResult {
   durationMin: number;
   boardingPoints: BusPoint[];
   droppingPoints: BusPoint[];
+  /** The bus's own first and last city, when the search is for a part of its route. */
+  routeFromCityId?: string;
+  routeToCityId?: string;
   amenities: string[];
   seatsAvailable: number;
   totalSeats: number;

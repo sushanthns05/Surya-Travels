@@ -1,5 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 import { auth } from "@/firebase/config";
+import type { BusRunSeg } from "@shared";
 
 export const TRACKING_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ||
@@ -139,6 +140,8 @@ export interface BusSearchResult {
   departureTime: string;
   dataMode: DataMode;
   trackingStatus: BusTrackingStatus;
+  /** The run to open: the one on the road now, or the next. */
+  runDate?: string;
 }
 
 export interface BusStopPoint {
@@ -157,6 +160,7 @@ export interface BusStopPoint {
   actualDeparture?: number | null;
   expectedArrival?: number | null;
   expectedDeparture?: number | null;
+  haltMinutes?: number | null;
 }
 
 export interface BusLiveLocation {
@@ -190,6 +194,12 @@ export interface BusLiveLocation {
   stops: BusStopPoint[];
   routePolyline: [number, number][];
   driverContactAvailable: boolean;
+  event?: { kind: string; text: string; since: number | null } | null;
+  incident?: { code: string; label: string; note: string; minutes: number; start: number; end: number } | null;
+  delayReason?: string | null;
+  delayUpdates?: { at: number; text: string; minutes: number; code: string }[];
+  run?: BusRunSeg[];
+  serverNow?: number;
 }
 
 async function requestJson<T>(path: string, init: RequestInit = {}, authRequired = false): Promise<T> {

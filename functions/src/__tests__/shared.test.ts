@@ -323,7 +323,7 @@ describe("bus live status", () => {
     const { buildBusRunStops } = await import("../buses/tracking");
     const bus = buildDemoBuses().find((b) => b.fromCityId === "bengaluru" && b.toCityId === "mysuru")!;
     const run = buildBusRunStops(bus, "2027-01-10");
-    expect(run.length).toBe(bus.boardingPoints.length + bus.droppingPoints.length);
+    expect(run.length).toBe(bus.boardingPoints.length + (bus.via?.length ?? 0) + bus.droppingPoints.length);
     expect(computeRunState(run, run[0].schDep! - 1000).phase).toBe("NOT_STARTED");
     const mid = (run[bus.boardingPoints.length - 1].schDep! + run[bus.boardingPoints.length].schArr!) / 2;
     expect(computeRunState(run, mid).phase).toBe("BETWEEN");

@@ -40,7 +40,7 @@ export interface BusProvider {
   readonly isDemo: boolean;
   searchBuses(q: BusSearchQuery, now: number): Promise<BusSearchResult[]>;
   getBusDetails(busId: string, date?: string): Promise<unknown>;
-  getSeatAvailability(busId: string, date: string, uid: string | null, now: number): Promise<unknown>;
+  getSeatAvailability(busId: string, date: string, uid: string | null, now: number, from?: string | null, to?: string | null): Promise<unknown>;
   getFare(busId: string, seatIds: string[]): Promise<number>;
   holdSeats(args: { busId: string; date: string; seatIds: string[]; uid: string; now: number }): Promise<{ holdId: string; expiresAt: number }>;
   bookTicket(booking: { id: string; reference: string }): Promise<ProviderBookingResult>;

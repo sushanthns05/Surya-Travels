@@ -6,6 +6,11 @@ import { fail } from "../lib/errors";
 import { randomCode } from "../lib/ids";
 import {
   addDays,
+  busPointEpoch,
+  busSegment,
+  busShareRupees,
+  busStops,
+  busStartDateFor,
   getLayout,
   istToEpoch,
   rupeesToPaise,
@@ -13,6 +18,7 @@ import {
   seatFareRupees,
   todayIST,
   type Bus,
+  type BusPoint,
   type BusSearchResult,
   type SeatLayout,
   type SeatState,
@@ -75,10 +81,41 @@ export function seatState(inv: BusInventoryDoc, seatId: string, uid: string | nu
   return tatkal?.has(seatId) ? "TATKAL" : "AVAILABLE";
 }
 
-export function seatPricePaise(bus: Bus, layout: SeatLayout, seatId: string): number {
+/** A seat's fare; `share` is the part of the route travelled (1 for the whole route). */
+export function seatPricePaise(bus: Bus, layout: SeatLayout, seatId: string, share = 1): number {
   const seat = layout.seats.find((s) => s.id === seatId);
   if (!seat) fail("invalid-argument", `Seat ${seatId} does not exist on this bus.`);
-  return rupeesToPaise(seatFareRupees(bus.fares, seat!.category));
+  return rupeesToPaise(busShareRupees(seatFareRupees(bus.fares, seat!.category), share));
+}
+
+const toPoint = ({ kind: _k, ...p }: BusPoint & { kind?: string }): BusPoint => p;
+
+/**
+ * A journey on a bus between two of its cities or towns: where the passenger can board and get off, when, and the
+ * share of the full fare. `runDate` is the date the bus leaves its first stop (a town reached after midnight is a
+ * day later). Without from/to it is the whole route.
+ */
+export function busJourney(bus: Bus, runDate: string, fromCityId?: string | null, toCityId?: string | null) {
+  const from = fromCityId || bus.fromCityId;
+  const to = toCityId || bus.toCityId;
+  const seg = busSegment(bus, from, to);
+  if (!seg) return null;
+  const b0 = seg.boarding[0]!;
+  const d1 = seg.dropping[seg.dropping.length - 1]!;
+  const departureEpoch = busPointEpoch(runDate, b0);
+  const arrivalEpoch = busPointEpoch(runDate, d1);
+  return {
+    fromCityId: from,
+    toCityId: to,
+    boardingPoints: seg.boarding.map(toPoint),
+    droppingPoints: seg.dropping.map(toPoint),
+    fareShare: seg.fareShare,
+    departure: b0.time,
+    arrival: d1.time,
+    departureEpoch,
+    arrivalEpoch,
+    durationMin: Math.round((arrivalEpoch - departureEpoch) / 60000),
+  };
 }
 
 async function schedulesOpen(busIds: string[], date: string): Promise<Map<string, boolean>> {
@@ -91,19 +128,32 @@ async function schedulesOpen(busIds: string[], date: string): Promise<Map<string
 
 export async function searchBuses(q: { fromCityId: string; toCityId: string; date: string }, now: number, bookingWindowDays: number): Promise<BusSearchResult[]> {
   const all = (await catalog<Omit<Bus, "id">>("buses", now)) as Bus[];
-  const buses = all.filter((b) => b.fromCityId === q.fromCityId && b.toCityId === q.toCityId && b.active && runsOn(b, q.date) && getLayout(b.layoutKey));
-  const invSnaps = buses.length ? await db().getAll(...buses.map((b) => db().collection("busInventory").doc(busInventoryId(b.id, q.date)))) : [];
-  const open = await schedulesOpen(buses.map((b) => b.id), q.date);
+  // Every bus that calls at both places in that order: end to end, or boarding / getting off at a town on the way.
+  const legs = all
+    .filter((b) => b.active && getLayout(b.layoutKey))
+    .map((b) => {
+      const runDate = busStartDateFor(b, q.fromCityId, q.date);
+      const j = runsOn(b, runDate) ? busJourney(b, runDate, q.fromCityId, q.toCityId) : null;
+      return j ? { bus: b, runDate, j } : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => !!x);
+  const buses = legs.map((l) => l.bus);
+  const invSnaps = legs.length ? await db().getAll(...legs.map((l) => db().collection("busInventory").doc(busInventoryId(l.bus.id, l.runDate)))) : [];
+  const open = new Map<string, boolean>();
+  for (const runDate of new Set(legs.map((l) => l.runDate))) {
+    const m = await schedulesOpen(legs.filter((l) => l.runDate === runDate).map((l) => l.bus.id), runDate);
+    m.forEach((v, k) => open.set(k, v));
+  }
   const lastBookable = addDays(todayIST(now), bookingWindowDays);
   return buses
     .map((bus, i) => {
       const layout = getLayout(bus.layoutKey)!;
-      const inv = readInventory(invSnaps[i], bus.id, q.date);
-      const t = busTimes(bus, q.date);
-      const isOpen = (open.get(bus.id) ?? true) && inv.bookingOpen !== false && t.departureEpoch > now && q.date <= lastBookable;
-      const tk = busTatkalInfo(bus, layout, inv, q.date, now, isOpen);
+      const { runDate, j } = legs[i]!;
+      const inv = readInventory(invSnaps[i], bus.id, runDate);
+      const isOpen = (open.get(bus.id) ?? true) && inv.bookingOpen !== false && j.departureEpoch > now && runDate <= lastBookable;
+      const tk = busTatkalInfo(bus, layout, inv, runDate, now, isOpen);
       const available = layout.seats.filter((s) => seatState(inv, s.id, null, now, tk.seats) === "AVAILABLE").length;
-      const minFare = Math.min(...layout.seats.map((s) => rupeesToPaise(seatFareRupees(bus.fares, s.category))));
+      const minFare = Math.min(...layout.seats.map((s) => rupeesToPaise(busShareRupees(seatFareRupees(bus.fares, s.category), j.fareShare))));
       return {
         busId: bus.id,
         operatorName: bus.operatorName,
@@ -111,16 +161,18 @@ export async function searchBuses(q: { fromCityId: string; toCityId: string; dat
         name: bus.name,
         acType: bus.acType,
         seatType: bus.seatType,
-        fromCityId: bus.fromCityId,
-        toCityId: bus.toCityId,
-        date: q.date,
-        departure: bus.departureTime,
-        arrival: t.arrival,
-        departureEpoch: t.departureEpoch,
-        arrivalEpoch: t.arrivalEpoch,
-        durationMin: bus.durationMin,
-        boardingPoints: bus.boardingPoints,
-        droppingPoints: bus.droppingPoints,
+        fromCityId: j.fromCityId,
+        toCityId: j.toCityId,
+        date: runDate,
+        departure: j.departure,
+        arrival: j.arrival,
+        departureEpoch: j.departureEpoch,
+        arrivalEpoch: j.arrivalEpoch,
+        durationMin: j.durationMin,
+        boardingPoints: j.boardingPoints,
+        droppingPoints: j.droppingPoints,
+        routeFromCityId: bus.fromCityId,
+        routeToCityId: bus.toCityId,
         amenities: bus.amenities,
         seatsAvailable: available,
         totalSeats: layout.seats.length,
@@ -135,17 +187,17 @@ export async function searchBuses(q: { fromCityId: string; toCityId: string; dat
     .sort((a, b) => a.departureEpoch - b.departureEpoch);
 }
 
-export async function getSeatMap(busId: string, date: string, uid: string | null, now: number) {
+export async function getSeatMap(busId: string, date: string, uid: string | null, now: number, from?: string | null, to?: string | null) {
   const bus = await loadBus(busId);
   const layout = layoutOf(bus);
+  const j = busJourney(bus, date, from, to) ?? busJourney(bus, date)!;
   const [invSnap, schedSnap] = await Promise.all([
     db().collection("busInventory").doc(busInventoryId(busId, date)).get(),
     db().collection("schedules").doc(scheduleId("bus", busId, date)).get(),
   ]);
   const inv = readInventory(invSnap, busId, date);
-  const t = busTimes(bus, date);
   const sched = schedSnap.data();
-  const bookingOpen = bus.active && !(sched?.bookingOpen === false || sched?.cancelled === true) && inv.bookingOpen !== false && t.departureEpoch > now;
+  const bookingOpen = bus.active && !(sched?.bookingOpen === false || sched?.cancelled === true) && inv.bookingOpen !== false && j.departureEpoch > now;
   const tk = busTatkalInfo(bus, layout, inv, date, now, bookingOpen);
   let myHold: { holdId: string; expiresAt: number; seatIds: string[]; quota: "GN" | "TQ" } | null = null;
   const seats = layout.seats.map((s) => {
@@ -159,13 +211,17 @@ export async function getSeatMap(busId: string, date: string, uid: string | null
       ...s,
       state,
       ladies: bus.ladiesSeats.includes(s.id),
-      pricePaise: rupeesToPaise(seatFareRupees(bus.fares, s.category)),
+      pricePaise: rupeesToPaise(busShareRupees(seatFareRupees(bus.fares, s.category), j.fareShare)),
     };
   });
   return {
-    bus: publicBus(bus),
+    // The journey the passenger is looking at: their town's boarding points, times and fare.
+    bus: { ...publicBus(bus), fromCityId: j.fromCityId, toCityId: j.toCityId, departureTime: j.departure, durationMin: j.durationMin, boardingPoints: j.boardingPoints, droppingPoints: j.droppingPoints, routeFromCityId: bus.fromCityId, routeToCityId: bus.toCityId },
     date,
-    ...t,
+    departureEpoch: j.departureEpoch,
+    arrivalEpoch: j.arrivalEpoch,
+    arrival: j.arrival,
+    fareShare: j.fareShare,
     layout: { key: layout.key, name: layout.name, decks: layout.decks },
     seats,
     bookingOpen,
@@ -187,6 +243,7 @@ export function publicBus(bus: Bus) {
     departureTime: bus.departureTime,
     durationMin: bus.durationMin,
     boardingPoints: bus.boardingPoints,
+    via: bus.via ?? [],
     droppingPoints: bus.droppingPoints,
     amenities: bus.amenities,
     rating: bus.rating && bus.rating.count > 0 ? bus.rating : null,
@@ -217,7 +274,9 @@ export async function holdSeats(args: { busId: string; date: string; seatIds: st
     if (!runsOn(bus, date)) fail("failed-precondition", bus.serviceStartDate && date < bus.serviceStartDate ? `This bus starts running on ${bus.serviceStartDate}.` : "This bus does not run on the selected date.");
     const s = schedSnap.data();
     if (s?.bookingOpen === false || s?.cancelled === true) fail("failed-precondition", "Bookings are closed for this trip.");
-    if (busTimes(bus, date).departureEpoch <= now) fail("failed-precondition", "This bus has already departed.");
+    // Seats can be held until the bus leaves the last place passengers can board it.
+    const lastBoard = busStops(bus).filter((p) => p.kind !== "DROPPING").at(-1);
+    if ((lastBoard ? busPointEpoch(date, lastBoard) : busTimes(bus, date).departureEpoch) <= now) fail("failed-precondition", "This bus has already departed.");
     const layout = layoutOf(bus);
     const inv = readInventory(invSnap, busId, date);
     if (inv.bookingOpen === false) fail("failed-precondition", "Bookings are closed for this trip.");

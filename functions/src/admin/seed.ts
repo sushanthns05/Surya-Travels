@@ -9,6 +9,7 @@ import {
   SURYA_POLICIES,
   SURYA_SUPPORT,
   addDays,
+  type Bus,
   formatDateIST,
   isPlaceholderText,
   todayIST,
@@ -87,6 +88,39 @@ async function syncCatalogTrains(db: Firestore, trains: ReturnType<typeof buildD
   return { inserted, updated };
 }
 
+/**
+ * Catalogue buses that no admin has edited get the current route's stops and times (boarding points, the towns on
+ * the way, dropping points) and fares; others are inserted. Booked tickets keep the stops they were booked with.
+ */
+async function syncCatalogBuses(db: Firestore, buses: Bus[]): Promise<{ inserted: number; updated: number }> {
+  let inserted = 0;
+  let updated = 0;
+  const current = new Map((await db.collection("buses").get()).docs.map((d) => [d.id, d] as const));
+  for (let i = 0; i < buses.length; i += 100) {
+    const batch = db.batch();
+    let writes = 0;
+    for (const bus of buses.slice(i, i + 100)) {
+      const s = current.get(bus.id);
+      const { id, ...data } = bus;
+      if (!s) {
+        batch.set(db.collection("buses").doc(id), { ...data, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+        inserted++;
+        writes++;
+        continue;
+      }
+      const d = s.data();
+      if (!d || d.provider !== "surya" || d.updatedBy) continue;
+      const next = { boardingPoints: bus.boardingPoints, via: bus.via ?? [], droppingPoints: bus.droppingPoints, durationMin: bus.durationMin, fares: bus.fares };
+      if (JSON.stringify([d.boardingPoints, d.via ?? [], d.droppingPoints, d.durationMin, d.fares]) === JSON.stringify(Object.values(next))) continue;
+      batch.update(s.ref, { ...next, updatedAt: FieldValue.serverTimestamp() });
+      updated++;
+      writes++;
+    }
+    if (writes) await batch.commit();
+  }
+  return { inserted, updated };
+}
+
 /** First day of service for a fresh catalogue: SERVICE_START_DATE, or tomorrow in IST. */
 export function defaultServiceStartDate(now = Date.now()): string {
   const d = process.env.SERVICE_START_DATE;
@@ -124,7 +158,9 @@ export async function seedDemoCatalog(db: Firestore): Promise<Record<string, num
   const synced = await syncCatalogTrains(db, trains);
   counts.trains = synced.inserted;
   counts.trainsUpdated = synced.updated;
-  await insertMissing("buses", buildDemoBuses(start));
+  const busSync = await syncCatalogBuses(db, buildDemoBuses(start));
+  counts.buses = busSync.inserted;
+  counts.busesUpdated = busSync.updated;
   await insertMissing("operators", DEMO_OPERATORS.map((o) => ({ ...o, active: true })));
   await insertMissing("routes", buildDemoRoutes() as unknown as { id: string }[]);
   await insertMissing("faqs", DEFAULT_FAQS.map((f, i) => ({ id: `default-${i + 1}`, ...f, active: true })));

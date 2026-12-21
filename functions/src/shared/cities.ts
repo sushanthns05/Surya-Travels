@@ -1,3 +1,4 @@
+import { BUS_TOWNS } from "./busRoutes";
 /** Indian cities served by the Surya Travels bus network (demo inventory). */
 export interface City {
   id: string;
@@ -35,6 +36,9 @@ export const CITIES: City[] = [
   { id: "chandigarh", name: "Chandigarh", state: "Chandigarh" },
   { id: "manali", name: "Manali", state: "Himachal Pradesh" },
 ];
+
+// Towns Surya buses call at on the way are searchable too.
+for (const t of BUS_TOWNS) if (!CITIES.some((c) => c.id === t.id)) CITIES.push(t);
 
 const BY_ID = new Map(CITIES.map((c) => [c.id, c]));
 

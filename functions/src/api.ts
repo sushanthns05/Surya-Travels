@@ -144,10 +144,10 @@ export const publicOps: OpMap = {
     handler: async (_ctx, q) => getBusProvider().getBusDetails(q.busId),
   }),
   getBusSeatAvailability: op({
-    schema: z.object({ busId: docId, date: dateSchema }),
+    schema: z.object({ busId: docId, date: dateSchema, from: cityId.optional().nullable(), to: cityId.optional().nullable() }),
     access: "public",
     rate: { limit: 120, windowSec: 60 },
-    handler: async (ctx, q) => getBusProvider().getSeatAvailability(q.busId, q.date, ctx.uid, ctx.now),
+    handler: async (ctx, q) => getBusProvider().getSeatAvailability(q.busId, q.date, ctx.uid, ctx.now, q.from, q.to),
   }),
   lookupBooking: op({
     schema: z.object({ reference: z.string().trim().min(6).max(20), contact: z.string().trim().min(5).max(254) }),
@@ -217,7 +217,7 @@ export const customerOps: OpMap = {
   quoteBooking: op({
     schema: z.discriminatedUnion("mode", [
       z.object({ mode: z.literal("train"), trainId: docId, classCode: trainClassSchema, quota: z.enum(["GN", "TQ"]).optional(), date: dateSchema.optional(), from: stationCode, to: stationCode, passengers: z.array(z.object({ age: z.coerce.number().int().min(1).max(120) })).min(1).max(6), couponCode: couponCodeSchema.optional().nullable() }),
-      z.object({ mode: z.literal("bus"), busId: docId, seatIds: z.array(z.string().min(1).max(8)).min(1).max(10), quota: z.enum(["GN", "TQ"]).optional(), couponCode: couponCodeSchema.optional().nullable() }),
+      z.object({ mode: z.literal("bus"), busId: docId, seatIds: z.array(z.string().min(1).max(8)).min(1).max(10), quota: z.enum(["GN", "TQ"]).optional(), boardingPointId: z.string().min(1).max(40).optional(), droppingPointId: z.string().min(1).max(40).optional(), couponCode: couponCodeSchema.optional().nullable() }),
     ]),
     access: "user",
     rate: { limit: 60, windowSec: 60 },
