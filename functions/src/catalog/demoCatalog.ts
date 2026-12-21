@@ -531,6 +531,10 @@ interface FeaturedSpec {
   classes: TrainClass[];
   /** Station code and km from the origin, in running order. */
   stops: [code: string, km: number][];
+  /** Default: a featured train already in service. */
+  featured?: boolean;
+  routeId?: string;
+  serviceStartDate?: string | null;
 }
 
 /** Surya NS SuperFast Express: Kengeri – Yesvantpur – Kunigal – … – Subrahmanya Road – … – Karwar. */
@@ -573,10 +577,134 @@ function buildFeaturedTrain(f: FeaturedSpec): Train {
     active: true,
     isDemo: false,
     provider: "surya",
-    routeId: `st-route-featured-${f.number}`,
-    serviceStartDate: null,
-    featured: true,
+    routeId: f.routeId ?? `st-route-featured-${f.number}`,
+    serviceStartDate: f.serviceStartDate ?? null,
+    featured: f.featured ?? true,
   };
+}
+
+// ───────────────────────── Timetable from 22 Dec 2026 ─────────────────────────
+
+/**
+ * From this start date Surya runs a leaner timetable: 2 trains each way on each route (one by day, one by night),
+ * 5 each way between KSR Bengaluru and Karwar (2 morning, 3 night), 5 between Kengeri and Karwar (the NS
+ * SuperFast and 4 Kengeri trains), and an hourly train on the busiest routes. Runs starting before this date
+ * are untouched; the trains left out run for the last time on the day before.
+ */
+export const TIMETABLE_CHANGE_DATE = "2026-12-22";
+const LAST_DAY_BEFORE_CHANGE = "2026-12-21";
+
+/** KSR Bengaluru ↔ Karwar: the 5 trains each way kept (2 morning, 3 night). */
+const KARWAR_KEEP = new Set([
+  // KSR Bengaluru → Karwar: 07:10, 09:00 | 18:50, 21:30, 22:15
+  "92603", "93703", "92611", "92605", "93701",
+  // Karwar → KSR Bengaluru: 06:40, 08:00 | 18:50, 21:15, 21:40
+  "92604", "93704", "92614", "93702", "92612",
+]);
+const isKsrKarwar = (t: Train) => {
+  const a = t.stops[0]!.code;
+  const b = t.stops[t.stops.length - 1]!.code;
+  return (a === "SBC" && b === "KAWR") || (a === "KAWR" && b === "SBC");
+};
+
+/** Kengeri ↔ Karwar by Mysuru, Hassan and Subrahmanya Road (with the NS SuperFast, 5 each way). */
+const KENGERI_KARWAR_KM: [string, number][] = [
+  ["KGI", 0], ["MYA", 81], ["MYS", 126], ["KRNR", 164], ["HLN", 210], ["HAS", 244], ["SKLR", 286], ["SBHR", 396], ["PUT", 439],
+  ["BANT", 463], ["SL", 501], ["MULK", 513], ["UD", 559], ["BKJ", 582], ["KUDA", 604], ["BYNR", 651], ["BTJL", 673], ["MRDW", 694],
+  ["HNA", 730], ["KT", 750], ["GOK", 776], ["ANKL", 787], ["KAWR", 827],
+];
+const KENGERI_TRAINS: [number: string, name: string, type: string, start: string, classes: TrainClass[], dir: 0 | 1][] = [
+  ["93811", "Surya Hemavathi Kengeri Superfast", "Superfast", "06:00", ["CC", "2A", "3A", "SL", "2S"], 0],
+  ["93812", "Surya Hemavathi Kengeri Superfast", "Superfast", "06:30", ["CC", "2A", "3A", "SL", "2S"], 1],
+  ["93813", "Surya Kaveri Kengeri Express", "Express", "08:30", ["CC", "2A", "3A", "SL", "2S"], 0],
+  ["93814", "Surya Kaveri Kengeri Express", "Express", "08:45", ["CC", "2A", "3A", "SL", "2S"], 1],
+  ["93815", "Surya Kollur Kengeri Mail", "Mail", "20:30", ["1A", "2A", "3A", "SL", "2S"], 0],
+  ["93816", "Surya Kollur Kengeri Mail", "Mail", "19:45", ["1A", "2A", "3A", "SL", "2S"], 1],
+  ["93817", "Surya Konkan Kengeri Night Express", "Night Express", "22:45", ["1A", "2A", "3A", "SL", "2S"], 0],
+  ["93818", "Surya Konkan Kengeri Night Express", "Night Express", "22:30", ["1A", "2A", "3A", "SL", "2S"], 1],
+];
+
+/** The busiest routes: a train every hour, 05:00 to 22:00, each way. */
+const HOURLY_ROUTES: [label: string, stops: [string, number][], classes: TrainClass[]][] = [
+  ["Bengaluru–Mysuru", [["SBC", 0], ["KGI", 12], ["MYA", 93], ["MYS", 138]], ["CC", "2S"]],
+  ["Bengaluru–Shivamogga", [["SBC", 0], ["TK", 70], ["ASK", 165], ["SMET", 275]], ["CC", "EC", "2S"]],
+  ["Bengaluru–Chennai", [["SBC", 0], ["KJM", 12], ["BWT", 70], ["JTJ", 145], ["KPD", 220], ["AJJ", 290], ["MAS", 362]], ["CC", "EC", "2S"]],
+  ["Mumbai–Pune", [["CSMT", 0], ["DR", 9], ["TNA", 34], ["KYN", 54], ["LNL", 128], ["SVJR", 189], ["PUNE", 192]], ["CC", "EC", "2S"]],
+  ["Delhi–Agra", [["NDLS", 0], ["MTJ", 141], ["AGC", 195]], ["CC", "EC", "2S"]],
+  ["Delhi–Chandigarh", [["NDLS", 0], ["PNP", 103], ["UMB", 231], ["CDG", 276]], ["CC", "EC", "2S"]],
+];
+const HOURS = Array.from({ length: 18 }, (_, i) => `${String(5 + i).padStart(2, "0")}:00`);
+
+function newTimetableTrains(): FeaturedSpec[] {
+  const out: FeaturedSpec[] = [];
+  for (const [number, name, type, start, classes, dir] of KENGERI_TRAINS)
+    out.push({ number, name, type, start, classes, stops: dir === 0 ? KENGERI_KARWAR_KM : reverseKm(KENGERI_KARWAR_KM), featured: false, routeId: "st-route-train-kengeri-karwar", serviceStartDate: TIMETABLE_CHANGE_DATE });
+  HOURLY_ROUTES.forEach(([label, stops, classes], r) => {
+    const [a, b] = label.split("–");
+    HOURS.forEach((h, k) => {
+      for (const dir of [0, 1] as const) {
+        out.push({
+          number: String(96000 + r * 100 + k * 2 + 1 + dir),
+          name: `Surya ${a}–${b} Hourly ${h}`,
+          type: "Intercity",
+          start: h,
+          classes,
+          stops: dir === 0 ? stops : reverseKm(stops),
+          featured: false,
+          routeId: `st-route-hourly-${r}`,
+          serviceStartDate: TIMETABLE_CHANGE_DATE,
+        });
+      }
+    });
+  });
+  return out;
+}
+
+const minutesOf = (time: string) => timeToMinutes(time);
+/** How far a departure is from a good time for its kind of train (minutes on the clock face). */
+const clockGap = (time: string, target: string) => {
+  const d = Math.abs(minutesOf(time) - minutesOf(target));
+  return Math.min(d, 1440 - d);
+};
+const isDayDeparture = (time: string) => minutesOf(time) >= 5 * 60 && minutesOf(time) < 17 * 60;
+
+/**
+ * The trains that keep running from TIMETABLE_CHANGE_DATE. On each route and direction: the day train leaving
+ * nearest 08:00 and the night train nearest 21:00 (or the next best when a route has only day or only night
+ * trains). Local trains, featured trains and routes with a single train keep all their trains.
+ */
+function keptFromChange(trains: Train[]): Set<string> {
+  const keep = new Set<string>();
+  const groups = new Map<string, Train[]>();
+  for (const t of trains) {
+    if (t.type === "Local" || t.featured) {
+      keep.add(t.id);
+      continue;
+    }
+    if (isKsrKarwar(t)) {
+      if (KARWAR_KEEP.has(t.number)) keep.add(t.id);
+      continue;
+    }
+    const key = `${t.routeId}|${t.stops[0]!.code}`;
+    const g = groups.get(key);
+    if (g) g.push(t);
+    else groups.set(key, [t]);
+  }
+  for (const g of groups.values()) {
+    if (g.length <= 2) {
+      for (const t of g) keep.add(t.id);
+      continue;
+    }
+    const dep = (t: Train) => t.stops[0]!.departure!;
+    const byGap = (target: string) => (x: Train, y: Train) => clockGap(dep(x), target) - clockGap(dep(y), target) || x.number.localeCompare(y.number);
+    const day = g.filter((t) => isDayDeparture(dep(t))).sort(byGap("08:00"));
+    const night = g.filter((t) => !isDayDeparture(dep(t))).sort(byGap("21:00"));
+    const picks = [day[0], night[0]].filter((t): t is Train => !!t);
+    const rest = [...day.slice(1), ...night.slice(1)];
+    while (picks.length < 2 && rest.length) picks.push(rest.shift()!);
+    for (const t of picks) keep.add(t.id);
+  }
+  return keep;
 }
 
 const haltsCache = new Map<string, { code: string; fraction: number }[]>();
@@ -679,6 +807,11 @@ export function buildDemoTrains(serviceStartDate: string | null = null): Train[]
     });
   }
   for (const f of FEATURED_TRAINS) trains.push(buildFeaturedTrain(f));
+  // The leaner timetable: trains left out run until the day before the change; new trains start on it.
+  const keep = keptFromChange(trains);
+  for (const t of trains) if (!keep.has(t.id)) t.serviceEndDate = LAST_DAY_BEFORE_CHANGE;
+  const changeStart = serviceStartDate && serviceStartDate > TIMETABLE_CHANGE_DATE ? serviceStartDate : TIMETABLE_CHANGE_DATE;
+  for (const f of newTimetableTrains()) trains.push(buildFeaturedTrain({ ...f, serviceStartDate: changeStart }));
   return trains;
 }
 

@@ -94,6 +94,6 @@ export function formatDateTimeIST(epochMs: number): string {
 }
 
 /** True when a service runs on `date`: a scheduled weekday on or after its first day of service. */
-export function runsOn(s: { runningDays: number[]; serviceStartDate?: string | null }, date: string): boolean {
-  return s.runningDays.includes(dayOfWeek(date)) && (!s.serviceStartDate || date >= s.serviceStartDate);
+export function runsOn(s: { runningDays: number[]; serviceStartDate?: string | null; serviceEndDate?: string | null }, date: string): boolean {
+  return s.runningDays.includes(dayOfWeek(date)) && (!s.serviceStartDate || date >= s.serviceStartDate) && (!s.serviceEndDate || date <= s.serviceEndDate);
 }

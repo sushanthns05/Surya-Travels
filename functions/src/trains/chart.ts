@@ -194,6 +194,7 @@ export async function findTrainByNumber(number: string) {
     name: d.name as string,
     runningDays: d.runningDays as number[],
     serviceStartDate: (d.serviceStartDate as string | undefined) ?? null,
+    serviceEndDate: (d.serviceEndDate as string | undefined) ?? null,
     classes: TRAIN_CLASSES.filter((c) => d.classes?.[c]).map((c) => ({ classCode: c, capacity: d.classes[c].capacity as number })),
     stops: (d.stops as { code: string; name?: string; departure?: string | null; arrival?: string | null; day?: number }[]).map((x) => ({ code: x.code, name: x.name ?? x.code, departure: x.departure ?? null, arrival: x.arrival ?? null, day: x.day ?? 1 })),
   };

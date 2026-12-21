@@ -160,17 +160,24 @@ function DemoCatalog() {
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async () => {
-    if (prompt('This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and launch coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; only the stop times and fares of timetable trains that no admin has edited are brought up to date.\n\nType LOAD_TIMETABLE to continue.') !== "LOAD_TIMETABLE") return;
+    if (prompt('This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and launch coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; the stop times, fares and last day of service of timetable trains that no admin has edited are brought up to date.\n\nTickets on trains that no longer run on their journey date (after a timetable change) are cancelled with a full refund and the passengers are emailed.\n\nType LOAD_TIMETABLE to continue.') !== "LOAD_TIMETABLE") return;
     setBusy(true); setMsg(null);
     try {
-      const r = await adminApi<{ inserted: Record<string, number> }>("seedDemoCatalog", { confirm: "LOAD_TIMETABLE" });
-      setMsg({ kind: "success", text: `Done: ${Object.entries(r.inserted).map(([k, v]) => `${v} ${k}`).join(", ")}.` });
+      const r = await adminApi<{ inserted: Record<string, number>; withdrawn?: { cancelled: number; refundedPaise: number; failed: string[] } }>("seedDemoCatalog", { confirm: "LOAD_TIMETABLE" });
+      const w = r.withdrawn;
+      setMsg({
+        kind: w?.failed.length ? "error" : "success",
+        text:
+          `Done: ${Object.entries(r.inserted).map(([k, v]) => `${v} ${k}`).join(", ")}.` +
+          (w ? ` Tickets on withdrawn trains: ${w.cancelled} cancelled with a full refund of ₹${(w.refundedPaise / 100).toLocaleString("en-IN")} in all.` : "") +
+          (w?.failed.length ? ` Could not cancel: ${w.failed.join("; ")}` : ""),
+      });
     } catch (e) { setMsg({ kind: "error", text: errorMessage(e) }); } finally { setBusy(false); }
   };
   return (
     <section className="card p-4 text-sm">
       <h2 className="flex items-center gap-2 font-semibold"><Database className="size-4" /> Surya timetable catalogue</h2>
-      <p className="mt-1 text-muted">Loads the Surya Travels train and bus timetable with empty seat inventory. It inserts missing trains, buses and routes, and updates the stop times and fares of timetable trains no admin has edited (admin-edited trains are never touched). It can be disabled on the server with <code>ALLOW_DEMO_SEED=false</code>.</p>
+      <p className="mt-1 text-muted">Loads the Surya Travels train and bus timetable with empty seat inventory. It inserts missing trains, buses and routes, and updates the stop times, fares and last day of service of timetable trains no admin has edited (admin-edited trains are never touched). Tickets on trains that no longer run on their date are cancelled with a full refund. It can be disabled on the server with <code>ALLOW_DEMO_SEED=false</code>.</p>
       {msg && <Alert kind={msg.kind} className="mt-3">{msg.text}</Alert>}
       <Button className="mt-3" variant="outline" loading={busy} onClick={run}>Load Surya timetable</Button>
     </section>

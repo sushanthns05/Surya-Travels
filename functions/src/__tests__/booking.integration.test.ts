@@ -18,7 +18,7 @@ import { seedDemoCatalog } from "../admin/seed";
 import { setDeliveryFetch } from "../notifications/delivery";
 import { retryFailedEmails } from "../notifications/messages";
 import { prepareDueCharts } from "../trains/waitlist";
-import { expireBooking, finalizeBooking } from "../bookings/service";
+import { cancelBookingsOnEndedTrains, expireBooking, finalizeBooking } from "../bookings/service";
 import { addDays, tatkalOpensAt, todayIST, type AdminRole, type BusSearchResult, type TrainSearchResult } from "../shared";
 
 const PROJECT = process.env.GCLOUD_PROJECT;
@@ -815,8 +815,8 @@ describe("Substations on tracking", () => {
     Object.assign(process.env, { TRAIN_TRACKING_PROVIDER: "timetable", ALLOW_TIMETABLE_ESTIMATES: "true" });
     const { getTrainTrackingProvider } = await import("../tracking/train.provider");
     const date = addDays(DATE, 4);
-    // 90101 runs KSR Bengaluru – Kengeri – Mandya – Mysuru without stopping at the halts in between.
-    const live = await getTrainTrackingProvider().getLiveStatus("90101", date, Date.now());
+    // 90117 runs KSR Bengaluru – Kengeri – Mandya – Mysuru without stopping at the halts in between.
+    const live = await getTrainTrackingProvider().getLiveStatus("90117", date, Date.now());
     const kgi = live.stops.find((x) => x.code === "KGI")!;
     expect(kgi.passThrough!.map((h) => h.code)).toEqual(["HJL", "BID", "MAD"]);
     const bid = kgi.passThrough![1]!;
@@ -1045,5 +1045,47 @@ describe("Stops out on the line", () => {
     expect(st.lineStop!.from).toBeGreaterThan(st.expectedDeparture!);
     expect(st.lineStop!.until - st.lineStop!.from).toBe(st.lineStop!.ms);
     expect(next.expectedArrival!).toBeGreaterThan(st.lineStop!.until);
+  });
+});
+
+describe("Timetable change", () => {
+  it("cancels tickets on a withdrawn train with a full refund, and leaves earlier journeys alone", async () => {
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: DATE });
+    const t = s.results[0]!;
+    const cls = t.classes.find((c) => c.status === "AVAILABLE")!;
+    const book = async (date: string) => {
+      const b = await call<{ bookingId: string; fare: { totalPaise: number } }>(customerOps, ctx("u-withdrawn"), "createBooking", {
+        mode: "train", trainId: t.trainId, date, from: t.from, to: t.to, classCode: cls.classCode,
+        passengers: [{ name: "Meera Shetty", age: 41, gender: "F" }], contact, idempotencyKey: key(),
+      });
+      await call(paymentOps, ctx("u-withdrawn"), "completeDemoPayment", { bookingId: b.bookingId, outcome: "success" });
+      return b;
+    };
+    const later = await book(DATE);
+    const earlier = await book(addDays(DATE, -1));
+    const train = db().collection("trains").doc(t.trainId);
+    // The run the later ticket is on (a train from further away may have started the day before).
+    const start = (await db().collection("bookings").doc(later.bookingId).get()).data()!.journey.startDate as string;
+    await train.update({ serviceEndDate: addDays(start, -1) });
+    try {
+      const r = await cancelBookingsOnEndedTrains(ctx("root", "super_admin"));
+      expect(r.cancelled).toBeGreaterThanOrEqual(1);
+      expect(r.failed).toEqual([]);
+      const gone = (await db().collection("bookings").doc(later.bookingId).get()).data()!;
+      expect(gone.status).toBe("CANCELLED");
+      expect(gone.refund.amountPaise).toBe(later.fare.totalPaise);
+      const refund = (await db().collection("refunds").doc(gone.refund.refundId).get()).data()!;
+      expect(refund.reason).toBe("TRAIN_WITHDRAWN");
+      expect((await db().collection("bookings").doc(earlier.bookingId).get()).data()!.status).toBe("CONFIRMED");
+      // Running it again changes nothing.
+      expect((await cancelBookingsOnEndedTrains(ctx("root", "super_admin"))).cancelled).toBe(0);
+      // No new tickets after the last day.
+      await expectCode(
+        call(customerOps, ctx("u-withdrawn"), "createBooking", { mode: "train", trainId: t.trainId, date: DATE, from: t.from, to: t.to, classCode: cls.classCode, passengers: [{ name: "Late Comer", age: 30, gender: "M" }], contact, idempotencyKey: key() }),
+        "failed-precondition",
+      );
+    } finally {
+      await train.update({ serviceEndDate: null });
+    }
   });
 });

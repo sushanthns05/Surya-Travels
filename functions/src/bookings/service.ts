@@ -387,7 +387,15 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
   const seg = segment(train, input.from, input.to);
   if (!seg) return fail("invalid-argument", "Invalid journey for this train.");
   const times = journeyTimes(train, seg.a, seg.b, input.date);
-  if (!runsOn(train, times.startDate)) fail("failed-precondition", train.serviceStartDate && times.startDate < train.serviceStartDate ? `This train starts running on ${formatDateIST(train.serviceStartDate)}.` : "This train does not run on the selected date.");
+  if (!runsOn(train, times.startDate))
+    fail(
+      "failed-precondition",
+      train.serviceStartDate && times.startDate < train.serviceStartDate
+        ? `This train starts running on ${formatDateIST(train.serviceStartDate)}.`
+        : train.serviceEndDate && times.startDate > train.serviceEndDate
+          ? `This train no longer runs after ${formatDateIST(train.serviceEndDate)}. Please choose another train.`
+          : "This train does not run on the selected date.",
+    );
   if (times.departureEpoch <= ctx.now) fail("failed-precondition", "This train has already departed.");
   if (input.date > addDays(todayIST(ctx.now), fees.bookingWindowDays))
     fail("failed-precondition", `Bookings open ${fees.bookingWindowDays} days in advance.`);
@@ -933,7 +941,7 @@ export async function quoteCancellation(ctx: CallContext, bookingId: string, asA
   return { ...q, nonRefundablePaise: b.fare.convenienceFeePaise + b.fare.taxPaise, totalPaidPaise: b.fare.totalPaise, rules: cancellation[b.mode] };
 }
 
-export async function cancelBooking(ctx: CallContext, bookingId: string, reason: string, asAdmin = false) {
+export async function cancelBooking(ctx: CallContext, bookingId: string, reason: string, asAdmin = false, opts: { fullRefund?: boolean } = {}) {
   const ref = db().collection("bookings").doc(bookingId);
   const { cancellation } = await getSettings();
   const res = await db().runTransaction(async (tx) => {
@@ -948,7 +956,10 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
     let refundPaise = 0;
     let refundId: string | null = null;
     let quote = null;
-    if (b.status === "CONFIRMED") {
+    if (b.status === "CONFIRMED" && opts.fullRefund) {
+      // Surya cancelled the journey (e.g. a timetable change): everything paid is refunded, fees included.
+      refundPaise = b.payment ? b.fare.totalPaise : 0;
+    } else if (b.status === "CONFIRMED") {
       quote = refundQuoteFor(b, ctx.now, cancellation);
       if (!quote.allowed) fail("failed-precondition", quote.reason ?? "This booking can no longer be cancelled.");
       refundPaise = quote.refundPaise;
@@ -965,7 +976,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
         uid: b.uid,
         amountPaise: refundPaise,
         status: "PENDING",
-        reason: b.uid === ctx.uid ? "CUSTOMER_CANCELLATION" : "ADMIN_CANCELLATION",
+        reason: opts.fullRefund ? "TRAIN_WITHDRAWN" : b.uid === ctx.uid ? "CUSTOMER_CANCELLATION" : "ADMIN_CANCELLATION",
         provider: b.payment.provider,
         paymentId: b.payment.paymentId,
         isDemo: b.payment.provider === "demo",
@@ -979,7 +990,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
       byRole: b.uid === ctx.uid ? "customer" : ctx.role,
       reason: reason.slice(0, 300),
       refundPaise,
-      refundPercent: quote?.refundPercent ?? 0,
+      refundPercent: opts.fullRefund ? 100 : (quote?.refundPercent ?? 0),
       hoursBeforeDeparture: quote ? Math.round(quote.hoursBeforeDeparture * 10) / 10 : null,
     };
     tx.update(ref, {
@@ -1042,4 +1053,35 @@ export async function lookupBooking(reference: string, contact: string) {
         : { operatorName: j.operatorName, fromCity: j.fromCity, toCity: j.toCity, journeyDate: j.journeyDate, departure: j.departure, arrival: j.arrival, seatCount: (j.seatIds as string[]).length },
     passengers: b.passengers.map((p, i) => ({ index: i + 1, status: p.allocation?.label ?? (p.seatId ? `Seat ${p.seatId}` : "—") })),
   };
+}
+
+/**
+ * After a timetable change: cancels every ticket on a train that no longer runs on the ticket's journey (its
+ * start date is after the train's last day of service), with a full refund (fees included) and an email to the
+ * passenger. Safe to run again: cancelled tickets are skipped.
+ */
+export async function cancelBookingsOnEndedTrains(ctx: CallContext): Promise<{ cancelled: number; refundedPaise: number; failed: string[] }> {
+  const ended = new Map<string, string>();
+  for (const d of (await db().collection("trains").get()).docs) {
+    const end = (d.data() as { serviceEndDate?: string | null }).serviceEndDate;
+    if (end) ended.set(d.id, end);
+  }
+  const out = { cancelled: 0, refundedPaise: 0, failed: [] as string[] };
+  if (!ended.size) return out;
+  const snap = await db().collection("bookings").where("mode", "==", "train").get();
+  for (const d of snap.docs) {
+    const b = d.data() as BookingDoc;
+    if (b.status !== "CONFIRMED" && b.status !== "PENDING_PAYMENT") continue;
+    const j = b.journey as { trainId?: string; startDate?: string; journeyDate: string };
+    const end = j.trainId ? ended.get(j.trainId) : undefined;
+    if (!end || (j.startDate ?? j.journeyDate) <= end) continue;
+    try {
+      const r = await cancelBooking(ctx, d.id, `Timetable change: this train no longer runs after ${formatDateIST(end)}. Full refund, fees included.`, true, { fullRefund: true });
+      out.cancelled++;
+      out.refundedPaise += r.refundPaise ?? 0;
+    } catch (e) {
+      out.failed.push(`${b.reference}: ${(e as Error).message}`);
+    }
+  }
+  return out;
 }

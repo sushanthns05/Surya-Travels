@@ -48,6 +48,8 @@ export interface Train {
   routeId?: string | null;
   /** First date (YYYY-MM-DD, IST) this service runs; null/absent = already in service. */
   serviceStartDate?: string | null;
+  /** Last start date (YYYY-MM-DD, IST) this service runs; null/absent = no end. */
+  serviceEndDate?: string | null;
   /** Per-train Tatkal settings that override the defaults in Admin → Tatkal. */
   tatkal?: TatkalOverride | null;
   /** A Surya flagship train: shown first in search, marked Featured, and planned first on the line. */

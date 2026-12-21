@@ -31,7 +31,7 @@ import { getPnrStatus } from "./bookings/pnr";
 import { releaseHold } from "./buses/service";
 import { findTrains, getRunningStatus, reportTrainDelay } from "./trains/tracking";
 import { findBuses, getBusRunningStatus, reportBusDelay } from "./buses/tracking";
-import { cancelBooking, createBooking, createCounterBooking, lookupBooking, quoteBooking, quoteCancellation } from "./bookings/service";
+import { cancelBooking, cancelBookingsOnEndedTrains, createBooking, createCounterBooking, lookupBooking, quoteBooking, quoteCancellation } from "./bookings/service";
 import { adminRefundAction, checkRefundStatus, completeDemoPayment, createPaymentOrder, reviewUpiPayment, submitUpiPayment, verifyPayment } from "./payments/service";
 import { bootstrapSuperAdmin, ensureUserProfile, setUserDisabled, setUserRole } from "./auth/service";
 import * as admin from "./admin/service";
@@ -540,8 +540,10 @@ export const adminOps: OpMap = {
     handler: async (ctx) => {
       if (process.env.ALLOW_DEMO_SEED === "false") fail("failed-precondition", "Loading the timetable is turned off on this server (ALLOW_DEMO_SEED=false). Remove that setting or set it to true, then try again.");
       const counts = await changes(["trains", "buses"], seedDemoCatalog(db()));
-      await writeAuditAsync(ctx, { action: "demo.seed", entityType: "catalog", entityId: "demo", after: counts });
-      return { inserted: counts };
+      // Tickets on trains that no longer run on their date (a timetable change): cancelled with a full refund.
+      const withdrawn = await cancelBookingsOnEndedTrains(ctx);
+      await writeAuditAsync(ctx, { action: "demo.seed", entityType: "catalog", entityId: "demo", after: { ...counts, ticketsCancelled: withdrawn.cancelled } });
+      return { inserted: counts, withdrawn };
     },
   }),
 };

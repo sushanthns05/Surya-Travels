@@ -76,8 +76,9 @@ async function syncCatalogTrains(db: Firestore, trains: ReturnType<typeof buildD
       }
       const d = s.data();
       if (!d || d.provider !== "surya" || d.updatedBy) return; // not Surya's, or edited by an admin
-      if (JSON.stringify(d.stops) === JSON.stringify(t.stops) && JSON.stringify(d.classes) === JSON.stringify(t.classes)) return;
-      batch.update(s.ref, { stops: t.stops, stationCodes: t.stationCodes, classes: t.classes, updatedAt: FieldValue.serverTimestamp() });
+      const end = t.serviceEndDate ?? null;
+      if (JSON.stringify(d.stops) === JSON.stringify(t.stops) && JSON.stringify(d.classes) === JSON.stringify(t.classes) && (d.serviceEndDate ?? null) === end) return;
+      batch.update(s.ref, { stops: t.stops, stationCodes: t.stationCodes, classes: t.classes, serviceEndDate: end, updatedAt: FieldValue.serverTimestamp() });
       updated++;
       writes++;
     });

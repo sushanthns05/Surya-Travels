@@ -183,7 +183,9 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     // If the train does not run on the requested date (e.g. before its first day of service, or not a running
     // weekday), show its next run instead of an empty page.
     let runNote: string | null = null;
-    if (!runsOn(train, date)) {
+    if (!runsOn(train, date) && train.serviceEndDate && date > train.serviceEndDate) {
+      runNote = `${train.number} ${train.name} no longer runs after ${formatDateIST(train.serviceEndDate)}, following the Surya timetable change. Please search for another train on this route.`;
+    } else if (!runsOn(train, date)) {
       for (let i = 1; i <= 14; i++) {
         const next = addDays(date, i);
         if (runsOn(train, next)) {

@@ -180,7 +180,9 @@ describe("Surya catalogue and layouts", () => {
       expect(t.isDemo).toBe(false);
       expect(t.provider).toBe("surya");
       // Featured trains are in service already and carry their own 6-digit numbers.
-      expect(t.serviceStartDate).toBe(t.featured ? null : "2026-12-20");
+      // Trains added in the 22 Dec 2026 timetable change start on that date.
+      const added = t.number.startsWith("96") || t.routeId === "st-route-train-kengeri-karwar";
+      expect(t.serviceStartDate).toBe(t.featured ? null : added ? "2026-12-22" : "2026-12-20");
       expect(t.number).toMatch(t.featured ? /^\d{6}$/ : /^[789]\d{4}$/);
       expect(t.stops[0].departure).not.toBeNull();
       expect(t.stops[t.stops.length - 1].arrival).not.toBeNull();
@@ -302,7 +304,7 @@ describe("running-status run selection", () => {
     const now = istToEpoch("2027-01-10", "13:30");
     expect(pickStartDate(train, now)).toBe("2027-01-09");
     expect(pickStartDate(train, istToEpoch("2027-01-10", "20:30"))).toBe("2027-01-09");
-    const short = buildDemoTrains().find((t) => t.number === "90101")!; // 06:00 → 08:20
+    const short = buildDemoTrains().find((t) => t.number === "90117")!; // 08:50 → 10:20
     expect(pickStartDate(short, istToEpoch("2027-01-10", "13:30"))).toBe("2027-01-11");
   });
 });
