@@ -1034,7 +1034,16 @@ describe("Stops out on the line", () => {
     }
     expect(found).toBeTruthy();
     forgetTrainStatus(found!.number);
-    const live = await getTrainTrackingProvider().getLiveStatus(found!.number, day, Date.now());
+    // Ahead of time nobody is told of the wait: the expected times leave it out, the moving train still makes it.
+    const before = await getTrainTrackingProvider().getLiveStatus(found!.number, day, Date.now());
+    const sb = before.stops[found!.stopIndex]!;
+    expect(sb.lineStop).toBeNull();
+    expect(sb.motionStop).toMatchObject({ ms: found!.minutes * 60_000 });
+    const nb = before.stops[found!.stopIndex + 1]!;
+    expect(nb.expectedArrival!).toBeLessThan(nb.runArrival!);
+    // Once the train has been there, it shows.
+    forgetTrainStatus(found!.number);
+    const live = await getTrainTrackingProvider().getLiveStatus(found!.number, day, nb.runArrival! + 60_000);
     const st = live.stops[found!.stopIndex]!;
     expect(st.hold).toBeNull();
     expect(st.lineStop).toMatchObject({ where: "SIGNAL", minutes: found!.minutes });
