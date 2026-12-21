@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEarlyRunning, earlyAllowanceMs, naturalRunMs, sectionMotion, timetableRunMs, type RunStop } from "../shared";
+import { applyEarlyRunning, naturalRunMs, sectionMotion, timetableRunMs, type RunStop } from "../shared";
 
 const MIN = 60_000;
 
@@ -110,28 +110,20 @@ describe("train speed profile", () => {
     expect(timetableRunMs(67)).toBeLessThan(naturalRunMs(67));
   });
 
-  it("arrives at most a few minutes early: usually 5–10, rarely up to 20", () => {
-    const counts = { upTo10: 0, upTo15: 0, upTo20: 0, more: 0 };
-    for (let i = 0; i < 2000; i++) {
-      const m = earlyAllowanceMs(String(90000 + i), "2026-12-22", "KNGL") / MIN;
-      expect(m).toBeGreaterThanOrEqual(5);
-      if (m <= 10) counts.upTo10++;
-      else if (m <= 15) counts.upTo15++;
-      else if (m <= 20) counts.upTo20++;
-      else counts.more++;
-    }
-    expect(counts.more).toBe(0);
-    expect(counts.upTo10).toBeGreaterThan(1600);
-    expect(counts.upTo20).toBeLessThan(120);
-    // A slow timetable: 63 min for 67 km. The train reaches the station no more than its allowance early.
+  it("runs at line speed with time in hand: gets in early and waits for its departure time", () => {
+    // A slow timetable: 63 min for 67 km. The train does not crawl to fill the time.
     const base = Date.UTC(2026, 11, 21, 13, 35);
     const st = (code: string, km: number, arr: number | null, dep: number | null): RunStop => ({
       code, name: code, city: "", distanceKm: km, day: 1,
       schArr: arr === null ? null : base + arr * MIN, schDep: dep === null ? null : base + dep * MIN,
       expArr: arr === null ? null : base + arr * MIN, expDep: dep === null ? null : base + dep * MIN,
     });
-    const out = applyEarlyRunning([st("YPR", 6, 0, 5), st("KNGL", 73, 68, 70)], 0, -1, undefined, () => 7 * MIN);
-    expect(out[1]!.expArr).toBe(base + 61 * MIN);
+    const out = applyEarlyRunning([st("YPR", 6, 0, 5), st("KNGL", 73, 68, 70)]);
+    expect(out[1]!.expArr).toBe(base + 5 * MIN + naturalRunMs(67));
     expect(out[1]!.expDep).toBe(base + 70 * MIN);
+    // Slow running on the stretch adds to the run, the train still never leaves early.
+    const slow = applyEarlyRunning([st("YPR", 6, 0, 5), st("KNGL", 73, 68, 70)], 0, -1, undefined, new Map([[1, 6 * MIN]]));
+    expect(slow[1]!.expArr).toBe(base + 5 * MIN + naturalRunMs(67) + 6 * MIN);
+    expect(slow[1]!.expDep).toBe(base + 70 * MIN);
   });
 });

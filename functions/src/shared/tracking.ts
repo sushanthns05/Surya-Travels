@@ -246,8 +246,8 @@ export function applyEarlyRunning(
   fromIndex = 0,
   delayedAt = -1,
   lineStops?: Map<number, LineStop>,
-  /** How early the train may reach stop k at most (ms); unlimited when absent. */
-  earlyLimitMs?: (k: number) => number,
+  /** Extra running time on the section into stop k (ms): slow running behind a caution order, track work… */
+  slowRunMs?: Map<number, number>,
 ): RunStop[] {
   const out = stops.map((x) => ({ ...x }));
   for (let k = Math.max(1, fromIndex); k < out.length; k++) {
@@ -260,13 +260,11 @@ export function applyEarlyRunning(
     const ghat = isGhatSection(prev.code, cur.code);
     // A stop out on the line costs its wait plus a second stop-and-start.
     const ls = lineStops?.get(k);
-    const run = ls ? lineStopRunMs(span, ls, late, ghat) : naturalRunMs(span, late, ghat);
-    // Live tracking (with arrival limits): a late train makes up time a little at a time (applyDelayRecovery), it
-    // does not jump straight back to early.
-    if (late && earlyLimitMs) continue;
-    let arr = prev.expDep + run;
-    // A train with time in hand eases off rather than arriving far ahead of the timetable.
-    if (earlyLimitMs && cur.schArr !== null) arr = Math.max(arr, cur.schArr - earlyLimitMs(k));
+    const run = (ls ? lineStopRunMs(span, ls, late, ghat) : naturalRunMs(span, late, ghat)) + (slowRunMs?.get(k) ?? 0);
+    // Like a real train: it always runs at line speed (a late one at its catch-up speed) and gets in when it gets
+    // in, early if the timetable has time to spare. It never slows down just to keep to the timetable; it waits
+    // at the platform instead and never leaves before its booked departure.
+    const arr = prev.expDep + run;
     if (arr >= cur.expArr) continue;
     const oldArr = cur.expArr;
     cur.expArr = arr;
@@ -706,22 +704,3 @@ export function sectionMotionWithStop(
   return { ...m, km: d1 + m.km };
 }
 
-const hashOf = (text: string) => {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-};
-
-/**
- * How early a run may reach a station: usually 5–10 minutes, now and then up to 15, rarely up to 20. With more time
- * in hand the train runs easier and arrives within this. The same for a given train, date and station every time.
- */
-export function earlyAllowanceMs(trainNumber: string, startDate: string, code: string): number {
-  const h = hashOf(`${trainNumber}|${startDate}|${code}|early`);
-  const r = h % 100;
-  const min = r < 85 ? 5 + ((h >>> 8) % 6) : r < 97 ? 11 + ((h >>> 8) % 5) : 16 + ((h >>> 8) % 5);
-  return min * 60_000;
-}

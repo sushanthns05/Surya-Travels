@@ -1,6 +1,6 @@
 import { db } from "../lib/firebase";
 import { catalog, onInvalidate } from "../lib/catalogCache";
-import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, earlyAllowanceMs, type LineStop, routePath, pointOnSection } from "../shared";
+import { addDays, buildRunStops, computeRunState, formatDateIST, getStation, HOLD_LABELS, holdOffsets, runsOn, todayIST, type RunStop, type Train, trainOn, sectionMotionWithStop, lineStopArrivalMs, isGhatSection, applyEarlyRunning, type LineStop, routePath, pointOnSection } from "../shared";
 import { runPlanFor } from "./lineControl";
 import { getRetimeFrom } from "../lib/timetable";
 import { delayUpdates, findTrains, pickStartDate, reasonLabel, runStatusId } from "../trains/tracking";
@@ -286,6 +286,8 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     const usedCauses = causes.filter((c) => (c.kind === "LATE_START" ? true : !busy(c.stopIndex)));
     const causeHolds = usedCauses.map((c) => ({ stopIndex: c.stopIndex, ms: c.minutes * 60_000, section: c.kind === "SLOW" }));
     const lineStopsByArrival = new Map([...lineHolds].map(([i, l]) => [i + 1, l.stop]));
+    // Slow running on a stretch: the train still runs, just slower, so the stretch takes longer.
+    const slowByArrival = new Map(usedCauses.filter((c) => c.kind === "SLOW").map((c) => [c.stopIndex + 1, c.minutes * 60_000]));
     const withHolds = (rs: RunStop[], fromIdx: number): RunStop[] => {
       const holds = [...cappedHolds(fromIdx), ...incidentHolds.filter((h) => h.stopIndex >= fromIdx), ...causeHolds.filter((h) => h.stopIndex >= fromIdx)];
       if (!holds.length) return rs;
@@ -294,37 +296,13 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       for (const h of holds) if (lineHolds.has(h.stopIndex) || ("section" in h && h.section)) off.dep[h.stopIndex]! -= h.ms;
       return rs.map((x, k) => ({ ...x, expArr: x.expArr === null ? null : x.expArr + off.arr[k]!, expDep: x.expDep === null ? null : x.expDep + off.dep[k]! }));
     };
-    /**
-     * Delay recovery (make-up running): when a superfast train is behind schedule, it runs up to
-     * 25% faster on each subsequent section (max 6 min recovered per section) so it catches back up
-     * toward its scheduled arrival times. Never runs before scheduled time due to recovery alone.
-     */
-    const applyDelayRecovery = (rs: RunStop[], fromIdx: number): RunStop[] => {
-      if (rs.length < 2) return rs;
-      const out = rs.map((x) => ({ ...x }));
-      let recoveredMs = 0;
-      for (let k = Math.max(1, fromIdx + 1); k < out.length; k++) {
-        const prev = out[k - 1]!;
-        const cur = out[k]!;
-        if (prev.expDep === null || prev.schDep === null || cur.expArr === null || cur.schArr === null) continue;
-        const currentDelayMs = cur.expArr - recoveredMs - cur.schArr;
-        if (currentDelayMs <= 0) continue;
-        const secMs = Math.max(0, cur.schArr - prev.schDep);
-        const maxRecover = Math.min(360_000, Math.round(secMs * 0.25));
-        const gain = Math.min(currentDelayMs, maxRecover);
-        recoveredMs += gain;
-        cur.expArr = cur.expArr - recoveredMs;
-        if (cur.expDep !== null) cur.expDep = cur.expDep - recoveredMs;
-      }
-      return out;
-    };
     let runStops = runs
       ? applyEarlyRunning(
-          applyDelayRecovery(withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0), delayFromIndex),
+          withHolds(buildRunStops(date, namedStops, delayMinutes, delayFromIndex), 0),
           0,
           delayMinutes > 0 ? delayFromIndex : -1,
           lineStopsByArrival,
-          (k) => earlyAllowanceMs(train.number, date, namedStops[k]?.code ?? ""),
+          slowByArrival,
         )
       : [];
     let state = computeRunState(runStops, now, cancelled || !runs);
