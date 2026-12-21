@@ -166,6 +166,8 @@ export interface TrainLineStop {
   ms: number;
   kind: string;
   label: string;
+  /** What happened, for an everyday stop on the line (kind INCIDENT). */
+  note?: string | null;
   otherNumber: string;
   otherName: string;
   /** When the train is expected to stop there, and to move off again. */

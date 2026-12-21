@@ -1,6 +1,6 @@
 import type { Train, TrainStop } from "./types";
 import { addDays, minutesToTime, timeToMinutes } from "./time";
-import { isGhatSection, naturalRunMs } from "./tracking";
+import { isGhatSection, timetableRunMs } from "./tracking";
 
 /**
  * Faster Express timetable: from a chosen start date, Express, Superfast and Night Express trains are timed to
@@ -56,7 +56,7 @@ export function retimedStops(train: Pick<Train, "number" | "stops">): TrainStop[
     const oldPrevDep = oldAbs[k - 1]!.dep ?? prevDep;
     const oldRun = o.arr - oldPrevDep;
     const span = s.distanceKm - prev.distanceKm;
-    const fast = Math.ceil(naturalRunMs(Math.max(0, span), false, isGhatSection(prev.code, s.code)) / 60_000) + retimeMargin(train.number, s.code);
+    const fast = Math.ceil(timetableRunMs(Math.max(0, span), isGhatSection(prev.code, s.code)) / 60_000) + retimeMargin(train.number, s.code);
     const run = Math.max(1, Math.min(oldRun, fast));
     const arr: number = prevDep + run;
     const dwell = o.dep === null ? null : o.dep - o.arr;

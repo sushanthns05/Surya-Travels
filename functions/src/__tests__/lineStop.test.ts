@@ -32,7 +32,7 @@ describe("stops out on the line", () => {
 
   it("costs the wait plus a second stop and start", () => {
     expect(T).toBeGreaterThan(naturalRunMs(span) + stop.ms);
-    expect(T).toBeLessThan(naturalRunMs(span) + stop.ms + 8 * MIN);
+    expect(T).toBeLessThan(naturalRunMs(span) + stop.ms + 16 * MIN);
   });
 
   it("line-speed arrival at the next station includes the stop on the line", () => {

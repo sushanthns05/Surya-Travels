@@ -8,7 +8,7 @@ import {
   getLayout,
   getStation,
   isGhatSection,
-  naturalRunMs,
+  timetableRunMs,
   retimeMargin,
   minutesToTime,
   timeToMinutes,
@@ -559,7 +559,7 @@ function buildFeaturedTrain(f: FeaturedSpec): Train {
   const specs: StopSpec[] = f.stops.map(([code, km], i) => {
     if (i > 0) {
       const [prev, prevKm] = f.stops[i - 1]!;
-      const run = Math.ceil(naturalRunMs(km - prevKm, false, isGhatSection(prev, code)) / 60_000) + retimeMargin(f.number, code);
+      const run = Math.ceil(timetableRunMs(km - prevKm, isGhatSection(prev, code)) / 60_000) + retimeMargin(f.number, code);
       t += run + (i === f.stops.length - 1 ? 0 : haltMinutes(code));
     }
     return [code, km, t];

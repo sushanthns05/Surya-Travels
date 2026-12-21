@@ -156,6 +156,8 @@ export interface DelayUpdate {
   note: string | null;
   fromStation: string | null;
   fromName: string | null;
+  /** A stop out on the line: how long the train stood there. */
+  stopMinutes?: number;
 }
 
 /** STOPPED: standing out on the line (at a signal or in a passing loop), not at a station. */
@@ -237,7 +239,14 @@ export function isGhatSection(fromCode: string, toCode: string): boolean {
  * `delayedAt` is the station where Surya operations reported a delay: the train leaves there late as reported,
  * however early it gets there.
  */
-export function applyEarlyRunning(stops: RunStop[], fromIndex = 0, delayedAt = -1, lineStops?: Map<number, LineStop>): RunStop[] {
+export function applyEarlyRunning(
+  stops: RunStop[],
+  fromIndex = 0,
+  delayedAt = -1,
+  lineStops?: Map<number, LineStop>,
+  /** How early the train may reach stop k at most (ms); unlimited when absent. */
+  earlyLimitMs?: (k: number) => number,
+): RunStop[] {
   const out = stops.map((x) => ({ ...x }));
   for (let k = Math.max(1, fromIndex); k < out.length; k++) {
     const prev = out[k - 1]!;
@@ -250,7 +259,9 @@ export function applyEarlyRunning(stops: RunStop[], fromIndex = 0, delayedAt = -
     // A stop out on the line costs its wait plus a second stop-and-start.
     const ls = lineStops?.get(k);
     const run = ls ? lineStopRunMs(span, ls, late, ghat) : naturalRunMs(span, late, ghat);
-    const arr = prev.expDep + run;
+    let arr = prev.expDep + run;
+    // A train with time in hand eases off rather than arriving far ahead of the timetable.
+    if (earlyLimitMs && cur.schArr !== null) arr = Math.max(arr, cur.schArr - earlyLimitMs(k));
     if (arr >= cur.expArr) continue;
     const oldArr = cur.expArr;
     cur.expArr = arr;
@@ -295,8 +306,12 @@ const APPROACH_KM = 15;
 /** Final stop at the platform, as gentle as the start (≈0.25 m/s²). */
 const STOP_DECEL_KMH_PER_H = START_ACCEL_KMH_PER_H;
 
-/** Leaving a station: ease out to the yard speed, hold it over the points, then climb to `vc`. */
-interface Pickup {
+/**
+ * The running curve the printed timetables (the NS SuperFast pair and the faster Express timetable) were worked out
+ * from. Kept as it was, so timetables and the times on booked tickets do not move when the live running curve
+ * changes. Not used to show how a train moves.
+ */
+interface LegacyPickup {
   vy: number;
   ta: number;
   da: number;
@@ -312,7 +327,7 @@ interface Pickup {
   dclimb: number;
 }
 
-function pickupFor(vc: number, spanKm: number): Pickup {
+function legacyPickupFor(vc: number, spanKm: number): LegacyPickup {
   const yardKm = Math.min(YARD_KM, spanKm * 0.2);
   const vy = Math.min(vc, YARD_KMH, Math.sqrt(2 * START_ACCEL_KMH_PER_H * yardKm));
   const ta = vy / START_ACCEL_KMH_PER_H;
@@ -330,22 +345,11 @@ function pickupFor(vc: number, spanKm: number): Pickup {
   return { vy, ta, da, tw, dw, vs, ts, ds, tau, vinf, tclimb: ts + tclimb, dclimb: ds + dclimb };
 }
 
-/** Speed and distance `t` hours after leaving the station, during the pick-up. */
-function pickupAt(k: Pickup, t: number): { v: number; km: number } {
-  if (t < k.ta) return { v: START_ACCEL_KMH_PER_H * t, km: (START_ACCEL_KMH_PER_H * t * t) / 2 };
-  if (t < k.ta + k.tw) return { v: k.vy, km: k.da + k.vy * (t - k.ta) };
-  const u0 = Math.min(t - k.ta - k.tw, k.tclimb);
-  if (u0 < k.ts) return { v: k.vy + CLIMB_MAX_ACCEL_KMH_PER_H * u0, km: k.da + k.dw + k.vy * u0 + (CLIMB_MAX_ACCEL_KMH_PER_H * u0 * u0) / 2 };
-  const u = u0 - k.ts;
-  const e = Math.exp(-u / k.tau);
-  return { v: k.vinf - (k.vinf - k.vs) * e, km: k.da + k.dw + k.ds + k.vinf * u - (k.vinf - k.vs) * k.tau * (1 - e) };
-}
-
-interface Profile {
+interface LegacyProfile {
   vc: number;
   /** Speed over the next station's points. */
   va: number;
-  pickup: Pickup;
+  pickup: LegacyPickup;
   /** Steady slowdown from cruise speed to `va` (km/h per hour). */
   b: number;
   /** Phase durations (h): pick-up, cruise, slow down, over the points, final stop. */
@@ -363,11 +367,11 @@ interface Profile {
 }
 
 /** The run through a section at cruise speed `vc`: pick up, cruise, ease off from 15 km out, points, stop. */
-function profileAt(spanKm: number, vc: number): Profile | null {
+function legacyProfileAt(spanKm: number, vc: number): LegacyProfile | null {
   const zone = Math.min(APPROACH_KM, spanKm * 0.35);
   const yardKm = Math.min(YARD_KM, spanKm * 0.2);
   const va = Math.min(vc, YARD_KMH, Math.sqrt(2 * STOP_DECEL_KMH_PER_H * yardKm));
-  const pickup = pickupFor(vc, spanKm);
+  const pickup = legacyPickupFor(vc, spanKm);
   const d1 = pickup.da + pickup.dw + pickup.dclimb;
   const t1 = pickup.ta + pickup.tw + pickup.tclimb;
   const d4 = (va * va) / (2 * STOP_DECEL_KMH_PER_H);
@@ -379,7 +383,162 @@ function profileAt(spanKm: number, vc: number): Profile | null {
   const t2 = vc > va ? (vc - va) / b : d2 / Math.max(vc, 1);
   return { vc, va, pickup, b, t1, tc: dc / vc, t2, t3: va > 0 ? d3 / va : 0, t4: va / STOP_DECEL_KMH_PER_H, d1, dc, d2, d3, d4 };
 }
-const totalH = (p: Profile) => p.t1 + p.tc + p.t2 + p.t3 + p.t4;
+const legacyTotalH = (p: LegacyProfile) => p.t1 + p.tc + p.t2 + p.t3 + p.t4;
+
+/** The fastest profile the section allows at or below cruise speed `target` (short sections never reach it). */
+function legacyFastestProfile(spanKm: number, target: number): LegacyProfile | null {
+  let hi = target;
+  while (hi > 5 && !legacyProfileAt(spanKm, hi)) hi *= 0.97;
+  return legacyProfileAt(spanKm, hi);
+}
+
+/**
+ * Leaving a station (Surya's departure rules): 1 km/h for the first 10 s, then +1 km/h every 10 s up to 10 km/h,
+ * +2 km/h every 10 s up to 30 km/h, +3 km/h every 10 s up to 50 km/h, then a steady pull (≈0.8 km/h a second) to
+ * 140 km/h and a gradual, tapering climb to line speed (175+ km/h). 50 km/h comes about 4½ min after
+ * leaving, line speed roughly 8 minutes after.
+ */
+/** Step by step out of the platform: [from, to, km/h added every 10 s]. */
+const DEPART_STEPS: [from: number, to: number, stepKmh: number][] = [
+  [1, 10, 1], // 1 km/h for the first 10 s, then +1 km/h every 10 s
+  [10, 30, 2], // +2 km/h every 10 s
+  [30, 50, 3], // +3 km/h every 10 s
+];
+const STEP_H = 10 / 3600;
+/** Steady pull after 50 km/h (km/h per hour; 0.8 km/h a second), up to TAPER_FROM_KMH. */
+const PULL_KMH_PER_H = 2_880;
+const TAPER_FROM_KMH = 140;
+
+/** A part of the pick-up: steps of `step` km/h every 10 s (speeds v0, v0+step, …), or a steady pull `a`. */
+interface Seg {
+  v0: number;
+  step: number;
+  a: number;
+  t: number;
+  d: number;
+}
+interface Pickup {
+  segs: Seg[];
+  /** Tapering climb from vs to vc. */
+  vs: number;
+  tau: number;
+  vinf: number;
+  tTaper: number;
+  dTaper: number;
+  t: number;
+  d: number;
+}
+
+function pickupFor(vc: number): Pickup {
+  const segs: Seg[] = [];
+  let v = Math.min(vc, DEPART_STEPS[0]![0]);
+  for (const [, to, step] of DEPART_STEPS) {
+    const top = Math.min(vc, to);
+    if (top <= v) continue;
+    const n = Math.ceil((top - v) / step - 1e-9);
+    let d = 0;
+    for (let k = 0; k < n; k++) d += (v + step * k) * STEP_H;
+    segs.push({ v0: v, step, a: 0, t: n * STEP_H, d });
+    v = top;
+  }
+  if (segs.length === 0) segs.push({ v0: v, step: 0, a: 0, t: STEP_H, d: v * STEP_H });
+  const top = Math.min(vc, TAPER_FROM_KMH);
+  if (top > v) {
+    segs.push({ v0: v, step: 0, a: PULL_KMH_PER_H, t: (top - v) / PULL_KMH_PER_H, d: (top * top - v * v) / (2 * PULL_KMH_PER_H) });
+    v = top;
+  }
+  const vinf = vc + CLIMB_HEADROOM_KMH;
+  let tau = 0;
+  let tTaper = 0;
+  let dTaper = 0;
+  if (vc > v) {
+    tau = (vinf - v) / PULL_KMH_PER_H; // the taper starts at the same pull, so speed rises smoothly
+    tTaper = tau * Math.log((vinf - v) / (vinf - vc));
+    dTaper = vinf * tTaper - (vinf - v) * tau * (1 - Math.exp(-tTaper / tau));
+  }
+  const t = segs.reduce((x, g) => x + g.t, 0) + tTaper;
+  const d = segs.reduce((x, g) => x + g.d, 0) + dTaper;
+  return { segs, vs: v, tau, vinf, tTaper, dTaper, t, d };
+}
+
+/** Speed and distance `t` hours after leaving the station, during the pick-up. */
+function pickupAt(k: Pickup, t: number): { v: number; km: number } {
+  let km = 0;
+  let left = t;
+  for (const g of k.segs) {
+    if (left < g.t) {
+      if (g.step > 0) {
+        const n = Math.floor(left / STEP_H);
+        const v = g.v0 + g.step * n;
+        return { v, km: km + STEP_H * (n * g.v0 + (g.step * n * (n - 1)) / 2) + v * (left - n * STEP_H) };
+      }
+      return { v: g.v0 + g.a * left, km: km + g.v0 * left + (g.a * left * left) / 2 };
+    }
+    left -= g.t;
+    km += g.d;
+  }
+  if (k.tTaper <= 0) return { v: k.vs, km };
+  const u = Math.min(left, k.tTaper);
+  const e = Math.exp(-u / k.tau);
+  return { v: k.vinf - (k.vinf - k.vs) * e, km: km + k.vinf * u - (k.vinf - k.vs) * k.tau * (1 - e) };
+}
+
+/**
+ * Arriving (Surya's arrival rules, safety first): from 15 km out the train eases off evenly to 30 km/h by 1 km
+ * out, then keeps slowing a little at a time (2–3 km/h at a time) to 10 km/h by 200 m out, comes in at 10 km/h and
+ * stops gently at the platform. On a short section every distance shrinks in proportion.
+ */
+const SLOW_KMH = 30;
+const SLOW_AT_KM = 1;
+const CRAWL_KMH = 10;
+const CRAWL_AT_KM = 0.2;
+
+interface Profile {
+  vc: number;
+  pickup: Pickup;
+  /** Ease off: vc → va over dP. */
+  va: number;
+  bP: number;
+  tP: number;
+  dP: number;
+  /** Slow a little at a time: va → vb over dQ. */
+  vb: number;
+  bQ: number;
+  tQ: number;
+  dQ: number;
+  /** In at vb, then the stop. */
+  tR: number;
+  dR: number;
+  tS: number;
+  dS: number;
+  t1: number;
+  d1: number;
+  tc: number;
+  dc: number;
+}
+
+const decel = (v0: number, v1: number, d: number) => (v0 > v1 && d > 0 ? { b: (v0 * v0 - v1 * v1) / (2 * d), t: (2 * d) / (v0 + v1) } : { b: 0, t: d / Math.max(v0, 1) });
+
+/** The run through a section at cruise speed `vc`: pick up, cruise, ease off from 15 km out, crawl in, stop. */
+function profileAt(spanKm: number, vc: number): Profile | null {
+  const zone = Math.min(APPROACH_KM, spanKm * 0.45);
+  const m2 = Math.min(SLOW_AT_KM, zone * 0.25);
+  const m05 = Math.min(CRAWL_AT_KM, m2 * 0.3);
+  const va = Math.min(vc, SLOW_KMH);
+  const vb = Math.min(va, CRAWL_KMH);
+  const dS = Math.min(m05 * 0.5, (vb * vb) / (2 * STOP_DECEL_KMH_PER_H));
+  const tS = (2 * dS) / Math.max(vb, 0.1);
+  const dR = m05 - dS;
+  const dQ = m2 - m05;
+  const dP = zone - m2;
+  const pickup = pickupFor(vc);
+  const dc = spanKm - pickup.d - zone;
+  if (dP <= 0 || dc < 0) return null;
+  const P = decel(vc, va, dP);
+  const Q = decel(va, vb, dQ);
+  return { vc, pickup, va, bP: P.b, tP: P.t, dP, vb, bQ: Q.b, tQ: Q.t, dQ, tR: dR / Math.max(vb, 0.1), dR, tS, dS, t1: pickup.t, d1: pickup.d, tc: dc / vc, dc };
+}
+const totalH = (p: Profile) => p.t1 + p.tc + p.tP + p.tQ + p.tR + p.tS;
 
 /** The fastest profile the section allows at or below cruise speed `target` (short sections never reach it). */
 function fastestProfile(spanKm: number, target: number): Profile | null {
@@ -393,6 +552,17 @@ export function naturalRunMs(spanKm: number, catchingUp = false, ghat = false): 
   const span = Math.max(0.01, spanKm);
   const p = fastestProfile(span, ghat ? GHAT_CRUISE_KMH : catchingUp ? CATCH_UP_CRUISE_KMH : CRUISE_KMH);
   return Math.round((p ? totalH(p) : span / 30) * 3_600_000);
+}
+
+/**
+ * Running time over a section by the curve Surya's printed timetables were built from (ms). Timetables use this,
+ * never naturalRunMs, so their times (and the times on booked tickets) stay fixed when the live running curve
+ * changes; the timetable's spare minutes absorb the difference.
+ */
+export function timetableRunMs(spanKm: number, ghat = false): number {
+  const span = Math.max(0.01, spanKm);
+  const p = legacyFastestProfile(span, ghat ? GHAT_CRUISE_KMH : CRUISE_KMH);
+  return Math.round((p ? legacyTotalH(p) : span / 30) * 3_600_000);
 }
 
 /**
@@ -420,7 +590,8 @@ export function sectionMotion(
   // Find the cruise speed whose run takes exactly T. Slower cruise → longer run, so bisect.
   let stretch = 1; // > 1 only when even the fastest run is too slow: the profile is then squeezed to fit T.
   if (!p) {
-    p = { vc: span / T, va: span / T, pickup: pickupFor(0, span), b: 0, t1: 0, tc: T, t2: 0, t3: 0, t4: 0, d1: 0, dc: span, d2: 0, d3: 0, d4: 0 };
+    const vc = span / T;
+    p = { vc, pickup: { segs: [], vs: vc, tau: 0, vinf: vc, tTaper: 0, dTaper: 0, t: 0, d: 0 }, va: vc, bP: 0, tP: 0, dP: 0, vb: vc, bQ: 0, tQ: 0, dQ: 0, tR: 0, dR: 0, tS: 0, dS: 0, t1: 0, d1: 0, tc: T, dc: span };
   } else if (totalH(p) >= T) {
     stretch = totalH(p) / T;
   } else {
@@ -443,9 +614,15 @@ export function sectionMotion(
   let phase: SectionPhase;
   const e1 = p.t1;
   const ec = e1 + p.tc;
-  const e2 = ec + p.t2;
-  const e3 = e2 + p.t3;
-  if (tt < e1) {
+  const eP = ec + p.tP;
+  const eQ = eP + p.tQ;
+  const eR = eQ + p.tR;
+  if (tt <= 0) {
+    // Still standing at the platform.
+    v = 0;
+    km = 0;
+    phase = "ACCELERATING";
+  } else if (tt < e1) {
     ({ v, km } = pickupAt(p.pickup, tt));
     phase = "ACCELERATING";
   } else if (tt < ec) {
@@ -453,19 +630,26 @@ export function sectionMotion(
     v = p.vc * (1 + amp * Math.sin(w * u));
     km = p.d1 + p.vc * u + (p.vc * amp * (1 - Math.cos(w * u))) / w;
     phase = "CRUISING";
-  } else if (tt < e2) {
+  } else if (tt < eP) {
     const u = tt - ec;
-    v = p.vc - p.b * u;
-    km = p.d1 + p.dc + p.vc * u - (p.b * u * u) / 2;
+    v = p.vc - p.bP * u;
+    km = p.d1 + p.dc + p.vc * u - (p.bP * u * u) / 2;
     phase = "BRAKING";
-  } else if (tt < e3) {
-    v = p.va;
-    km = p.d1 + p.dc + p.d2 + p.va * (tt - e2);
+  } else if (tt < eQ) {
+    const u = tt - eP;
+    v = p.va - p.bQ * u;
+    km = p.d1 + p.dc + p.dP + p.va * u - (p.bQ * u * u) / 2;
+    phase = "BRAKING";
+  } else if (tt < eR) {
+    v = p.vb;
+    km = p.d1 + p.dc + p.dP + p.dQ + p.vb * (tt - eQ);
     phase = "BRAKING";
   } else {
+    // The last metres: from 10 km/h to a stand, evenly.
     const left = Math.max(0, totalH(p) - tt);
-    v = STOP_DECEL_KMH_PER_H * left;
-    km = span - (STOP_DECEL_KMH_PER_H * left * left) / 2;
+    const f = p.tS > 0 ? left / p.tS : 0;
+    v = p.vb * f;
+    km = span - p.dS * f * f;
     phase = "BRAKING";
   }
   v *= stretch;
@@ -515,4 +699,24 @@ export function sectionMotionWithStop(
   if (elapsedMs < r1 + stop.ms) return { km: d1, speedKmh: 0, phase: "STOPPED", ghat };
   const m = sectionMotion(spanKm - d1, r2, elapsedMs - r1 - stop.ms, catchingUp, ghat);
   return { ...m, km: d1 + m.km };
+}
+
+const hashOf = (text: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+};
+
+/**
+ * How early a run may reach a station: usually 5–10 minutes, now and then up to 15, rarely up to 20. With more time
+ * in hand the train runs easier and arrives within this. The same for a given train, date and station every time.
+ */
+export function earlyAllowanceMs(trainNumber: string, startDate: string, code: string): number {
+  const h = hashOf(`${trainNumber}|${startDate}|${code}|early`);
+  const r = h % 100;
+  const min = r < 85 ? 5 + ((h >>> 8) % 6) : r < 97 ? 11 + ((h >>> 8) % 5) : 16 + ((h >>> 8) % 5);
+  return min * 60_000;
 }

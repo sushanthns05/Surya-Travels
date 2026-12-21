@@ -31,6 +31,7 @@ export interface TrainLineStop {
   ms: number;
   kind: string;
   label: string;
+  note?: string | null;
   otherNumber: string;
   otherName: string;
   from: number;
@@ -72,6 +73,8 @@ export interface DelayUpdate {
   note: string | null;
   fromStation: string | null;
   fromName: string | null;
+  /** A stop out on the line: how long the train stood there. */
+  stopMinutes?: number;
 }
 
 export interface TrainLiveStatus {

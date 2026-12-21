@@ -104,6 +104,21 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
   }, [status, now]);
 }
 
+/**
+ * Where the train is right now, in words, from the per-second position (the same one the map and the speed card
+ * use), so every label agrees: standing at a station, or on the way between two.
+ */
+function liveWhere(status: TrainLiveStatus, live: ReturnType<typeof useLivePosition>): { at: string | null; name: string | null; section: string | null } {
+  const s = status.stops;
+  if (live && live.fromIndex >= 0 && s[live.fromIndex]) {
+    const a = s[live.fromIndex]!;
+    const b = live.nextIndex >= 0 ? s[live.nextIndex] : undefined;
+    if (live.halted || !b) return { at: a.name, name: a.name, section: null };
+    return { at: null, name: `${a.name} → ${b.name}`, section: `${a.name} (${a.code}) → ${b.name} (${b.code})` };
+  }
+  return { at: status.currentStationName ?? null, name: status.currentStationName ?? null, section: status.currentSection ?? null };
+}
+
 export function TrainTrackingSearchPage() {
   useDocumentTitle("Track Train — Search");
   const [params] = useSearchParams();
@@ -343,9 +358,9 @@ export function TrainTrackingDetailPage() {
         sublabel:
           status.positionType === "GPS"
             ? "Live GPS position"
-            : status.positionType === "SECTION_ESTIMATE"
-            ? `Estimated on section: ${status.currentSection ?? ""}`
-            : `Estimated near ${status.currentStationName ?? status.currentStationCode ?? ""}`,
+            : livePos.halted
+            ? `Halted at ${liveWhere(status, livePos).at ?? ""}`
+            : `Estimated on section: ${liveWhere(status, livePos).section ?? ""}`,
         kind: "train",
       });
     }
@@ -469,7 +484,11 @@ export function TrainTrackingDetailPage() {
 
         {/* Stats Row */}
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <StatBox label="Current Location" value={status.currentStationName || "—"} sub={status.currentSection || status.positionType.replace(/_/g, " ")} />
+          <StatBox
+            label="Current Location"
+            value={liveWhere(status, livePos).name || "—"}
+            sub={livePos?.halted ? "Standing at the station" : liveWhere(status, livePos).section || status.positionType.replace(/_/g, " ")}
+          />
           <StatBox
             label="Timing"
             value={
@@ -674,7 +693,11 @@ export function TrainTrackingDetailPage() {
                 <span className={`mt-1.5 size-2.5 shrink-0 rounded-full ${u.delayMinutes > 0 ? "bg-red-500" : "bg-emerald-500"} ${i === 0 ? "ring-4 ring-red-100" : ""}`} />
                 <div>
                   <p className="font-semibold text-navy-900">
-                    {u.delayMinutes > 0 ? `Running ${u.delayMinutes} min late` : "Back on time"}
+                    {u.stopMinutes
+                      ? `Stopped ${u.stopMinutes} min on the line${u.delayMinutes > 0 ? ` · running ${u.delayMinutes} min late` : " · time made up"}`
+                      : u.delayMinutes > 0
+                        ? `Running ${u.delayMinutes} min late`
+                        : "Back on time"}
                     {u.reasonLabel ? <span className="font-normal text-muted"> · {u.reasonLabel}</span> : null}
                   </p>
                   <p className="text-xs text-muted">
@@ -763,7 +786,7 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
           <p className="text-2xl font-bold tabular-nums leading-tight">{halted ? "Halted" : live?.lineStop ? "Stopped" : speed !== null && speed !== undefined ? `${speed} km/h` : "—"}</p>
           {live?.lineStop && (
             <p className="text-[11px] text-white/80">
-              {live.lineStop.where === "SIGNAL" ? "At a signal" : `In the loop at ${live.lineStop.name}`}
+              {live.lineStop.kind === "INCIDENT" ? live.lineStop.label : live.lineStop.where === "SIGNAL" ? "At a signal" : `In the loop at ${live.lineStop.name}`}
               {live.departsAt ? <> · moves off in <b className="tabular-nums text-white">{formatLeft(live.departsAt - now)}</b></> : null}
             </p>
           )}
@@ -774,7 +797,7 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
           )}
           {halted && (
             <p className="text-[11px] text-white/70">
-              {status.currentStationName ? `at ${status.currentStationName}` : ""}
+              {liveWhere(status, live).at ? `at ${liveWhere(status, live).at}` : ""}
               {live?.departsAt ? <> · departs in <b className="tabular-nums text-white">{formatLeft(live.departsAt - now)}</b></> : null}
             </p>
           )}
@@ -827,7 +850,7 @@ function LineStopRow({ stop, passed }: { stop: TrainLineStop; passed: boolean })
       <div className="min-w-0 flex-1 pb-2 pl-4">
         <div className="flex items-center gap-2">
           <p className={`truncate text-xs font-semibold ${passed ? "text-slate-400" : "text-rose-800"}`}>
-            {stop.where === "SIGNAL" ? "Signal stop" : `Passing loop · ${stop.name}`}
+            {stop.kind === "INCIDENT" ? stop.label : stop.where === "SIGNAL" ? "Signal stop" : `Passing loop · ${stop.name}`}
           </p>
           <span className="shrink-0 text-[10px] text-slate-400">{stop.km} km</span>
           <span className={`ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium ${passed ? "bg-slate-100 text-slate-500" : "bg-rose-50 text-rose-700 ring-1 ring-rose-200"}`}>
@@ -835,7 +858,13 @@ function LineStopRow({ stop, passed }: { stop: TrainLineStop; passed: boolean })
           </span>
         </div>
         <p className="mt-0.5 text-[11px] leading-4 text-slate-500">
-          {stop.where === "SIGNAL" ? "Line ahead busy" : stop.kind === "CROSSING" ? "Crossing train" : "Being overtaken"} · <strong className="text-slate-600">{stop.otherNumber}</strong> {stop.otherName}
+          {stop.kind === "INCIDENT" ? (
+            stop.note
+          ) : (
+            <>
+              {stop.where === "SIGNAL" ? "Line ahead busy" : stop.kind === "CROSSING" ? "Crossing train" : "Being overtaken"} · <strong className="text-slate-600">{stop.otherNumber}</strong> {stop.otherName}
+            </>
+          )}
         </p>
       </div>
     </div>
