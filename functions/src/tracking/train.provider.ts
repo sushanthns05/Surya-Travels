@@ -466,7 +466,13 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       const truth = runStops[k]!;
       const fc = forecastStops[k] ?? truth;
       const stState = state.stopStates[k];
-      return { ...truth, expArr: stState === "UPCOMING" ? fc.expArr : truth.expArr, expDep: stState === "DEPARTED" ? truth.expDep : fc.expDep };
+      if (stState !== "UPCOMING") return { ...truth, expDep: stState === "DEPARTED" ? truth.expDep : fc.expDep };
+      // A station still ahead is expected no later than its booked time plus how late the train already is: time it
+      // may still lose on the way is not known until it is lost.
+      const known = Math.max(0, delayMinutes) * 60_000;
+      const expArr = fc.expArr !== null && truth.schArr !== null ? Math.min(fc.expArr, truth.schArr + known) : fc.expArr;
+      const expDep = fc.expDep !== null && truth.schDep !== null ? Math.max(truth.schDep, Math.min(fc.expDep, truth.schDep + known)) : fc.expDep;
+      return { ...truth, expArr, expDep };
     };
 
     let liveStatus: TrainLiveRunStatus = "NOT_STARTED";
