@@ -955,7 +955,7 @@ function busDepartures(route: BusRouteSpec): [time: string, variant: number, ope
     const night = timeToMinutes(t) >= 19 * 60 || timeToMinutes(t) < 5 * 60;
     // Overnight long-distance services are mostly sleepers; day services are seaters.
     const variant = long && night ? [0, 4, 2, 0, 3][i % 5] : [1, 3, 1, 2, 3][i % 5];
-    const operator = variant === 0 || variant === 4 ? 1 : variant === 3 ? 0 : route.from === "mangaluru" || route.to === "mangaluru" || route.to === "panaji" ? 4 : long ? 2 : 3;
+    const operator = variant === 0 || variant === 4 ? 1 : variant === 3 ? 0 : route.from === "mangaluru" || route.to === "mangaluru" || route.to === "kumta" || route.to === "panaji" ? 4 : long ? 2 : 3;
     return [t, variant, operator];
   });
 }

@@ -352,6 +352,28 @@ export const BUS_CORRIDORS: BusCorridor[] = [
     ],
     end: [["Madikeri KSRTC Bus Stand", 260, 12.4244, 75.7382]],
   },
+  {
+    from: "bengaluru",
+    to: "kumta",
+    start: [["Majestic (Kempegowda Bus Station)", 0, 12.9774, 77.5713], ["Yeshwanthpur", 7, 13.0237, 77.5503], ["Nelamangala", 27, 13.0977, 77.3934]],
+    via: [
+      ["kunigal", "Kunigal Bus Stand", 72, 13.0236, 77.0303],
+      ["channarayapatna", "Channarayapatna Bus Stand", 145, 12.9022, 76.3881],
+      ["hassan", "Hassan KSRTC Bus Stand", 183, 13.0072, 76.0962],
+      ["sakleshpur", "Sakleshpur Bus Stand", 222, 12.9454, 75.7791],
+      ["uppinangady", "Uppinangady Bus Stand", 290, 12.8371, 75.2489],
+      ["bantwal", "BC Road (Bantwal)", 318, 12.8833, 75.0333],
+      ["mangaluru", "KSRTC Bus Stand Bejai, Mangaluru", 342, 12.8851, 74.8445],
+      ["surathkal", "Surathkal Bus Stand", 355, 13.008, 74.795],
+      ["udupi", "Udupi City Bus Stand", 397, 13.341, 74.747],
+      ["kundapura", "Kundapura Bus Stand", 434, 13.6269, 74.6915],
+      ["byndoor", "Byndoor Bus Stand", 464, 13.8667, 74.6333],
+      ["bhatkal", "Bhatkal Bus Stand", 479, 13.9853, 74.5553],
+      ["murdeshwar", "Murdeshwar Bus Stand", 494, 14.094, 74.495],
+      ["honnavar", "Honnavar Bus Stand", 519, 14.2798, 74.4439],
+    ],
+    end: [["Kumta Bus Stand", 539, 14.4251, 74.4189]],
+  },
 ];
 
 /** Towns bus routes call at that are not in the base city list: id, name, state. */

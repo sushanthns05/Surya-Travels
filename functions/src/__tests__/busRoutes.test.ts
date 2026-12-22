@@ -27,6 +27,13 @@ describe("Surya bus routes", () => {
     expect(b.durationMin).toBeLessThan(9 * 60);
   });
 
+  it("coastal towns have direct buses to and from Bengaluru", () => {
+    for (const town of ["udupi", "kundapura", "byndoor", "bhatkal", "murdeshwar", "honnavar", "kumta"]) {
+      expect(buses.filter((b) => busSegment(b, "bengaluru", town)).length, town).toBeGreaterThanOrEqual(5);
+      expect(buses.filter((b) => busSegment(b, town, "bengaluru")).length, town).toBeGreaterThanOrEqual(5);
+    }
+  });
+
   it("can be booked between towns on the way, never backwards, for a share of the fare", () => {
     const b = find("bengaluru", "chennai");
     const seg = busSegment(b, "hosur", "vellore")!;

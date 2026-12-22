@@ -1,8 +1,9 @@
 // Fetches the road each Surya bus route drives (OpenStreetMap data via the public OSRM router), simplifies it
 // (every bend kept to about 10 m) and writes functions/src/catalog/busRoads.json. Run once when routes change:
-//   node scripts/fetch-bus-roads.mjs
+//   node scripts/fetch-bus-roads.mjs                    all routes
+//   node scripts/fetch-bus-roads.mjs bengaluru-kumta    only the routes named; the others keep their road
 // Only bus stand coordinates are sent.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { BUS_CORRIDORS } = require("../functions/lib/shared/busRoutes.js");
@@ -43,8 +44,11 @@ function decode(str, precision = 6) {
   return out;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const out = {};
+const FILE = new URL("../functions/src/catalog/busRoads.json", import.meta.url);
+const only = process.argv.slice(2);
+const out = only.length ? JSON.parse(readFileSync(FILE, "utf8")) : {};
 for (const c of BUS_CORRIDORS) {
+  if (only.length && !only.includes(`${c.from}-${c.to}`)) continue;
   const pts = [...c.start.map((p) => [p[2], p[3]]), ...c.via.map((p) => [p[3], p[4]]), ...c.end.map((p) => [p[2], p[3]])];
   const route = async (p) => {
     const url = `https://router.project-osrm.org/route/v1/driving/${p.map(([la, ln]) => `${ln},${la}`).join(";")}?overview=false&steps=true&geometries=polyline6`;
@@ -79,4 +83,4 @@ for (const c of BUS_CORRIDORS) {
   console.log(`${c.from}-${c.to}`, legs.length, "legs", Math.round(r.distance / 1000), "km", legs.reduce((n, l) => n + l.pts.length, 0), "points");
   await sleep(1200);
 }
-writeFileSync(new URL("../functions/src/catalog/busRoads.json", import.meta.url), JSON.stringify(out));
+writeFileSync(FILE, JSON.stringify(out));
