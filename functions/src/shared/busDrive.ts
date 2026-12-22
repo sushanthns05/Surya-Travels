@@ -21,6 +21,8 @@ export interface BusDrive {
 
 /** Speed the bus passes each at (km/h). */
 const PASS_KMH: Record<RoadMarkKind, number> = { S: 35, B: 14, T: 10, L: 15, C: 30, H: 18 };
+/** ...and when it is short of time: a driver running late still slows for each, only less. */
+const HURRY_KMH: Record<RoadMarkKind, number> = { S: 60, B: 55, T: 30, L: 35, C: 75, H: 45 };
 const RED_CHANCE = 0.4;
 const ACCEL = 0.7; // m/s²
 const BRAKE = 0.9;
@@ -87,21 +89,34 @@ function planFor(seg: BusRunSeg, marks: RoadMark[], seed: string, v0: number, v1
     add(red ? Math.max(nodes[nodes.length - 1]!.x + 1, x - 10) : x, red ? 0 : PASS_KMH[m[1]] / 3.6, red ? 12 + 38 * seededRandom(`${key}|s`) : 0, m);
   }
   add(D, v1, 0, null);
-  // Too much to stop for in the time there is: some of the signals turn green.
-  let best = drive(nodes, MAX_CRUISE);
-  for (const p of nodes) {
-    if (best.total <= T) break;
-    if (!p.wait) continue;
-    p.wait = 0;
-    p.v = PASS_KMH.S / 3.6;
-    best = drive(nodes, MAX_CRUISE);
+  // Short of time, the driver takes everything a little faster, and only as much as is needed. Signals turn green
+  // before it comes to real hurrying.
+  const hurry = (h: number) => {
+    for (const p of nodes) if (p.mark && !p.wait) p.v = (PASS_KMH[p.mark[1]] + h * (HURRY_KMH[p.mark[1]] - PASS_KMH[p.mark[1]])) / 3.6;
+    return drive(nodes, MAX_CRUISE).total <= T;
+  };
+  const SOME = 0.3;
+  let fits = hurry(0);
+  if (!fits) {
+    let most = SOME;
+    fits = hurry(SOME);
+    for (const p of nodes) {
+      if (fits) break;
+      if (!p.wait) continue;
+      p.wait = 0;
+      fits = hurry(SOME);
+    }
+    // A bus making up a lot of time gets more out of each still, but always eases off.
+    if (!fits) fits = hurry((most = 1)) || hurry((most = 1.5));
+    if (!fits) return null;
+    let least = 0;
+    for (let i = 0; i < 12; i++) {
+      const mid = (least + most) / 2;
+      if (hurry(mid)) most = mid;
+      else least = mid;
+    }
+    hurry(most);
   }
-  // Still too much for the time (a short stretch after a hold-up): the driver hurries through the bends too.
-  if (best.total > T) {
-    for (const p of nodes) if (p.mark && p.mark[1] !== "B") p.v = 45 / 3.6;
-    best = drive(nodes, MAX_CRUISE);
-  }
-  if (best.total > T) return null;
   // The cruise speed that arrives exactly on the run's time.
   let lo = 0.2;
   let hi = MAX_CRUISE;

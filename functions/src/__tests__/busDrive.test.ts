@@ -65,6 +65,21 @@ describe("bus driving on the real road", () => {
     expect(at(MOVE.t0 + 12 * 60_000, many).km).toBeGreaterThan(10);
   });
 
+  it("still slows for every bump when it is late, only less", () => {
+    // 60 km in 43 minutes (84 km/h all told), with a row of rumble strips every 2 km.
+    const late: BusRunSeg = { t0: 0, t1: 43 * 60_000, km0: 0, km1: 60, kind: "MOVE" };
+    const strips: RoadMark[] = Array.from({ length: 29 }, (_, i) => [2 + i * 2, "B"]);
+    const run = [];
+    for (let t = 0; t < late.t1; t += 500) run.push(busDriveAt([late], strips, "late", t));
+    for (const [km] of strips) {
+      const over = run.reduce((a, b) => (Math.abs(b.km - km) < Math.abs(a.km - km) ? b : a)).speedKmh;
+      const between = run.reduce((a, b) => (Math.abs(b.km - km - 1) < Math.abs(a.km - km - 1) ? b : a)).speedKmh;
+      expect(over).toBeLessThanOrEqual(76);
+      expect(between - over).toBeGreaterThan(5);
+    }
+    expect(run.at(-1)!.km).toBeCloseTo(60, 1);
+  });
+
   it("holds the bus up at a real toll plaza, crossing or signal, or not at all", () => {
     const stop = (i: number, km: number): BusRunStopIn => ({ id: `${i}`, name: `Stop ${i}`, kind: "STOP", km, lat: 13, lng: 77, schArr: i * 3_600_000, schDep: i * 3_600_000 });
     const stops = Array.from({ length: 8 }, (_, i) => stop(i, i * 60));
