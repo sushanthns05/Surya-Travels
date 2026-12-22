@@ -1,5 +1,5 @@
 import type { BusRunSeg } from "../shared/busRun";
-import type { DelayUpdate, RoadMark } from "../shared";
+import type { DelayUpdate, RoadMark, TrackAnchor, TrackMark } from "../shared";
 
 export type DataMode = "LIVE" | "SCHEDULE" | "UNAVAILABLE";
 
@@ -101,6 +101,12 @@ export interface TrainLiveStatus {
   stale: boolean;
   stops: TrainStationStatus[];
   routePolyline: [number, number][];
+  /** Where each station and halt is on routePolyline (the real railway line). */
+  trackAnchors?: readonly TrackAnchor[];
+  /** Level crossings, bridges and tunnels on the line. */
+  trackMarks?: readonly TrackMark[];
+  /** The line is left out of this message (the page already has it). */
+  lite?: boolean;
   /** A Surya flagship train. */
   featured?: boolean;
   /** Start date of this train's run that is on the move now, when it is earlier than the one shown. */

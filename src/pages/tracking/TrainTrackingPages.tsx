@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
 import { formatLeft, useNow } from "@/components/booking/TatkalCountdown";
-import { ghatRangeKm, isGhatSection, pointOnSection, sectionMotionWithStop, type SectionPhase } from "@shared";
+import { gateShut, ghatRangeKm, isGhatSection, pointOnSection, railSignals, roadCum, sectionMotionWithStop, type SectionPhase, signalAspect, trackLengthAt, trackPointAt } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
-import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
+import { TrackingMap, type MapMarker, type MapRoadMark, type MapTrain } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicUrl } from "@/native/platform";
@@ -28,7 +28,7 @@ const REFRESH_SEC = 20;
  * clock (timetable), or onward from the last GPS fix at the train's GPS speed (for up to 90 s, never past the
  * next station). The server's next update always corrects it.
  */
-function useLivePosition(status: TrainLiveStatus | null, now: number) {
+function useLivePosition(status: TrainLiveStatus | null, now: number, track: Track | null) {
   return useMemo(() => {
     if (!status || status.estimatedLatitude === null || status.estimatedLongitude === null) return null;
     const stops = status.stops;
@@ -53,7 +53,7 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
       const a = stops[i]!;
       const z = stops[i + 1]!;
       const span = z.distanceKm - a.distanceKm;
-      const [lat, lng] = pointOnSection(a.code, z.code, [a.lat!, a.lng!], [z.lat!, z.lng!], span, km - a.distanceKm);
+      const [lat, lng] = track ? trackPointAt(track.poly, track.cum, trackLengthAt(track.anchors, track.cum, km)) : pointOnSection(a.code, z.code, [a.lat!, a.lng!], [z.lat!, z.lng!], span, km - a.distanceKm);
       return { lat, lng };
     };
     const hasCoords = (i: number) => stops[i]?.lat !== null && stops[i]?.lat !== undefined && stops[i]?.lng !== null && stops[i]?.lng !== undefined;
@@ -64,6 +64,7 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
       if (!status.gps || !status.speedKmh || status.distanceCoveredKm === null || ci < 0 || base.nextIndex !== ci + 1 || !hasCoords(ci) || !hasCoords(ci + 1)) return base;
       const secs = Math.min(90, Math.max(0, (now - status.gps.updatedAt) / 1000));
       const km = Math.min(stops[ci + 1]!.distanceKm, status.distanceCoveredKm + (status.speedKmh * secs) / 3600);
+      if (track) return { ...base, ...between(ci, km), km };
       const p0 = between(ci, status.distanceCoveredKm);
       const p1 = between(ci, km);
       return { ...base, lat: base.lat + p1.lat - p0.lat, lng: base.lng + p1.lng - p0.lng, km };
@@ -106,7 +107,106 @@ function useLivePosition(status: TrainLiveStatus | null, now: number) {
       }
     }
     return base;
-  }, [status, now]);
+  }, [status, now, track]);
+}
+
+type Track = { poly: [number, number][]; cum: number[]; anchors: NonNullable<TrainLiveStatus["trackAnchors"]> };
+/** The real railway line this train runs on, worked out once. */
+function useTrack(status: TrainLiveStatus | null): Track | null {
+  const poly = status?.routePolyline;
+  const anchors = status?.trackAnchors;
+  return useMemo(() => (poly && anchors && poly.length >= 2 && anchors.length >= 2 ? { poly, anchors, cum: roadCum(poly) } : null), [poly, anchors]);
+}
+
+/** Updates come without the line once the page has it. */
+function keepTrack(prev: TrainLiveStatus | null, next: TrainLiveStatus): TrainLiveStatus {
+  if (!next.lite || !prev || prev.trainNumber !== next.trainNumber) return next;
+  return { ...next, routePolyline: prev.routePolyline, trackAnchors: prev.trackAnchors, trackMarks: prev.trackMarks };
+}
+
+const MARK_LABEL = { L: "Level crossing", B: "Bridge", U: "Tunnel" } as const;
+/** What is on the line: signals, crossing gates, bridges and tunnels, as they are while the train passes. */
+function useTrackside(status: TrainLiveStatus | null, track: Track | null, live: ReturnType<typeof useLivePosition>, now: number) {
+  const marks = status?.trackMarks;
+  const fixed = useMemo(() => {
+    if (!track) return null;
+    const at = (km: number) => {
+      const [lat, lng] = trackPointAt(track.poly, track.cum, trackLengthAt(track.anchors, track.cum, km));
+      return { lat, lng };
+    };
+    const stationKm = track.anchors.map((a) => a[0]);
+    return {
+      signals: railSignals(stationKm).map((s) => ({ ...s, ...at(s.km) })),
+      stationKm,
+      at,
+      things: (marks ?? []).map(([km, kind, to]) => ({ km, to, kind, ...at((km + to) / 2) })),
+      spans: (marks ?? [])
+        .filter(([, kind]) => kind !== "L")
+        .map(([km, kind, to]) => {
+          const [x, y] = [trackLengthAt(track.anchors, track.cum, km), trackLengthAt(track.anchors, track.cum, to)];
+          const n = Math.max(2, Math.ceil((y - x) / 0.02));
+          return { kind: kind === "B" ? ("BR" as const) : ("TU" as const), path: Array.from({ length: n + 1 }, (_, i) => trackPointAt(track.poly, track.cum, x + ((y - x) * i) / n)) };
+        }),
+    };
+  }, [track, marks]);
+  const km = live?.km ?? null;
+  const stopped = Boolean(live && (live.lineStop || ("suddenStop" in live && live.suddenStop)));
+  // The station it calls at next (or stands at): its signals say so.
+  const callIdx = live ? (live.halted ? live.fromIndex : live.nextIndex) : -1;
+  const callKm = status && callIdx >= 0 ? status.stops[callIdx]?.distanceKm ?? null : null;
+  // Standing at a station, the starter signal clears half a minute before the train leaves.
+  const mayLeave = Boolean(live?.halted && live.departsAt !== null && live.departsAt - now < 30_000);
+  const list = useMemo<MapRoadMark[]>(() => {
+    if (!fixed || km === null) return [];
+    const call = callKm === null ? -1 : fixed.stationKm.findIndex((k) => Math.abs(k - callKm) < 0.01);
+    const out: MapRoadMark[] = fixed.signals.map((s, i) => {
+      const state = signalAspect(s, km, call, mayLeave);
+      return { id: `RS${i}`, kind: "RS", state, lat: s.lat, lng: s.lng, label: `${s.kind === "HOME" ? "Home signal" : s.kind === "STARTER" ? "Starter signal" : "Signal"} · ${state === "GREEN" ? "green" : state === "YELLOW" ? "yellow, be ready to stop" : "red"}` };
+    });
+    if (stopped) out.push({ id: "RShold", kind: "RS", state: "RED", ...fixed.at(km + 0.03), label: "Signal · red, the train is waiting here" });
+    fixed.things.forEach((m, i) => {
+      const shut = m.kind === "L" && gateShut(m.km, km);
+      out.push({ id: `T${i}`, kind: m.kind === "L" ? "LC" : m.kind === "B" ? "BR" : "TU", state: m.kind === "L" ? (shut ? "SHUT" : "OPEN") : undefined, lat: m.lat, lng: m.lng, label: m.kind === "L" ? `Level crossing · gate ${shut ? "closed" : "open"}` : `${MARK_LABEL[m.kind]}${m.to - m.km >= 0.1 ? ` · ${Math.round((m.to - m.km) * 100) * 10} m` : ""}` });
+    });
+    return out;
+  }, [fixed, km, callKm, mayLeave, stopped]);
+  // What the train is on now, and what comes next.
+  const ahead = useMemo(() => {
+    if (!fixed || km === null) return null;
+    const on = fixed.things.find((m) => m.kind !== "L" && km >= m.km && km - 0.4 <= m.to);
+    const signal = list.filter((m) => m.kind === "RS").map((m) => ({ m, d: (m.id === "RShold" ? km + 0.03 : fixed.signals[Number(m.id.slice(2))]!.km) - km })).filter((x) => x.d > 0).sort((a, b) => a.d - b.d)[0];
+    const next = (kind: "L" | "B" | "U") => fixed.things.find((m) => m.kind === kind && m.km > km);
+    return {
+      on: on ? (on.kind === "B" ? "Crossing a bridge" : "In a tunnel") : null,
+      signal: signal ? { state: signal.m.state!, km: signal.d } : null,
+      items: (["L", "B", "U"] as const).map((k) => ({ label: MARK_LABEL[k], km: (next(k)?.km ?? Infinity) - km })).filter((x) => x.km < 60).sort((x, y) => x.km - y.km),
+    };
+  }, [fixed, km, list]);
+  const train = useMemo<MapTrain | null>(() => (track && km !== null ? { poly: track.poly, cum: track.cum, head: trackLengthAt(track.anchors, track.cum, km) } : null), [track, km]);
+  return { marks: list, spans: fixed?.spans, ahead, train };
+}
+
+const SIGNAL_DOT = { GREEN: "bg-emerald-500", YELLOW: "bg-amber-400", RED: "bg-red-500", SHUT: "", OPEN: "" } as const;
+const shortKm = (km: number) => (km < 1 ? `${Math.max(10, Math.round(km * 100) * 10)} m` : `${km.toFixed(km < 10 ? 1 : 0)} km`);
+/** Under the map: what the driver sees coming. */
+function AheadOnTrack({ ahead }: { ahead: NonNullable<ReturnType<typeof useTrackside>["ahead"]> }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-line bg-white px-4 py-2.5 text-xs text-navy-900">
+      <span className="font-semibold text-muted">Ahead on the track</span>
+      {ahead.on && <span className="rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-900">{ahead.on}</span>}
+      {ahead.signal && (
+        <span className="inline-flex items-center gap-1.5">
+          <span className={`size-2.5 rounded-full ${SIGNAL_DOT[ahead.signal.state]}`} />
+          {ahead.signal.state === "GREEN" ? "Green" : ahead.signal.state === "YELLOW" ? "Yellow" : "Red"} signal <b className="tabular-nums">{shortKm(ahead.signal.km)}</b>
+        </span>
+      )}
+      {ahead.items.map((x) => (
+        <span key={x.label}>
+          {x.label} <b className="tabular-nums">{shortKm(x.km)}</b>
+        </span>
+      ))}
+    </div>
+  );
 }
 
 /**
@@ -294,17 +394,19 @@ export function TrainTrackingDetailPage() {
   const [reconnecting, setReconnecting] = useState(false);
   const inFlight = useRef(false);
   const hasStatus = useRef(false);
+  const hasTrack = useRef(false);
   const load = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
     try {
-      const data = await trackingApi.getTrainStatus(trainNumber, journeyDate);
+      const data = await trackingApi.getTrainStatus(trainNumber, journeyDate, hasTrack.current);
       if (journeyDate === "auto" && data.journeyDate) {
         navigate(`/tracking/trains/${encodeURIComponent(trainNumber)}/${data.journeyDate}`, { replace: true });
         return;
       }
-      setStatus(data);
+      setStatus((prev) => keepTrack(prev, data));
       hasStatus.current = true;
+      if (data.trackAnchors?.length) hasTrack.current = true;
       setError(null);
       setReconnecting(false);
       setCountdown(REFRESH_SEC);
@@ -325,6 +427,7 @@ export function TrainTrackingDetailPage() {
     setLoading(true);
     setError(null);
     hasStatus.current = false;
+    hasTrack.current = false;
     void load();
   }, [load]);
 
@@ -351,9 +454,9 @@ export function TrainTrackingDetailPage() {
         socket.disconnect();
         return;
       }
-      socket.emit("tracking:subscribe", { type: "train", trainNumber, journeyDate });
+      socket.emit("tracking:subscribe", { type: "train", trainNumber, journeyDate, lite: true });
       socket.on("train:status", (next: TrainLiveStatus) => {
-        if (next.trainNumber === trainNumber && (!next.journeyDate || next.journeyDate === journeyDate)) setStatus(next);
+        if (next.trainNumber === trainNumber && (!next.journeyDate || next.journeyDate === journeyDate)) setStatus((prev) => (next.lite && !prev ? prev : keepTrack(prev, next)));
       });
       cleanup = () => {
         socket.emit("tracking:unsubscribe", { type: "train", trainNumber, journeyDate });
@@ -366,7 +469,9 @@ export function TrainTrackingDetailPage() {
     };
   }, [trainNumber, journeyDate]);
 
-  const livePos = useLivePosition(status, now);
+  const track = useTrack(status);
+  const livePos = useLivePosition(status, now, track);
+  const trackside = useTrackside(status, track, livePos, now);
 
   // Bring the train's current stop into view in the timeline once loaded.
   const currentCode = status?.stops.find((x) => x.status === "CURRENT")?.code;
@@ -400,8 +505,8 @@ export function TrainTrackingDetailPage() {
         const f = Math.min(1, Math.max(0, (h.distanceKm - s.distanceKm) / Math.max(0.1, nx.distanceKm - s.distanceKm)));
         list.push({
           id: `halt-${h.code}`,
-          lat: s.lat + (nx.lat - s.lat) * f,
-          lng: s.lng + (nx.lng - s.lng) * f,
+          lat: h.lat ?? s.lat + (nx.lat - s.lat) * f,
+          lng: h.lng ?? s.lng + (nx.lng - s.lng) * f,
           label: `${h.name} (${h.code})`,
           sublabel: `Passes through, no stop (only Surya Local trains stop here) · ~${formatTimeIST(h.expectedPass ?? h.scheduledPass)}`,
           kind: "halt",
@@ -582,9 +687,13 @@ export function TrainTrackingDetailPage() {
 
       {/* Map + Timeline */}
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_1fr]">
+        <div className="self-start overflow-hidden rounded-2xl">
         <TrackingMap
           polyline={status.routePolyline}
           markers={markers}
+          roadMarks={trackside.marks}
+          trackSpans={trackside.spans}
+          train={trackside.train}
           dataMode={status.dataMode === "LIVE" ? "LIVE" : undefined}
           focusPoint={livePos ? [livePos.lat, livePos.lng] : null}
           estimatedLabel={
@@ -594,6 +703,8 @@ export function TrainTrackingDetailPage() {
           }
           heightClass="h-[460px]"
         />
+        {trackside.ahead && status.status !== "NOT_STARTED" && status.status !== "COMPLETED" && <AheadOnTrack ahead={trackside.ahead} />}
+        </div>
 
         <div className="overflow-hidden rounded-2xl border border-line bg-white shadow-sm">
           <div className="bg-gradient-to-br from-navy-900 via-navy-900 to-navy-800 px-5 pb-4 pt-4 text-white">

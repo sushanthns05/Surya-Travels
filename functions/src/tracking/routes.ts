@@ -1,5 +1,6 @@
 import type http from "node:http";
 import { assertCrewAuthorized, storeTrainFix, trainGpsSchema } from "./train.gps";
+import { liteTrainStatus } from "./railTrack";
 import { forgetTrainStatus } from "./train.provider";
 import { emitTrainStatusUpdate } from "./socket.server";
 import { z } from "zod";
@@ -125,7 +126,7 @@ export async function handleTrackingRequest(
 
       if (sub === "status") {
         const status = await provider.getLiveStatus(trainNumber, date, Date.now());
-        sendJson(res, 200, status);
+        sendJson(res, 200, url.searchParams.get("lite") === "1" ? liteTrainStatus(status) : status);
         return true;
       }
       if (sub === "route") {

@@ -6,6 +6,7 @@ import { getRetimeFrom } from "../lib/timetable";
 import { delayUpdates, findTrains, pickStartDate, reasonLabel, runStatusId } from "../trains/tracking";
 import { scheduleId } from "../trains/service";
 import { getStationCoords } from "./geo";
+import { trackPoint, trackStation, trainTrack } from "./railTrack";
 import { getDemoDelayForRun } from "./demoDelays";
 import { runCauses, runIncidents, type RunIncident } from "./incidents";
 import { haltsBetween } from "../catalog/demoCatalog";
@@ -64,8 +65,10 @@ async function resolveTrainByNumber(trainNumber: string): Promise<Train | null> 
   return null;
 }
 
-/** The route as drawn on the map: straight between stations on the plains, winding through ghat bends. */
+/** The route as drawn on the map: the real railway line, or drawn station to station when a place is not known. */
 function buildPolyline(train: Train): [number, number][] {
+  const track = trainTrack(train.stops);
+  if (track) return track.poly;
   return routePath(
     train.stops.map((s) => {
       const c = getStationCoords(s.code);
@@ -497,6 +500,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       }
     }
 
+    const track = trainTrack(train.stops);
     let estLat: number | null = null;
     let estLng: number | null = null;
     let positionType: TrainPositionType = "UNKNOWN";
@@ -506,7 +510,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
 
     if (state.phase === "AT_STATION" && state.lastIndex >= 0) {
       const st = runStops[state.lastIndex]!;
-      const c = getStationCoords(st.code);
+      const c = trackStation(st.code);
       currentStationCode = st.code;
       currentStationName = st.name;
       if (c) {
@@ -526,9 +530,14 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       currentStationCode = a.code;
       currentStationName = a.name;
       currentSection = `${a.name} (${a.code}) → ${b.name} (${b.code})`;
-      const ca = getStationCoords(a.code);
-      const cb = getStationCoords(b.code);
-      if (ca && cb) {
+      const ca = trackStation(a.code);
+      const cb = trackStation(b.code);
+      if (track) {
+        const p = trackPoint(track, a.distanceKm + state.fraction * (b.distanceKm - a.distanceKm));
+        estLat = p.lat;
+        estLng = p.lng;
+        positionType = "SECTION_ESTIMATE";
+      } else if (ca && cb) {
         // On the drawn track, so on a ghat the train follows the bends.
         const [lat, lng] = pointOnSection(a.code, b.code, [ca.lat, ca.lng], [cb.lat, cb.lng], b.distanceKm - a.distanceKm, state.fraction * (b.distanceKm - a.distanceKm));
         estLat = Number(lat.toFixed(6));
@@ -537,7 +546,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       }
     } else if (state.phase === "COMPLETED" && runStops.length > 0) {
       const last = runStops[runStops.length - 1]!;
-      const c = getStationCoords(last.code);
+      const c = trackStation(last.code);
       currentStationCode = last.code;
       currentStationName = last.name;
       if (c) {
@@ -547,7 +556,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       }
     } else if (state.phase === "NOT_STARTED" && runStops.length > 0) {
       const first = runStops[0]!;
-      const c = getStationCoords(first.code);
+      const c = trackStation(first.code);
       currentStationCode = first.code;
       currentStationName = first.name;
       if (c) {
@@ -640,11 +649,11 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       return haltsBetween(a.code, b.code).map((h) => {
         const st = getStation(h.code);
         // On this stretch's drawn track (so a halt on a ghat sits on its bends).
-        const ca = getStationCoords(a.code);
-        const cb = getStationCoords(b.code);
+        const ca = trackStation(a.code);
+        const cb = trackStation(b.code);
         const span = b.distanceKm - a.distanceKm;
-        const p = ca && cb && span > 0 ? pointOnSection(a.code, b.code, [ca.lat, ca.lng], [cb.lat, cb.lng], span, h.fraction * span) : null;
-        const coords = p ? { lat: Number(p[0].toFixed(6)), lng: Number(p[1].toFixed(6)) } : getStationCoords(h.code);
+        const p = !track && ca && cb && span > 0 ? pointOnSection(a.code, b.code, [ca.lat, ca.lng], [cb.lat, cb.lng], span, h.fraction * span) : null;
+        const coords = p ? { lat: Number(p[0].toFixed(6)), lng: Number(p[1].toFixed(6)) } : track ? trackPoint(track, a.distanceKm + span * h.fraction) : getStationCoords(h.code);
         const km = Math.round((a.distanceKm + (b.distanceKm - a.distanceKm) * h.fraction) * 10) / 10;
         const into = km - a.distanceKm;
         const ghat = isGhatSection(a.code, b.code);
@@ -682,7 +691,7 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     };
 
     const stops: TrainStationStatus[] = runStops.map((rs, idx) => {
-      const coords = getStationCoords(rs.code);
+      const coords = trackStation(rs.code);
       const stState = state.stopStates[idx];
       const status: TrainStationStatus["status"] =
         idx === state.lastIndex && (state.phase === "AT_STATION" || state.phase === "BETWEEN")
@@ -760,8 +769,8 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
     const last = runStops[runStops.length - 1];
     const s0 = train.stops[0]!;
     const sLast = train.stops[train.stops.length - 1]!;
-    const srcCoords = getStationCoords(s0.code);
-    const dstCoords = getStationCoords(sLast.code);
+    const srcCoords = trackStation(s0.code);
+    const dstCoords = trackStation(sLast.code);
     const completedCount = stops.filter((s) => s.status === "COMPLETED").length;
 
     const value: TrainLiveStatus = {
@@ -808,7 +817,9 @@ export class TimetableTrainTrackingProvider implements TrainTrackingProvider {
       lastUpdatedAt: now,
       stale: false,
       stops,
-      routePolyline: buildPolyline(train),
+      routePolyline: track?.poly ?? buildPolyline(train),
+      trackAnchors: track?.anchors,
+      trackMarks: track?.marks,
       liveRunDate: liveStart < date ? liveStart : null,
       featured: train.featured === true,
     };

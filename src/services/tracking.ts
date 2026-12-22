@@ -1,7 +1,7 @@
 import { io, type Socket } from "socket.io-client";
 import { auth } from "@/firebase/config";
 import { fetchRetry } from "@/services/fetchRetry";
-import type { BusRunSeg, RoadMark } from "@shared";
+import type { BusRunSeg, RoadMark, TrackAnchor, TrackMark } from "@shared";
 
 export const TRACKING_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ||
@@ -126,6 +126,12 @@ export interface TrainLiveStatus {
   stale: boolean;
   stops: TrainStationStatus[];
   routePolyline: [number, number][];
+  /** Where each station and halt is on routePolyline (the real railway line). */
+  trackAnchors?: readonly TrackAnchor[];
+  /** Level crossings, bridges and tunnels on the line. */
+  trackMarks?: readonly TrackMark[];
+  /** The line is left out of this message (the page already has it). */
+  lite?: boolean;
   /** A Surya flagship train. */
   featured?: boolean;
   /** Start date of this train's run that is on the move now, when it is earlier than the one shown. */
@@ -235,8 +241,8 @@ async function requestJson<T>(path: string, init: RequestInit = {}, authRequired
 export const trackingApi = {
   searchTrains: (q: string) =>
     requestJson<{ results: TrainSearchSuggestion[]; dataMode: DataMode }>(`/api/tracking/trains/search?q=${encodeURIComponent(q)}`),
-  getTrainStatus: (trainNumber: string, date: string) =>
-    requestJson<TrainLiveStatus>(`/api/tracking/trains/${encodeURIComponent(trainNumber)}/status?date=${encodeURIComponent(date)}`),
+  getTrainStatus: (trainNumber: string, date: string, lite = false) =>
+    requestJson<TrainLiveStatus>(`/api/tracking/trains/${encodeURIComponent(trainNumber)}/status?date=${encodeURIComponent(date)}${lite ? "&lite=1" : ""}`),
   searchBuses: (q: string) =>
     requestJson<{ results: BusSearchResult[] }>(`/api/tracking/buses/search?q=${encodeURIComponent(q)}`),
   getBusLocation: (busId: string, tripId: string, lite = false) =>

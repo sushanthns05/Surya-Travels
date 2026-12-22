@@ -2,6 +2,7 @@ import type http from "node:http";
 import { Server } from "socket.io";
 import { adminAuth, ROLE_CLAIM, BLOCK_CLAIM } from "../lib/firebase";
 import { ADMIN_ROLES, type AdminRole } from "../shared";
+import { liteTrainStatus } from "./railTrack";
 import { getTrainTrackingProvider } from "./train.provider";
 import type { BusLiveLocation, TrainLiveStatus } from "./types";
 
@@ -67,7 +68,7 @@ export function initSocketServer(httpServer: http.Server, allowedOrigins: string
   io.on("connection", (socket) => {
     const user = (socket.data.user as SocketUser | undefined) ?? { uid: null, role: null, blocked: false };
 
-    socket.on("tracking:subscribe", (payload: { type?: string; room?: string; trainNumber?: string; journeyDate?: string; busId?: string; tripId?: string; shareToken?: string }) => {
+    socket.on("tracking:subscribe", (payload: { lite?: boolean; type?: string; room?: string; trainNumber?: string; journeyDate?: string; busId?: string; tripId?: string; shareToken?: string }) => {
       if (payload?.type === "admin-fleet") {
         if (!user.role) {
           socket.emit("tracking:error", { code: "permission-denied", message: "Admin access required for fleet stream." });
@@ -78,7 +79,8 @@ export function initSocketServer(httpServer: http.Server, allowedOrigins: string
       }
 
       if (payload?.type === "train" && payload.trainNumber && payload.journeyDate) {
-        void socket.join(`train:${payload.trainNumber}:${payload.journeyDate}`);
+        // A page that already has the line asks for updates without it.
+        void socket.join(`train:${payload.trainNumber}:${payload.journeyDate}${payload.lite ? ":lite" : ""}`);
         return;
       }
 
@@ -97,7 +99,10 @@ export function initSocketServer(httpServer: http.Server, allowedOrigins: string
 
     socket.on("tracking:unsubscribe", (payload: { type?: string; trainNumber?: string; journeyDate?: string; busId?: string; tripId?: string; shareToken?: string }) => {
       if (payload?.type === "admin-fleet") void socket.leave("admin:fleet");
-      if (payload?.type === "train" && payload.trainNumber && payload.journeyDate) void socket.leave(`train:${payload.trainNumber}:${payload.journeyDate}`);
+      if (payload?.type === "train" && payload.trainNumber && payload.journeyDate) {
+        void socket.leave(`train:${payload.trainNumber}:${payload.journeyDate}`);
+        void socket.leave(`train:${payload.trainNumber}:${payload.journeyDate}:lite`);
+      }
       if (payload?.type === "bus" && payload.busId && payload.tripId) void socket.leave(`bus:${payload.busId}:${payload.tripId}`);
       if (payload?.type === "share" && payload.shareToken) void socket.leave(`share:${payload.shareToken}`);
     });
@@ -148,8 +153,9 @@ export function emitTrainStatusUpdate(status: TrainLiveStatus): void {
   const io = ioInstance;
   if (!io) return;
   io.to(`train:${status.trainNumber}:${status.journeyDate}`).emit("train:status", status);
+  io.to(`train:${status.trainNumber}:${status.journeyDate}:lite`).emit("train:status", liteTrainStatus(status));
   if ((status.delayMinutes ?? 0) > 0) {
-    io.to(`train:${status.trainNumber}:${status.journeyDate}`).emit("train:delay", {
+    io.to([`train:${status.trainNumber}:${status.journeyDate}`, `train:${status.trainNumber}:${status.journeyDate}:lite`]).emit("train:delay", {
       trainNumber: status.trainNumber,
       journeyDate: status.journeyDate,
       delayMinutes: status.delayMinutes,

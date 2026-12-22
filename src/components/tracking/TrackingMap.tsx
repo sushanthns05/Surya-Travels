@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { Crosshair, Maximize2, Minimize2, Route as RouteIcon } from "lucide-react";
+import { COACH_KM, trackPointAt, TRAIN_COACHES, TRAIN_KM } from "@shared";
 import type { DataMode } from "@/services/tracking";
 
 export interface MapMarker {
@@ -19,18 +20,34 @@ export interface MapMarker {
   heading?: number;
 }
 
-/** Something on the road itself: S traffic signal, B speed bump, T toll plaza, L railway level crossing. */
+/**
+ * Something on the road or track itself. Roads: S traffic signal, B speed bump, T toll plaza, L railway level crossing.
+ * Railways: RS signal, LC level crossing, BR bridge, TU tunnel.
+ */
 export interface MapRoadMark {
   id: string;
-  kind: "S" | "B" | "T" | "L";
+  kind: "S" | "B" | "T" | "L" | "RS" | "LC" | "BR" | "TU";
+  /** RS: what the signal shows. LC: whether the gate is shut. */
+  state?: "GREEN" | "YELLOW" | "RED" | "SHUT" | "OPEN";
   lat: number;
   lng: number;
   label: string;
 }
 /** Zoom from which each is drawn. */
-const MARK_ZOOM: Record<MapRoadMark["kind"], number> = { T: 12, S: 14, L: 14, B: 15 };
+const MARK_ZOOM: Record<MapRoadMark["kind"], number> = { T: 12, S: 14, L: 14, B: 15, RS: 13, LC: 14, BR: 15, TU: 15 };
 /** Zoom from which the bus is drawn from above. */
 const CLOSE_ZOOM = 16;
+
+/** A train drawn to scale on its track, its coaches bending with every curve. */
+export interface MapTrain {
+  /** The track, and km along it at each point. */
+  poly: [number, number][];
+  cum: number[];
+  /** Km along the track of the front of the train. */
+  head: number;
+}
+/** Zoom from which the train is drawn to scale. */
+const TRAIN_ZOOM = 14;
 
 const MOVING = new Set<MapMarker["kind"]>(["train", "bus", "bus-stale", "bus-offline"]);
 /** Vehicles get a new position every second: an even glide of the same length looks like steady driving. */
@@ -48,10 +65,24 @@ interface TrackingMapProps {
   roadMarks?: MapRoadMark[];
   /** The signal the vehicle is waiting at (its id): shown red. */
   redMark?: string | null;
+  /** A train on its real track: drawn to scale when zoomed in. */
+  train?: MapTrain | null;
+  /** Bridges and tunnels, drawn on the line when zoomed in. */
+  trackSpans?: { kind: "BR" | "TU"; path: [number, number][] }[];
 }
 
 const lamp = (color: string, on: boolean) => `<span style="width:6px;height:6px;border-radius:50%;background:${on ? color : "#475569"};${on ? `box-shadow:0 0 5px ${color}` : ""}"></span>`;
-function markHtml(kind: MapRoadMark["kind"], red = false): string {
+function markHtml(kind: MapRoadMark["kind"], red = false, state?: MapRoadMark["state"]): string {
+  if (kind === "RS") {
+    const s = state ?? "GREEN";
+    return `<span style="display:inline-flex;flex-direction:column;align-items:center"><span style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:12px;height:26px;border-radius:6px;background:#0f172a;border:1.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45)">${lamp("#22c55e", s === "GREEN")}${lamp("#fbbf24", s === "YELLOW")}${lamp("#ef4444", s === "RED")}</span><span style="width:2.5px;height:9px;background:#0f172a"></span></span>`;
+  }
+  if (kind === "LC") {
+    const bar = (shut: boolean) => `<span style="position:absolute;left:3px;bottom:7px;width:24px;height:4px;border-radius:2px;border:1px solid #fff;background:repeating-linear-gradient(90deg,#dc2626 0 5px,#fff 5px 10px);transform-origin:left center;transform:rotate(${shut ? 0 : -62}deg);transition:transform 1.2s ease"></span>`;
+    return `<span style="position:relative;display:inline-block;width:30px;height:28px"><span style="position:absolute;left:0;bottom:2px;width:6px;height:13px;border-radius:2px;background:#0f172a;border:1px solid #fff"></span>${bar(state === "SHUT")}</span>`;
+  }
+  if (kind === "BR" || kind === "TU")
+    return `<span style="display:inline-block;padding:0 6px;border-radius:5px;background:${kind === "BR" ? "#0369a1" : "#44403c"};color:#fff;font:700 10px/1.6 system-ui,sans-serif;border:1.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);white-space:nowrap">${kind === "BR" ? "Bridge" : "Tunnel"}</span>`;
   if (kind === "S")
     return `<span style="display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:12px;height:26px;border-radius:4px;background:#0f172a;border:1.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45)">${lamp("#ef4444", true)}${lamp("#fbbf24", !red)}${lamp("#22c55e", !red)}</span>`;
   if (kind === "B")
@@ -60,7 +91,25 @@ function markHtml(kind: MapRoadMark["kind"], red = false): string {
     return `<span style="display:inline-block;padding:1px 6px;border-radius:5px;background:#1d4ed8;color:#fff;font:700 10px/1.5 system-ui,sans-serif;border:1.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)">TOLL</span>`;
   return `<span style="display:inline-grid;place-items:center;width:20px;height:20px;border-radius:4px;background:#fff;color:#dc2626;font:900 15px/1 system-ui,sans-serif;border:2px solid #dc2626;box-shadow:0 1px 4px rgba(0,0,0,.4)">&#10005;</span>`;
 }
-const MARK_SIZE: Record<MapRoadMark["kind"], [number, number]> = { S: [12, 26], B: [24, 9], T: [40, 18], L: [20, 20] };
+const MARK_SIZE: Record<MapRoadMark["kind"], [number, number]> = { S: [12, 26], B: [24, 9], T: [40, 18], L: [20, 20], RS: [12, 37], LC: [30, 28], BR: [44, 18], TU: [48, 18] };
+/** Which point of each picture is at its place: signals stand beside the road or track. */
+const MARK_ANCHOR = (kind: MapRoadMark["kind"]): [number, number] => {
+  const [w, h] = MARK_SIZE[kind];
+  if (kind === "S") return [-20, h / 2];
+  if (kind === "RS") return [-12, h];
+  if (kind === "LC") return [w / 2, h - 6];
+  if (kind === "BR" || kind === "TU") return [w / 2, h + 14];
+  return [w / 2, h / 2];
+};
+/** The speed over a train drawn to scale. */
+function createSpeedIcon(badge?: string): L.DivIcon {
+  return L.divIcon({
+    className: "surya-tracking-marker",
+    html: badge ? `<span style="position:absolute;bottom:18px;left:0;transform:translateX(-50%);white-space:nowrap;background:#0f2744;color:#fff;font:700 12px/1.5 system-ui,sans-serif;padding:1px 9px;border-radius:9999px;border:2px solid #f59e0b;box-shadow:0 1px 5px rgba(0,0,0,.35)">${badge}</span>` : "",
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  });
+}
 
 /** A bus seen from above, its front towards the top; the map turns it along the road. */
 const BUS_TOP = `<svg width="20" height="46" viewBox="0 0 20 46" style="filter:drop-shadow(0 2px 3px rgba(15,39,68,.5))"><rect x="1" y="1" width="18" height="44" rx="4" fill="#059669" stroke="#fff" stroke-width="1.6"/><path d="M3.4 6.5Q10 3.2 16.6 6.5L15.6 11H4.4Z" fill="#0f2744"/><rect x="4" y="40" width="12" height="2.6" rx="1" fill="#0f2744"/><rect x="5.5" y="15" width="9" height="6" rx="1.5" fill="#d1fae5"/><rect x="5.5" y="25" width="9" height="9" rx="1.5" fill="#34d399"/><circle cx="4" cy="3.4" r="1.2" fill="#fde68a"/><circle cx="16" cy="3.4" r="1.2" fill="#fde68a"/></svg>`;
@@ -115,6 +164,8 @@ export function TrackingMap({
   onMarkerClick,
   roadMarks,
   redMark,
+  train,
+  trackSpans,
 }: TrackingMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -128,6 +179,9 @@ export function TrackingMap({
   // Moving the map while it is zooming cancels the zoom: following waits until it is done.
   const zoomingRef = useRef(false);
   const marksRef = useRef<L.LayerGroup | null>(null);
+  const spansRef = useRef<L.LayerGroup | null>(null);
+  const trainRef = useRef<{ group: L.LayerGroup; parts: L.Polyline[]; beam: L.Polygon; head: number; anim: number | null } | null>(null);
+  const onTrack = Boolean(train);
   const roadRef = useRef<L.Polyline | null>(null);
   const close = zoom >= CLOSE_ZOOM;
 
@@ -148,6 +202,10 @@ export function TrackingMap({
       setZoom(map.getZoom());
     });
     map.on("dragstart", () => setFollow(false));
+    // The train is always above the rails and below the signs.
+    map.createPane("train").style.zIndex = "450";
+    map.getPane("train")!.style.pointerEvents = "none";
+    spansRef.current = L.layerGroup().addTo(map);
     marksRef.current = L.layerGroup().addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -166,6 +224,7 @@ export function TrackingMap({
   const staticKey = JSON.stringify([polyline, staticMarkers.map((m) => [m.id, m.lat, m.lng, m.kind, m.label, m.sublabel]), dataMode]);
   const routeKey = JSON.stringify([polyline[0], polyline[polyline.length - 1], polyline.length, staticMarkers.length]);
   const fittedRef = useRef<string | null>(null);
+  const shownMarks = useRef(new Map<string, { marker: L.Marker; key: string }>());
   const vehiclesRef = useRef(new Map<string, { marker: L.Marker; anim: number | null; key: string }>());
 
   useEffect(() => {
@@ -201,16 +260,30 @@ export function TrackingMap({
     const layer = marksRef.current;
     if (!map || !layer) return;
     const draw = () => {
-      layer.clearLayers();
       const z = map.getZoom();
-      if (!roadMarks?.length || z < 12) return;
       const view = map.getBounds().pad(0.2);
-      for (const m of roadMarks) {
+      const seen = new Set<string>();
+      for (const m of z >= 12 ? roadMarks ?? [] : []) {
         if (z < MARK_ZOOM[m.kind] || !view.contains([m.lat, m.lng])) continue;
-        const [w, h] = MARK_SIZE[m.kind];
-        // A signal stands beside the road; a bump, a toll and a crossing are on it.
-        const icon = L.divIcon({ className: "surya-road-mark", html: markHtml(m.kind, m.id === redMark), iconSize: [w, h], iconAnchor: m.kind === "S" ? [-20, h / 2] : [w / 2, h / 2] });
-        L.marker([m.lat, m.lng], { icon, zIndexOffset: -500, title: m.label, alt: m.label }).bindPopup(`<strong>${m.label}</strong>`).addTo(layer);
+        seen.add(m.id);
+        const red = m.id === redMark;
+        const key = `${red}|${m.state ?? ""}|${m.label}`;
+        const have = shownMarks.current.get(m.id);
+        if (have?.key === key) continue;
+        const icon = L.divIcon({ className: "surya-road-mark", html: markHtml(m.kind, red, m.state), iconSize: MARK_SIZE[m.kind], iconAnchor: MARK_ANCHOR(m.kind) });
+        const popup = `<strong>${m.label}</strong>`;
+        if (have) {
+          have.marker.setIcon(icon).setPopupContent(popup);
+          have.key = key;
+        } else {
+          const marker = L.marker([m.lat, m.lng], { icon, zIndexOffset: -500, title: m.label, alt: m.label }).bindPopup(popup).addTo(layer);
+          shownMarks.current.set(m.id, { marker, key });
+        }
+      }
+      for (const [id, v] of shownMarks.current) {
+        if (seen.has(id)) continue;
+        layer.removeLayer(v.marker);
+        shownMarks.current.delete(id);
       }
     };
     draw();
@@ -220,10 +293,94 @@ export function TrackingMap({
     };
   }, [roadMarks, redMark]);
 
-  // Close up the road under the line should be seen too.
+  // Close up the road under the line should be seen too; a railway is drawn as one, with its bridges and tunnels.
+  const asRails = onTrack && zoom >= TRAIN_ZOOM;
   useEffect(() => {
-    roadRef.current?.setStyle({ opacity: close ? 0.45 : 0.85 });
-  }, [close]);
+    roadRef.current?.setStyle(asRails ? { opacity: 0.9, weight: 6, color: "#334155" } : { opacity: close ? 0.45 : 0.85, weight: 4, color: "#0f2744" });
+    const layer = spansRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!asRails) return;
+    for (const s of trackSpans ?? []) if (s.kind === "BR") L.polyline(s.path, { color: "#0369a1", weight: 14, opacity: 0.55, lineCap: "butt", interactive: false }).addTo(layer);
+    if (polyline.length >= 2) {
+      L.polyline(polyline, { color: "#334155", weight: 6, opacity: 1, interactive: false }).addTo(layer);
+      L.polyline(polyline, { color: "#f8fafc", weight: 2.5, opacity: 0.95, dashArray: "9 9", lineCap: "butt", interactive: false }).addTo(layer);
+    }
+    for (const s of trackSpans ?? []) if (s.kind === "TU") L.polyline(s.path, { color: "#44403c", weight: 14, opacity: 0.6, dashArray: "3 4", lineCap: "butt", interactive: false }).addTo(layer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [close, asRails, trackSpans, staticKey]);
+
+  // The train itself, to scale: an engine and its coaches, each laid on the track, moving evenly between positions.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const t = trainRef.current;
+    if (!train || !asRails) {
+      if (t) {
+        if (t.anim !== null) cancelAnimationFrame(t.anim);
+        t.group.remove();
+        trainRef.current = null;
+      }
+      return;
+    }
+    const { poly, cum } = train;
+    const total = cum[cum.length - 1] ?? 0;
+    // Real coaches are 3.2 m wide; never thinner than can be seen.
+    const mPerPx = (156_543 * Math.cos((poly[0]![0] * Math.PI) / 180)) / 2 ** zoom;
+    const w = Math.max(zoom >= 16 ? 12 : 9, 3.2 / mPerPx);
+    const place = (parts: L.Polyline[], beam: L.Polygon, head: number) => {
+      const at = (len: number) => trackPointAt(poly, cum, len) as [number, number];
+      const h = Math.min(total, Math.max(0, head));
+      const gap = Math.min(0.0045, (mPerPx * 2.5) / 1000 + 0.001);
+      const car = (i: number): [number, number][] => {
+        const front = h - i * COACH_KM;
+        const n = 4;
+        return Array.from({ length: n + 1 }, (_, k) => at(front - ((COACH_KM - gap) * k) / n));
+      };
+      const engine = car(0);
+      const coaches = zoom >= 16 ? Array.from({ length: TRAIN_COACHES }, (_, i) => car(i + 1)) : [Array.from({ length: 41 }, (_, k) => at(h - COACH_KM - ((TRAIN_KM - COACH_KM) * k) / 40))];
+      parts[0]!.setLatLngs([engine, ...coaches]);
+      parts[1]!.setLatLngs(coaches);
+      parts[2]!.setLatLngs(coaches);
+      parts[3]!.setLatLngs(engine);
+      parts[4]!.setLatLngs([engine[1]!, engine[3]!]);
+      const p = at(h);
+      const q = at(h - 0.02);
+      const kx = 111.32 * Math.cos((p[0] * Math.PI) / 180);
+      const [ey, ex] = [(p[0] - q[0]) * 110.54, (p[1] - q[1]) * kx];
+      const d = Math.hypot(ex, ey) || 1;
+      const [ux, uy] = [ex / d, ey / d];
+      const far = Math.max(0.09, (mPerPx * 46) / 1000);
+      const wide = far * 0.24;
+      const point = (f: number, s: number): [number, number] => [p[0] + (uy * f - ux * s) / 110.54, p[1] + (ux * f + uy * s) / kx];
+      beam.setLatLngs([p, point(far, wide), point(far, -wide)]);
+    };
+    let now = t;
+    if (!now) {
+      const group = L.layerGroup().addTo(map);
+      const beam = L.polygon([], { stroke: false, fillColor: "#fde047", fillOpacity: 0.4, interactive: false, pane: "train" }).addTo(group);
+      const line = (color: string, cap: "butt" | "round") => L.polyline([], { color, opacity: 1, lineCap: cap, interactive: false, pane: "train" }).addTo(group);
+      now = trainRef.current = { group, beam, parts: [line("#ffffff", "butt"), line("#0f2744", "butt"), line("#fbbf24", "butt"), line("#dc2626", "butt"), line("#fde68a", "round")], head: train.head, anim: null };
+    }
+    const it = now;
+    [w + 4, w, Math.max(1.5, w * 0.22), w, w * 0.4].forEach((x, i) => it.parts[i]!.setStyle({ weight: x }));
+    if (it.anim !== null) cancelAnimationFrame(it.anim);
+    const from = it.head;
+    const to = train.head;
+    const still = Math.abs(to - from) < 1e-6 || Math.abs(to - from) > 1 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    it.head = still ? to : from;
+    place(it.parts, it.beam, it.head);
+    it.anim = null;
+    if (still) return;
+    const start = performance.now();
+    const step = (ts: number) => {
+      const k = Math.min(1, Math.max(0, (ts - start) / ANIMATION_MS));
+      it.head = from + (to - from) * k;
+      place(it.parts, it.beam, it.head);
+      it.anim = k < 1 ? requestAnimationFrame(step) : null;
+    };
+    it.anim = requestAnimationFrame(step);
+  }, [train, asRails, zoom]);
 
   // Vehicles: one persistent marker each, gliding to every new position instead of jumping.
   useEffect(() => {
@@ -235,8 +392,9 @@ export function TrackingMap({
       if (!Number.isFinite(m.lat) || !Number.isFinite(m.lng)) continue;
       seen.add(m.id);
       const fromAbove = close && m.kind === "bus" && m.heading !== undefined;
-      const icon = () => (fromAbove ? createBusTopIcon(m.heading!) : createIcon(m.kind, m.badge, m.pulse));
-      const key = `${m.kind}|${m.badge ?? ""}|${m.pulse ? 1 : 0}|${fromAbove ? 1 : 0}`;
+      const toScale = asRails && m.kind === "train";
+      const icon = () => (toScale ? createSpeedIcon(m.badge) : fromAbove ? createBusTopIcon(m.heading!) : createIcon(m.kind, m.badge, m.pulse));
+      const key = `${m.kind}|${m.badge ?? ""}|${m.pulse ? 1 : 0}|${toScale ? 2 : fromAbove ? 1 : 0}`;
       const popup = `<strong>${m.label}</strong>${m.sublabel ? `<br/><span style="color:#475569;font-size:12px;">${m.sublabel}</span>` : ""}`;
       let v = vehiclesRef.current.get(m.id);
       if (!v) {
@@ -284,7 +442,7 @@ export function TrackingMap({
       v.marker.remove();
       vehiclesRef.current.delete(id);
     }
-  }, [movingMarkers, onMarkerClick, close]);
+  }, [movingMarkers, onMarkerClick, close, asRails]);
 
   useEffect(() => {
     const vehicles = vehiclesRef.current;
@@ -315,7 +473,7 @@ export function TrackingMap({
     setFollow(true);
     // With the road's signals and bumps to show, go in close enough to see them.
     const go = () => {
-      const z = Math.max(map.getZoom(), roadMarks?.length ? 17 : 12);
+      const z = Math.max(map.getZoom(), onTrack ? 16 : roadMarks?.length ? 17 : 12);
       if (z !== map.getZoom()) zoomingRef.current = true;
       map.setView(target as [number, number], z, { animate: true });
     };
@@ -359,8 +517,8 @@ export function TrackingMap({
 
       {!!roadMarks?.length && (
         <div className="pointer-events-none absolute bottom-6 left-3 z-[400] flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-white/95 px-2.5 py-1.5 text-[11px] font-medium text-navy-900 shadow">
-          {zoom >= MARK_ZOOM.B
-            ? ([["S", "Signal"], ["B", "Speed bump"], ["T", "Toll"], ["L", "Rail crossing"]] as const)
+          {zoom >= (onTrack ? TRAIN_ZOOM : MARK_ZOOM.B)
+            ? ([["S", "Signal"], ["B", "Speed bump"], ["T", "Toll"], ["L", "Rail crossing"], ["RS", "Signal"], ["LC", "Level crossing"], ["BR", "Bridge"], ["TU", "Tunnel"]] as const)
                 .filter(([k]) => roadMarks.some((m) => m.kind === k))
                 .map(([k, name]) => (
                   <span key={k} className="inline-flex items-center gap-1.5">
@@ -368,7 +526,9 @@ export function TrackingMap({
                     {name}
                   </span>
                 ))
-            : "Zoom in to see signals and speed bumps"}
+            : onTrack
+              ? "Zoom in to see the train, signals and crossings"
+              : "Zoom in to see signals and speed bumps"}
         </div>
       )}
 

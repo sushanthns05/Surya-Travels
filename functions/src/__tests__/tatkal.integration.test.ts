@@ -59,7 +59,8 @@ const openAt = (startDate: string, cls: TrainClass) => tatkalOpensAt(startDate, 
 
 describe("Train Tatkal", () => {
   it("keeps 25% of the class for Tatkal and shows General the rest", async () => {
-    const { t, cls, c } = await tatkalTrain(D(12));
+    // A day no other test books on: the test files share one database and run in any order.
+    const { t, cls, c } = await tatkalTrain(D(26));
     const cap = (await db().collection("trains").doc(t.trainId).get()).data()!.classes[cls].capacity as number;
     const sp = tatkalSplit(cap, 25);
     expect(c.tatkal!.quota).toBe(sp.tatkal);

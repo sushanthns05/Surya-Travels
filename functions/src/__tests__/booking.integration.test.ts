@@ -725,7 +725,8 @@ describe("Live train GPS", () => {
     Object.assign(process.env, { TRAIN_TRACKING_PROVIDER: "timetable", ALLOW_TIMETABLE_ESTIMATES: "true" });
     const { assertCrewAuthorized, storeTrainFix } = await import("../tracking/train.gps");
     const { getTrainTrackingProvider, forgetTrainStatus } = await import("../tracking/train.provider");
-    const { getStationCoords, interpolatePoint } = await import("../tracking/geo");
+    const { getStationCoords } = await import("../tracking/geo");
+    const { trackPoint, trainTrack } = await import("../tracking/railTrack");
     const { buildRunStops, getStation } = await import("../shared");
     const startDate = addDays(DATE, 1);
     const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: startDate });
@@ -739,7 +740,9 @@ describe("Live train GPS", () => {
     const b = run[i + 1]!;
     const schedAt = a.schDep! + 0.4 * (b.schArr! - a.schDep!);
     const now = schedAt + 12 * 60_000;
-    const pos = interpolatePoint(getStationCoords(a.code)!, getStationCoords(b.code)!, 0.4);
+    // On the railway line itself, as a real train is.
+    const track = trainTrack(train.stops)!;
+    const pos = trackPoint(track, a.distanceKm + 0.4 * (b.distanceKm - a.distanceKm));
 
     await expect(assertCrewAuthorized(ctx("u-not-crew", null, { now }))).rejects.toMatchObject({ code: "permission-denied" });
     await db().collection("users").doc("u-crew").set({ role: "driver", email: "crew@example.com" });
@@ -765,7 +768,7 @@ describe("Live train GPS", () => {
 
     // A minute later, 1.5 km further on, no speed from the device: speed is worked out from the two fixes (~90 km/h).
     const later = now + 60_000;
-    const pos2 = interpolatePoint(getStationCoords(a.code)!, getStationCoords(b.code)!, 0.4 + 1.5 / (b.distanceKm - a.distanceKm));
+    const pos2 = trackPoint(track, a.distanceKm + 0.4 * (b.distanceKm - a.distanceKm) + 1.5);
     await storeTrainFix(ctx("u-crew", null, { now: later }), t.trainId, { trainNumber: t.number, startDate: t.startDate, latitude: pos2.lat, longitude: pos2.lng, accuracy: 10, timestamp: later });
     forgetTrainStatus(t.number);
     const live2 = await getTrainTrackingProvider().getLiveStatus(t.number, t.startDate, later);

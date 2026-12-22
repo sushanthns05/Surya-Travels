@@ -8,6 +8,7 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";
 import { getStationCoords, haversineKm } from "./geo";
+import { projectOnTrack, trainTrack } from "./railTrack";
 import { validateGpsTimestamp } from "./gps.validation";
 import type { GeoPoint } from "./types";
 
@@ -106,6 +107,15 @@ export interface RouteProjection {
  * and how far along it is, giving the kilometres covered from the origin.
  */
 export function projectOnRoute(stops: { code: string; distanceKm: number }[], p: GeoPoint): RouteProjection | null {
+  // On the real railway line when the train is near it.
+  const track = trainTrack(stops);
+  const on = track ? projectOnTrack(track, p) : null;
+  if (on && on.offKm < 2) {
+    let i = 0;
+    while (i < stops.length - 2 && on.km >= stops[i + 1]!.distanceKm) i++;
+    const span = stops[i + 1]!.distanceKm - stops[i]!.distanceKm;
+    return { segment: i, t: span > 0 ? (on.km - stops[i]!.distanceKm) / span : 0, kmCovered: Math.round(on.km * 10) / 10, offRouteKm: Math.round(on.offKm * 100) / 100 };
+  }
   let best: RouteProjection | null = null;
   const kx = 111.32 * Math.cos((p.lat * Math.PI) / 180);
   const ky = 110.57;
