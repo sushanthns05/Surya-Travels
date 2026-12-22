@@ -3,20 +3,29 @@ import { describe, expect, it, vi } from "vitest";
 // In-memory stand-in for the PostgREST table, capped at 1,000 rows per request like the real project.
 const rows = new Map<string, { collection: string; id: string; data: Record<string, unknown> }>();
 const key = (c: string, id: string) => `${c}\u0000${id}`;
+let requests = 0;
+let failOnId: string | null = null;
 function query() {
   const eqs: [string, unknown][] = [];
+  let ids: string[] | null = null;
   let range: [number, number] | null = null;
   const run = () => {
     let out = [...rows.values()].filter((r) => eqs.every(([f, v]) => (r as Record<string, unknown>)[f] === v)).sort((a, b) => a.id.localeCompare(b.id));
+    if (ids) out = out.filter((r) => ids!.includes(r.id)).reverse(); // the database promises no order here
     out = range ? out.slice(range[0], range[1] + 1) : out;
     return out.slice(0, 1000);
   };
   const q = {
     eq: (f: string, v: unknown) => (eqs.push([f, v]), q),
+    in: (_f: string, v: string[]) => ((ids = v), q),
     order: () => q,
     range: (a: number, b: number) => ((range = [a, b]), q),
     maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
-    then: (res: (v: { data: unknown; error: null }) => unknown) => Promise.resolve({ data: run(), error: null }).then(res),
+    then: (res: (v: { data: unknown; error: { message: string } | null }) => unknown) => {
+      requests++;
+      const failed = failOnId !== null && ids?.includes(failOnId);
+      return Promise.resolve(failed ? { data: null, error: { message: "database busy" } } : { data: run(), error: null }).then(res);
+    },
   };
   return q;
 }
@@ -65,6 +74,33 @@ describe("Supabase adapter", () => {
       const ids = (await db.collection(name).get()).docs.map((d: { id: string }) => d.id);
       expect(ids).toEqual(Array.from({ length: n }, (_, i) => String(i).padStart(5, "0")));
     }
+  });
+
+  it("getAll reads in batches and answers in the order asked, with duplicates and missing documents", async () => {
+    for (let i = 0; i < 250; i++) rows.set(key("seats", `s${i}`), { collection: "seats", id: `s${i}`, data: { i } });
+    rows.set(key("runs", "s1"), { collection: "runs", id: "s1", data: { i: "run" } });
+    const refs = [
+      ...Array.from({ length: 250 }, (_, i) => db.collection("seats").doc(`s${249 - i}`)),
+      db.collection("runs").doc("s1"),
+      db.collection("seats").doc("not-there"),
+      db.collection("seats").doc("s7"),
+    ];
+    requests = 0;
+    const snaps = await db.getAll(...refs);
+    expect(requests).toBe(4); // 251 seats in three, one run
+    expect(snaps.slice(0, 250).map((s) => s.data()!.i)).toEqual(Array.from({ length: 250 }, (_, i) => 249 - i));
+    expect(snaps[250]!.data()).toEqual({ i: "run" });
+    expect(snaps[251]!.exists).toBe(false);
+    expect(snaps[251]!.data()).toBeUndefined();
+    expect(snaps[252]!.data()).toEqual({ i: 7 });
+    expect(snaps.map((s) => s.id)).toEqual(refs.map((r) => r.id));
+  });
+
+  it("getAll fails as a whole when one batch fails, never reporting its documents as missing", async () => {
+    failOnId = "s180";
+    const refs = Array.from({ length: 250 }, (_, i) => db.collection("seats").doc(`s${i}`));
+    await expect(db.getAll(...refs)).rejects.toThrow("database busy");
+    failOnId = null;
   });
 
   it("create() fails when the document exists", async () => {

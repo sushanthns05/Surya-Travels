@@ -402,6 +402,38 @@ function serialized<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Ids asked for in one request: keeps the address short and well under the 1,000-row limit. */
+const IDS_PER_READ = 100;
+
+/**
+ * Reads many documents with one request per 100 ids instead of one each (a busy search needs hundreds). Results come
+ * back in the order of `refs`; a document that is not there gives a snapshot with exists === false. If any request
+ * fails, all of it fails: a missing seat record means "nothing sold yet", so an error must never look like one.
+ */
+async function readMany(refs: SbDocRef[]): Promise<SbDocSnapshot[]> {
+  const wanted = new Map<string, Set<string>>();
+  for (const r of refs) {
+    const ids = wanted.get(r.collectionPath) ?? new Set<string>();
+    ids.add(r.id);
+    wanted.set(r.collectionPath, ids);
+  }
+  const found = new Map<string, Dict>();
+  const reads: Promise<void>[] = [];
+  for (const [collectionPath, set] of wanted) {
+    const ids = [...set];
+    for (let i = 0; i < ids.length; i += IDS_PER_READ) {
+      const read = async (chunk: string[]) => {
+        const { data, error } = await client().from(TABLE).select("id,data").eq("collection", collectionPath).in("id", chunk);
+        if (error || !data) throw new Error(`[supabase] getAll ${collectionPath}: ${error?.message ?? "no answer"}`);
+        for (const row of data as Array<{ id: string; data: Dict }>) found.set(`${collectionPath}/${row.id}`, row.data);
+      };
+      reads.push(read(ids.slice(i, i + IDS_PER_READ)));
+    }
+  }
+  await Promise.all(reads);
+  return refs.map((r) => new SbDocSnapshot(r.id, r, found.get(r.path) ?? null));
+}
+
 /** Minimal Firestore-compatible wrapper backed by Supabase Postgres (`public.app_documents`). */
 export function createSupabaseFirestore(): Firestore {
   const adapter = {
@@ -414,7 +446,7 @@ export function createSupabaseFirestore(): Firestore {
     batch: () => new SbWriteBatch(),
     getAll: async (...refs: SbDocRef[]) => {
       if (refs.length === 0) return [];
-      return Promise.all(refs.map((r) => r.get()));
+      return readMany(refs);
     },
     runTransaction: <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => serialized(() => runTx(fn)),
     settings: () => undefined,
