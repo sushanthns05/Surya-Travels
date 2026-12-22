@@ -200,16 +200,24 @@ function DemoCatalog() {
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async () => {
-    if (prompt('This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and launch coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; the stop times, fares and last day of service of timetable trains that no admin has edited are brought up to date.\n\nTickets on trains that no longer run on their journey date (after a timetable change) are cancelled with a full refund and the passengers are emailed.\n\nType LOAD_TIMETABLE to continue.') !== "LOAD_TIMETABLE") return;
+    setBusy(true);
+    const real = await adminApi<{ from: number | null; tickets: number }>("getRealTimetable").catch(() => null);
+    setBusy(false);
+    const change =
+      real && real.from === null
+        ? `New timings start now: every train leaving from this moment runs on real track distances. ${real.tickets} booked ticket${real.tickets === 1 ? "" : "s"} will move to the new times (same coach, berth and fare), and those passengers get a notice and their updated e-ticket by email.\n\n`
+        : "";
+    if (prompt(change + 'This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and launch coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; the stop times, fares and last day of service of timetable trains that no admin has edited are brought up to date.\n\nTickets on trains that no longer run on their journey date (after a timetable change) are cancelled with a full refund and the passengers are emailed.\n\nType LOAD_TIMETABLE to continue.') !== "LOAD_TIMETABLE") return;
     setBusy(true); setMsg(null);
     try {
-      const r = await adminApi<{ inserted: Record<string, number>; withdrawn?: { cancelled: number; refundedPaise: number; failed: string[] } }>("seedDemoCatalog", { confirm: "LOAD_TIMETABLE" });
+      const r = await adminApi<{ inserted: Record<string, number>; withdrawn?: { cancelled: number; refundedPaise: number; failed: string[] }; retimed?: { moved: number; emailed: number } }>("seedDemoCatalog", { confirm: "LOAD_TIMETABLE" });
       const w = r.withdrawn;
       setMsg({
         kind: w?.failed.length ? "error" : "success",
         text:
           `Done: ${Object.entries(r.inserted).map(([k, v]) => `${v} ${k}`).join(", ")}.` +
           (w ? ` Tickets on withdrawn trains: ${w.cancelled} cancelled with a full refund of ₹${(w.refundedPaise / 100).toLocaleString("en-IN")} in all.` : "") +
+          (r.retimed?.moved ? ` ${r.retimed.moved} tickets moved to the new timings, ${r.retimed.emailed} updated e-tickets emailed.` : "") +
           (w?.failed.length ? ` Could not cancel: ${w.failed.join("; ")}` : ""),
       });
     } catch (e) { setMsg({ kind: "error", text: errorMessage(e) }); } finally { setBusy(false); }

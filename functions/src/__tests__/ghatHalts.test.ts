@@ -9,8 +9,8 @@ describe("Halts on the two lines down the Shiradi ghat", () => {
     for (const [a, b] of [["SKLR", "MAJN"], ["HAS", "UD"]] as const) expect(haltsBetween(a, b).map((h) => h.code)).not.toContain("DNGL");
   });
 
-  it("the Subrahmanya Road line keeps Donigal and Kodimbala", () => {
-    expect(haltsBetween("SKLR", "SBHR").map((h) => h.code)).toEqual(["DNGL"]);
+  it("the Subrahmanya Road line has Donigal and Kodimbala, and its real ghat stations", () => {
+    expect(haltsBetween("SKLR", "SBHR").map((h) => h.code)).toEqual(["DNGL", "YDK", "SVGL"]);
     expect(haltsBetween("SBHR", "PUT").map((h) => h.code)).toEqual(["KDBL"]);
   });
 });

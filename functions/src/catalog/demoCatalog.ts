@@ -4,6 +4,9 @@
  */
 import { NETWORK_CORRIDORS, TRUNK_CORRIDORS } from "./networkCorridors";
 import { buildCityLinks, LINK_CC_BASE } from "./cityLinks";
+import { classConfig } from "./fareRates";
+import LOCAL_LINES from "./localLines.json";
+import PASSING_HALTS from "./passingHalts.json";
 import BUS_ROADS from "./busRoads.json";
 import BUS_ROAD_MARKS from "./busRoadMarks.json";
 import {
@@ -23,21 +26,12 @@ import {
   type BusSeatType,
   type Train,
   type TrainClass,
-  type TrainClassConfig,
   type TrainStop,
 } from "../shared";
 
+export { SURYA_FARE_FACTOR } from "./fareRates";
+
 type StopSpec = [code: string, distanceKm: number, minutesFromStart: number];
-
-/** Conventional (normal-train) fare levels per class; Surya charges SURYA_FARE_FACTOR of these. */
-const CLASS_RATE_PER_KM: Record<TrainClass, number> = { "1A": 4.2, "2A": 2.5, "3A": 1.8, "3E": 1.6, SL: 0.65, CC: 1.5, EC: 3.0, "2S": 0.4 };
-const CLASS_CAPACITY: Record<TrainClass, number> = { "1A": 18, "2A": 92, "3A": 256, "3E": 160, SL: 432, CC: 390, EC: 112, "2S": 600 };
-const CLASS_MIN_FARE: Record<TrainClass, number> = { "1A": 1200, "2A": 700, "3A": 500, "3E": 450, SL: 150, CC: 350, EC: 700, "2S": 70 };
-
-const round5 = (n: number) => Math.round(n / 5) * 5;
-
-/** Surya fares are 20% cheaper than a normal train's for the same class and distance. */
-export const SURYA_FARE_FACTOR = 0.8;
 
 /**
  * Surya trains run on Surya's own fast track: they take 75% of a conventional train's running time
@@ -76,15 +70,6 @@ function buildStops(start: string, specs: StopSpec[]): TrainStop[] {
 function reverseSpecs(specs: StopSpec[]): StopSpec[] {
   const [, D, T] = specs[specs.length - 1];
   return [...specs].reverse().map(([c, d, m]) => [c, D - d, T - m] as StopSpec);
-}
-
-function classConfig(classes: TrainClass[], distanceKm: number): Partial<Record<TrainClass, TrainClassConfig>> {
-  const out: Partial<Record<TrainClass, TrainClassConfig>> = {};
-  for (const c of classes) {
-    const conventional = Math.max(CLASS_MIN_FARE[c], CLASS_RATE_PER_KM[c] * distanceKm);
-    out[c] = { fareRupees: round5(conventional * SURYA_FARE_FACTOR), capacity: CLASS_CAPACITY[c] };
-  }
-  return out;
 }
 
 /** One train pair on a corridor: [name, return-direction name, type, start, return start, classes, pace]. */
@@ -550,7 +535,7 @@ const NS_SUPERFAST_KM: [string, number][] = [
 ];
 const reverseKm = (stops: [string, number][]): [string, number][] => {
   const total = stops[stops.length - 1]![1];
-  return [...stops].reverse().map(([c, k]) => [c, total - k]);
+  return [...stops].reverse().map(([c, k]) => [c, Math.round((total - k) * 10) / 10]);
 };
 
 export const FEATURED_TRAINS: FeaturedSpec[] = [
@@ -734,6 +719,15 @@ export function haltsBetween(a: string, b: string): { code: string; fraction: nu
   const key = `${a}>${b}`;
   let out = haltsCache.get(key);
   if (out) return out;
+  // Worked out along the real track for every stretch of today's trains.
+  const [x, y] = a < b ? [a, b] : [b, a];
+  const mapped = (PASSING_HALTS as unknown as Record<string, [string, number][]>)[`${x}>${y}`];
+  if (mapped) {
+    out = mapped.map(([code, f]) => ({ code, fraction: a < b ? f : Math.round((1 - f) * 1e4) / 1e4 }));
+    if (a > b) out.reverse();
+    haltsCache.set(key, out);
+    return out;
+  }
   const found = new Map<string, number>();
   // A train going straight from the plateau to the coast runs the Mangaluru line, with its own halts (the Local
   // line, with Donigal, Kodimbala and Farangipete, goes by Subrahmanya Road).
@@ -784,6 +778,50 @@ const paced = (specs: StopSpec[], pace: number): StopSpec[] => {
   });
 };
 
+/** Minutes a Surya Local takes from one stop to the next: line speed for a short hop, about 75 km/h on longer ones. */
+const localRunMin = (a: string, b: string, km: number) => Math.max(Math.ceil(timetableRunMs(km, isGhatSection(a, b)) / 60_000) + 5, Math.ceil((km / 75) * 60));
+
+/**
+ * Surya Local trains on the lines with substations at real railway stations (localLines.json, from
+ * scripts/pick-substations.mjs; distances along the track): one each way a day, numbers 60001 up.
+ */
+function buildSubstationLocals(serviceStartDate: string | null): Train[] {
+  const names = new Map<string, number>();
+  return (LOCAL_LINES as unknown as [string, number][][]).flatMap((line, n) => {
+    const [a, b] = [line[0]![0], line[line.length - 1]![0]].map((c) => getStation(c)?.city ?? c);
+    const title = a === b ? `Surya ${a} Local` : `Surya ${a}–${b} Local`;
+    const nth = (names.get(title) ?? 0) + 1;
+    names.set(title, nth);
+    return ([0, 1] as const).map((dir) => {
+      const way = dir === 0 ? line : reverseKm(line);
+      const start = minutesToTime((dir === 0 ? 6 * 60 : 15 * 60 + 30) + (n % 8) * 15);
+      let t = 0;
+      const specs = way.map(([code, km], i): StopSpec => {
+        // A stop's minutes are to its departure; the last one's to its arrival.
+        if (i > 0) t += localRunMin(way[i - 1]![0], code, km - way[i - 1]![1]) + (i === way.length - 1 ? 0 : haltMinutes(code));
+        return [code, Math.round(km), t];
+      });
+      const stops = buildStops(start, specs);
+      const number = String(60000 + n * 2 + 1 + dir);
+      return {
+        id: `st-${number}`,
+        number,
+        name: nth === 1 ? title : `${title} ${nth}`,
+        type: "Local",
+        stops,
+        stationCodes: stops.map((x) => x.code),
+        runningDays: DAILY,
+        classes: classConfig(["2S"], stops[stops.length - 1]!.distanceKm),
+        active: true,
+        isDemo: false,
+        provider: "surya",
+        routeId: `st-route-local-${n + 1}`,
+        serviceStartDate,
+      };
+    });
+  });
+}
+
 /** Demo train numbers: 9CC01, 9CC03… outbound and 9CC02, 9CC04… on the return. */
 export function buildDemoTrains(serviceStartDate: string | null = null): Train[] {
   const trains: Train[] = [];
@@ -812,6 +850,7 @@ export function buildDemoTrains(serviceStartDate: string | null = null): Train[]
     });
   }
   for (const f of FEATURED_TRAINS) trains.push(buildFeaturedTrain(f));
+  trains.push(...buildSubstationLocals(serviceStartDate));
   // The leaner timetable: trains left out run until the day before the change; new trains start on it.
   const keep = keptFromChange(trains);
   for (const t of trains) if (!keep.has(t.id)) t.serviceEndDate = LAST_DAY_BEFORE_CHANGE;

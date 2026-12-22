@@ -1,3 +1,5 @@
+import { SUBSTATION_ROWS, SUBSTATION_STATES } from "./substations";
+
 /**
  * Indian railway stations available in Surya Travels search.
  *
@@ -65,6 +67,8 @@ const HALT_ROWS: HaltRow[] = [
   ["SNGM", "Shantigrama", "Hassan", ["CNPT", "HAS", 0.5]],
 ];
 const HALTS: Station[] = HALT_ROWS.map(([code, name, city, between]) => ({ code, name: `${name} Halt`, city, state: "Karnataka", halt: true, between }));
+/** Substations at real railway stations across the network (scripts/pick-substations.mjs). */
+const SUBSTATIONS: Station[] = SUBSTATION_ROWS.map(([code, name, state, lat, lng]) => ({ code, name: `${name} Halt`, city: name, state: SUBSTATION_STATES[state]!, lat, lng, halt: true }));
 
 export const STATIONS: Station[] = [
   ...S("Karnataka", [
@@ -254,6 +258,7 @@ export const STATIONS: Station[] = [
   ...S("Sikkim", [["RNPR", "Rangpo", "Rangpo"]]),
   ...S("Puducherry", [["PDY", "Puducherry", "Puducherry"]]),
   ...HALTS,
+  ...SUBSTATIONS,
 ];
 
 const BUILT_IN = new Set(STATIONS.map((s) => s.code));

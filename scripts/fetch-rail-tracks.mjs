@@ -142,6 +142,14 @@ for (const c of codes) {
   const g = getStationCoords(c);
   if (!g) continue;
   const own = [g.lat, g.lng];
+  const mapped = getStation(c)?.halt && getStation(c)?.lat !== undefined ? linesNear(own, 0.4)[0] : null;
+  if (mapped) {
+    // A substation taken from this map (scripts/pick-substations.mjs): exactly there.
+    const w = ways.get(mapped[0]);
+    const [a, b] = [pos.get(w.nodes[mapped[1] - 1]), pos.get(w.nodes[mapped[1]])];
+    place.set(c, { at: [a[0] + (b[0] - a[0]) * mapped[2], a[1] + (b[1] - a[1]) * mapped[2]], rail: true, halt: true });
+    continue;
+  }
   const halt = Boolean(getStation(c)?.halt);
   const n = norm(getStation(c)?.name ?? "");
   const close = stationNodes.map((s) => ({ s, d: dist(own, s.at) })).filter((x) => x.d < (halt ? 25 : 20)).sort((x, y) => x.d - y.d);
@@ -529,6 +537,7 @@ async function mangaluruLine() {
 }
 const result = {};
 const odd = [];
+const ownPairs = new Set();
 let ownCount = 0;
 let traced = 0;
 for (const [k, span] of pairs) {
@@ -545,6 +554,7 @@ for (const [k, span] of pairs) {
     if (!up || !on) continue;
     const path = [...up.map(use), ghat, ...on.map(use)];
     result[k] = a === inland ? path : path.reverse().map((x) => -x);
+    ownPairs.add(k);
     ownCount++;
     continue;
   }
@@ -559,6 +569,7 @@ for (const [k, span] of pairs) {
   }
   if (process.env.PARTIAL === "1") continue;
   result[k] = [await ownLine(k, [pa.at, pb.at])];
+  ownPairs.add(k);
   ownCount++;
 }
 const file = {
@@ -566,8 +577,13 @@ const file = {
   // On each line: [what, share of the line where it starts, share where it ends]. L level crossing, B bridge, U tunnel.
   marks: lines.map((l) => l.spans.filter(([w, x, y]) => w === "L" || y - x >= (w === "U" ? 0.03 : 0.05)).map(([w, x, y]) => [w, +(x / l.km).toFixed(4), +(y / l.km).toFixed(4)])),
   pairs: result,
+  // Stretches on Surya's own line, where there is no railway.
+  own: Object.keys(result).filter((k) => ownPairs.has(k)),
   stations: Object.fromEntries([...place].filter(([, p]) => p.rail || p.known || !p.halt).map(([c, p]) => [c, p.at.map((x) => +x.toFixed(5))])),
 };
 writeFileSync(OUT, `${JSON.stringify(file)}\n`);
+// The length of every stretch along its track (km): the timetable's distances and running times come from these.
+const kmOf = (k) => Math.max(1, Math.round(result[k].reduce((n, x) => n + lines[Math.abs(x) - 1].km, 0) * 10) / 10);
+writeFileSync(new URL("railKm.json", OUT), `{\n${Object.keys(result).sort().map((k) => `  ${JSON.stringify(k)}: ${kmOf(k)}`).join(",\n")}\n}\n`);
 console.log(`${pairs.size} stretches: ${traced} on real railway, ${ownCount} on Surya's own lines; ${lines.length} lines, ${(JSON.stringify(file).length / 1e6).toFixed(2)} MB`);
 console.log(`length far from the timetable's (${odd.length}): ${odd.slice(0, 40).join(", ")}`);

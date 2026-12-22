@@ -1,5 +1,5 @@
 import type { Train, TrainStop } from "./types";
-import { addDays, minutesToTime, timeToMinutes } from "./time";
+import { addDays, istToEpoch, minutesToTime, timeToMinutes } from "./time";
 import { isGhatSection, timetableRunMs } from "./tracking";
 
 /**
@@ -74,10 +74,27 @@ export function retimedStops(train: Pick<Train, "number" | "stops">): TrainStop[
 }
 
 /**
+ * The timetable on real track distances: every run that leaves its first station at or after `from` keeps it, and
+ * runs already on their way finish on the timetable they started with. Set on the server (catalog/realTimetable.ts);
+ * `train` gives a train's stops and fares on it, or null for a train that keeps its own (edited by an admin).
+ */
+export interface RealTimetable {
+  from: number;
+  train: <T extends Train>(t: T) => T | null;
+}
+let real: RealTimetable | null = null;
+export const setRealTimetable = (r: RealTimetable | null): void => {
+  real = r;
+};
+const onReal = (t: Pick<Train, "stops">, startDate: string) => !!real && istToEpoch(startDate, t.stops[0]?.departure ?? "00:00", 0) >= real.from;
+
+/**
  * The train as it runs on the trip starting `startDate`. `retimeFrom` is the first start date on the faster
  * timetable (null while the faster timetable is switched off).
  */
 export function trainOn<T extends Train>(train: T, startDate: string, retimeFrom: string | null): T {
+  const now = onReal(train, startDate) ? real!.train(train) : null;
+  if (now) return now;
   if (!retimeFrom || startDate < retimeFrom || !isRetimedType(train)) return train;
   return { ...train, stops: retimedStops(train) };
 }
@@ -87,6 +104,9 @@ export function trainOn<T extends Train>(train: T, startDate: string, retimeFrom
  * The trip is on the faster timetable when, on that timetable, it starts on or after `retimeFrom`.
  */
 export function trainForJourney<T extends Train>(train: T, boardCode: string, journeyDate: string, retimeFrom: string | null): T {
+  const next = real?.train(train);
+  const at = next?.stops.find((s) => s.code === boardCode);
+  if (next && at && onReal(next, addDays(journeyDate, -at.dayOffset))) return next;
   if (!retimeFrom || !isRetimedType(train)) return train;
   const fast = retimedStops(train);
   const board = fast.find((s) => s.code === boardCode);

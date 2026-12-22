@@ -7,7 +7,7 @@ process.env.DISABLE_RATE_LIMIT = "true";
 process.env.SEARCH_CACHE_MS = "0"; // tests check availability right after changing it
 process.env.PAYMENT_MODE = "demo";
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "../lib/firebase";
 import { isValidPnr, suryaPnr } from "../lib/ids";
 import { catalogChanged } from "../lib/catalogCache";
@@ -618,10 +618,22 @@ describe("Blocked berths and counter bookings", () => {
 });
 
 describe("Loading the timetable again", () => {
+  // Loading it also starts the timetable on real distances (realTimetable.integration.test.ts); the tests below are
+  // about the timetable before that.
+  let edited: { restore: () => Promise<unknown> } | null = null;
+  afterAll(async () => {
+    await edited?.restore(); // the other test files use this train too
+    const { setRealFromCache } = await import("../lib/timetable");
+    const { invalidateCaches } = await import("../lib/catalogCache");
+    await db().collection("appSettings").doc("timetable").delete();
+    setRealFromCache(null);
+    invalidateCaches();
+  });
   it("refreshes untouched trains and replaces placeholder content without failing", async () => {
     const trains = await db().collection("trains").where("provider", "==", "surya").limit(3).get();
     const [a, b] = trains.docs;
     await a.ref.update({ stops: a.data().stops.slice(0, 2) }); // stale timetable
+    edited = { restore: () => b.ref.set(b.data()) };
     await b.ref.update({ stops: b.data().stops.slice(0, 2), updatedBy: "admin-1" }); // edited by an admin: kept
     await db().collection("appSettings").doc("public").set({ contact: { email: "To be configured by admin", phone: "" }, policies: { terms: "These terms are a placeholder" } }, { merge: true });
     await db().collection("faqs").doc("default-6").set({ answer: "Payments are in test mode" }, { merge: true });

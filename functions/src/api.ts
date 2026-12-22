@@ -408,6 +408,8 @@ export const adminOps: OpMap = {
   upsertAnnouncement: op({ schema: S.announcementSchema, access: OPS, handler: (ctx, i) => admin.upsertAnnouncement(ctx, i) }),
   upsertFaq: op({ schema: S.faqSchema, access: OPS, handler: (ctx, i) => admin.upsertFaq(ctx, i) }),
   updatePublicSettings: op({ schema: S.publicSettingsSchema, access: OPS, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "public", i) }),
+  /** Since when the timetable on real track distances has applied, or how many tickets would move if it started now. */
+  getRealTimetable: op({ schema: z.object({}).optional(), access: OPS, handler: (ctx) => import("./trains/realTimetableSwitch").then((m) => m.realTimetableStatus(ctx.now)) }),
   getExpressRetime: op({ schema: z.object({}).optional(), access: OPS, handler: (ctx) => import("./trains/retime").then((m) => m.getExpressRetime(ctx.now)) }),
   setExpressRetime: op({
     schema: z.object({ enabled: z.boolean(), emailPassengers: z.boolean().default(false) }),
@@ -559,10 +561,12 @@ export const adminOps: OpMap = {
     handler: async (ctx) => {
       if (process.env.ALLOW_DEMO_SEED === "false") fail("failed-precondition", "Loading the timetable is turned off on this server (ALLOW_DEMO_SEED=false). Remove that setting or set it to true, then try again.");
       const counts = await changes(["trains", "buses"], seedDemoCatalog(db()));
+      // From now on runs keep the timetable on real distances; tickets on them move to its times.
+      const retimed = await import("./trains/realTimetableSwitch").then((m) => m.startRealTimetable(ctx));
       // Tickets on trains that no longer run on their date (a timetable change): cancelled with a full refund.
       const withdrawn = await cancelBookingsOnEndedTrains(ctx);
-      await writeAuditAsync(ctx, { action: "demo.seed", entityType: "catalog", entityId: "demo", after: { ...counts, ticketsCancelled: withdrawn.cancelled } });
-      return { inserted: counts, withdrawn };
+      await writeAuditAsync(ctx, { action: "demo.seed", entityType: "catalog", entityId: "demo", after: { ...counts, ticketsCancelled: withdrawn.cancelled, ticketsRetimed: retimed.moved } });
+      return { inserted: counts, withdrawn, retimed };
     },
   }),
 };

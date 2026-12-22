@@ -7,7 +7,7 @@
  * cancel a run or change a section's tracks. Building it takes several seconds of CPU for the whole network, so
  * it runs in a worker thread (planWorker.ts): the server keeps answering requests while it works.
  */
-import { getRetimeFrom } from "../lib/timetable";
+import { getRealFrom, getRetimeFrom } from "../lib/timetable";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -109,7 +109,7 @@ async function buildPlan(now: number, centre?: string): Promise<LinePlan> {
   }
 
   const retimeFrom = await getRetimeFrom();
-  const result = await computeOffThread({ trains, from, to, delays, cancelled, overrides, retimeFrom });
+  const result = await computeOffThread({ trains, from, to, delays, cancelled, overrides, retimeFrom, realFrom: getRealFrom() });
   return { ...result, builtAt: Date.now(), from, to };
 }
 

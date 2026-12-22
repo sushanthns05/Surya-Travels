@@ -181,11 +181,11 @@ export const MAX_TRAIN_SPEED_KMH = 190;
  */
 const GHATS: { name: string; top: string[]; foot: string[]; inside: string[]; km: number }[] = [
   // Shiradi ghat: Sakleshpur down to Subrahmanya Road, towards the coast.
-  { name: "Shiradi ghat", top: ["SKLR", "HAS", "MYS"], foot: ["SBHR", "KDBL", "PUT", "MAJN", "MAQ", "UD", "GNDY"], inside: ["DNGL", "SRGH"], km: 55 },
+  { name: "Shiradi ghat", top: ["SKLR", "HAS", "MYS"], foot: ["SBHR", "KDBL", "PUT", "MAJN", "MAQ", "UD", "GNDY"], inside: ["DNGL", "SRGH", "YDK", "SVGL"], km: 55 },
   // Bhor ghat: Lonavala down to Karjat, towards Mumbai.
   { name: "Bhor ghat", top: ["LNL", "PUNE", "SVJR"], foot: ["KJT", "KYN"], inside: [], km: 28 },
   // Nilgiri ghat: Udhagamandalam down to Mettupalayam.
-  { name: "Nilgiri ghat", top: ["UAM"], foot: ["MTP", "CBE", "ED", "CLT", "CAN"], inside: [], km: 46 },
+  { name: "Nilgiri ghat", top: ["UAM"], foot: ["MTP", "CBE", "ED", "CLT", "CAN"], inside: ["RNMD"], km: 46 },
 ];
 
 /**

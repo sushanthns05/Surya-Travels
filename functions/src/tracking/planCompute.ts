@@ -3,6 +3,7 @@
  * running line control over them. Pure (no database), so it can run in a worker thread and keep the server
  * free to answer requests while it works — see planWorker.ts and lineControl.ts.
  */
+import { useRealTimetable } from "../catalog/realTimetable";
 import {
   addDays,
   autoTracks,
@@ -41,6 +42,8 @@ export interface PlanInput {
   cancelled: string[];
   /** First start date on the faster Express timetable, or null while it is off. */
   retimeFrom?: string | null;
+  /** When the timetable on real track distances started, or null before that. */
+  realFrom?: number | null;
   /** Section key → tracks set by an admin. */
   overrides: [string, Tracks][];
 }
@@ -48,6 +51,8 @@ export interface PlanInput {
 export type PlanOutput = LinePlanResult & { sections: Map<string, SectionInfo> };
 
 export function computePlan(input: PlanInput): PlanOutput {
+  // The worker thread has its own copy of this setting.
+  if (input.realFrom !== undefined) useRealTimetable(input.realFrom);
   const { trains, from, to } = input;
   const delays = new Map(input.delays);
   const cancelled = new Set(input.cancelled);

@@ -91,6 +91,7 @@ describe("demo train catalogue", () => {
   it("offers at least 5 trains on every corridor (10 on busy ones), both directions", () => {
     const pairs = new Map<string, number>();
     for (const t of trains) {
+      if (t.routeId?.startsWith("st-route-local-")) continue; // one Local each way a day on the substation lines
       const k = `${t.stops[0].code}-${t.stops[t.stops.length - 1].code}`;
       pairs.set(k, (pairs.get(k) ?? 0) + 1);
     }
@@ -183,7 +184,7 @@ describe("Surya catalogue and layouts", () => {
       // Trains added in the 22 Dec 2026 timetable change start on that date.
       const added = t.number.startsWith("96") || t.routeId === "st-route-train-kengeri-karwar";
       expect(t.serviceStartDate).toBe(t.featured ? null : added ? "2026-12-22" : "2026-12-20");
-      expect(t.number).toMatch(t.featured ? /^\d{6}$/ : /^[789]\d{4}$/);
+      expect(t.number).toMatch(t.featured ? /^\d{6}$/ : /^[6789]\d{4}$/);
       expect(t.stops[0].departure).not.toBeNull();
       expect(t.stops[t.stops.length - 1].arrival).not.toBeNull();
       for (let i = 1; i < t.stops.length; i++) expect(t.stops[i].distanceKm).toBeGreaterThan(t.stops[i - 1].distanceKm);

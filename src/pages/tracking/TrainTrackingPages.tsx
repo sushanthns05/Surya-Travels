@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
 import { formatLeft, useNow } from "@/components/booking/TatkalCountdown";
-import { gateShut, ghatRangeKm, isGhatSection, pointOnSection, railSignals, roadCum, sectionMotionWithStop, type SectionPhase, signalAspect, trackLengthAt, trackPointAt } from "@shared";
+import { gateShut, getStation, ghatRangeKm, isGhatSection, pointOnSection, railSignals, roadCum, sectionMotionWithStop, type SectionPhase, signalAspect, trackLengthAt, trackPointAt } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker, type MapRoadMark, type MapTrain } from "@/components/tracking/TrackingMap";
+import { drawnHead, type MapStation } from "@/components/tracking/station3d";
 import { DayStrip } from "@/components/tracking/DayStrip";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicUrl } from "@/native/platform";
@@ -136,7 +137,8 @@ function useTrackside(status: TrainLiveStatus | null, track: Track | null, live:
     };
     const stationKm = track.anchors.map((a) => a[0]);
     return {
-      signals: railSignals(stationKm).map((s) => ({ ...s, ...at(s.km) })),
+      // Placed by where the train's front is drawn, so the first signal stands past the end of the platform.
+      signals: railSignals(stationKm).map((s) => ({ ...s, ...at(drawnHead(s.km)) })),
       stationKm,
       at,
       things: (marks ?? []).map(([km, kind, to]) => ({ km, to, kind, ...at((km + to) / 2) })),
@@ -535,6 +537,18 @@ export function TrainTrackingDetailPage() {
     return list;
   }, [status, livePos]);
 
+  // Stations as they stand along the track, for the close-up view.
+  const stations = useMemo<MapStation[]>(() => {
+    if (!status || !track) return [];
+    const place = (km: number) => trackLengthAt(track.anchors, track.cum, km);
+    return status.stops.flatMap((s, i) => {
+      const end = i === 0 || i === status.stops.length - 1;
+      const times = [s.scheduledArrival !== null && !(i === 0) ? `Arrives ${formatTimeIST(s.scheduledArrival)}` : "", s.scheduledDeparture !== null && i < status.stops.length - 1 ? `Departs ${formatTimeIST(s.scheduledDeparture)}` : ""].filter(Boolean).join(" · ");
+      const own: MapStation = { id: s.code, name: s.name, code: s.code, at: place(s.distanceKm), size: getStation(s.code)?.halt ? "HALT" : end || (s.haltMinutes ?? 0) >= 5 ? "MAIN" : "STOP", times };
+      return [own, ...(s.passThrough ?? []).map((h): MapStation => ({ id: `halt-${h.code}`, name: h.name, code: h.code, at: place(h.distanceKm), size: "HALT", times: `Runs through at ${formatTimeIST(h.scheduledPass)}` }))];
+    });
+  }, [status, track]);
+
   const routeSummary = useMemo(() => {
     if (!status || status.stops.length === 0) return null;
     const stops = status.stops;
@@ -694,6 +708,7 @@ export function TrainTrackingDetailPage() {
           roadMarks={trackside.marks}
           trackSpans={trackside.spans}
           train={trackside.train}
+          stations={stations}
           dataMode={status.dataMode === "LIVE" ? "LIVE" : undefined}
           focusPoint={livePos ? [livePos.lat, livePos.lng] : null}
           estimatedLabel={
@@ -1087,12 +1102,11 @@ function PassThroughRow({ halt, passed }: { halt: NonNullable<TrainStationStatus
         <span className={`size-2 shrink-0 rotate-45 border-[1.5px] bg-white ${passed ? "border-emerald-500" : "border-slate-300"}`} />
         <span className={`w-0.5 flex-1 ${rail}`} />
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-2 pb-1.5 pl-4">
-        <p className={`truncate text-xs ${passed ? "text-slate-400" : "text-slate-600"}`}>{halt.name}</p>
-        <span className="shrink-0 text-[10px] text-slate-400">{halt.distanceKm} km</span>
-        <span className="ml-auto shrink-0 rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-500">
-          {passed ? "Passed, no stop" : "No stop"}
-        </span>
+      <div className="min-w-0 flex-1 pb-1.5 pl-4">
+        <p className={`truncate text-xs leading-4 ${passed ? "text-slate-400" : "text-slate-600"}`}>{halt.name}</p>
+        <p className="truncate text-[10px] leading-3 text-slate-400">
+          {halt.distanceKm} km · {passed ? "passed, no stop" : "no stop"}
+        </p>
       </div>
       <HaltTime className="w-[70px] pl-1 pt-1 text-right" scheduled={halt.scheduledLeave ?? halt.scheduledPass} actual={passed ? (halt.expectedLeave ?? halt.expectedPass) : null} />
     </div>
@@ -1126,20 +1140,35 @@ function LiveStretch({
   const f = km !== null ? Math.min(1, Math.max(0, (km - from.distanceKm) / span)) : 0;
   const remaining = Math.round((1 - f) * span * 10) / 10;
   const eta = next.expectedArrival ?? next.scheduledArrival;
-  const H = Math.max(120, 70 + halts.length * 36);
-  const PAD = 14;
-  const y = (x: number) => PAD + x * (H - 2 * PAD);
   const fracOf = (h: (typeof halts)[number]) => Math.min(1, Math.max(0, (h.distanceKm - from.distanceKm) / span));
   const stopF = lineStop ? Math.min(1, Math.max(0, lineStop.sectionKm / span)) : 0;
   const stopPassed = lineStop !== null && !stoppedNow && f >= stopF;
-  // When a halt sits right next to the train, its label moves to the far side so the two don't overlap.
-  const nearest = halts.map((h) => y(fracOf(h)) - y(f)).filter((d) => Math.abs(d) < 22).sort((p, q) => Math.abs(p) - Math.abs(q))[0];
-  const labelTop = nearest === undefined ? y(f) : nearest >= 0 ? Math.max(8, y(f) + nearest - 22) : Math.min(H - 8, y(f) + nearest + 22);
+  // A halt whose loop the train waits in is shown as the wait.
+  const shown = halts.filter((h) => !(lineStop?.where === "LOOP" && lineStop.code === h.code));
+  // Rows sit at their distance along the line, moved apart where two would touch; the train moves between them.
+  const GAP = 2 * 25;
+  const PAD = 14;
+  const at = [...shown.map(fracOf), ...(lineStop ? [stopF] : [])].sort((p, q) => p - q);
+  const H = Math.max(120, 2 * (PAD + 26) + (at.length - 1) * GAP + (at.length ? 20 : 0));
+  const rowY = at.map((x) => PAD + x * (H - 2 * PAD));
+  rowY.forEach((v, i) => (rowY[i] = Math.max(v, i ? rowY[i - 1]! + GAP : PAD + 26)));
+  for (let i = rowY.length - 1; i >= 0; i--) rowY[i] = Math.min(rowY[i]!, i === rowY.length - 1 ? H - PAD - 26 : rowY[i + 1]! - GAP);
+  const marks: [number, number][] = [[0, PAD], ...at.map((x, i): [number, number] => [x, rowY[i]!]), [1, H - PAD]];
+  const y = (x: number) => {
+    const i = Math.max(1, marks.findIndex((m) => m[0] >= x));
+    const [[x0, y0], [x1, y1]] = [marks[i - 1]!, marks[i]!];
+    return x1 > x0 ? y0 + ((x - x0) / (x1 - x0)) * (y1 - y0) : y1;
+  };
+  const rowOf = (h: (typeof halts)[number]) => rowY[at.indexOf(fracOf(h))] ?? y(fracOf(h));
+  // The train's label keeps to the nearest free space between the rows, so it never covers a name or a time.
+  const CLEAR = 25;
+  const free = (v: number) => rowY.every((r) => Math.abs(r - v) >= CLEAR - 0.5);
+  const labelTop = [y(f), ...rowY.flatMap((r) => [r - CLEAR, r + CLEAR])].filter(free).sort((p, q) => Math.abs(p - y(f)) - Math.abs(q - y(f)))[0] ?? y(f);
   return (
     <div className="flex" style={{ height: H }}>
       <div className="relative w-[78px] shrink-0">
-        {halts.map((h) => (
-          <div key={h.code} className="absolute right-2 -translate-y-1/2" style={{ top: y(fracOf(h)) }}>
+        {shown.map((h) => (
+          <div key={h.code} className="absolute right-2 -translate-y-1/2" style={{ top: rowOf(h) }}>
             <HaltTime className="text-right" scheduled={h.scheduledPass} actual={fracOf(h) <= f ? h.expectedPass : null} />
           </div>
         ))}
@@ -1157,13 +1186,13 @@ function LiveStretch({
           className="absolute left-1/2 top-0 w-1 -translate-x-1/2 rounded-full bg-gradient-to-b from-emerald-400 to-amber-400 transition-[height] duration-1000 ease-linear"
           style={{ height: y(f) }}
         />
-        {halts.map((h) => {
+        {shown.map((h) => {
           const passed = fracOf(h) <= f;
           return (
             <span
               key={h.code}
               className={`absolute left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border-[1.5px] bg-white ${passed ? "border-emerald-500" : "border-slate-300"}`}
-              style={{ top: y(fracOf(h)) }}
+              style={{ top: rowOf(h) }}
             />
           );
         })}
@@ -1192,13 +1221,14 @@ function LiveStretch({
             </span>
           </div>
         )}
-        {halts.filter((h) => !(lineStop?.where === "LOOP" && lineStop.code === h.code)).map((h) => {
+        {shown.map((h) => {
           const passed = fracOf(h) <= f;
           return (
-            <div key={h.code} className="absolute inset-x-0 flex -translate-y-1/2 items-center gap-2 pl-2.5" style={{ top: y(fracOf(h)) }}>
-              <p className={`truncate text-xs ${passed ? "text-slate-400" : "text-slate-600"}`}>{h.name}</p>
-              <span className="shrink-0 text-[10px] text-slate-400">{h.distanceKm} km</span>
-              <span className="ml-auto shrink-0 rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-500">{passed ? "Passed, no stop" : "No stop"}</span>
+            <div key={h.code} className="absolute inset-x-0 -translate-y-1/2 pl-2.5" style={{ top: rowOf(h) }}>
+              <p className={`truncate text-xs leading-4 ${passed ? "text-slate-400" : "text-slate-600"}`}>{h.name}</p>
+              <p className="truncate text-[10px] leading-3 text-slate-400">
+                {h.distanceKm} km · {passed ? "passed, no stop" : "no stop"}
+              </p>
             </div>
           );
         })}
@@ -1222,15 +1252,15 @@ function LiveStretch({
           )}
           <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium tabular-nums text-amber-900 ring-1 ring-amber-200">
             <span className="shrink-0">{remaining} km</span>
-            {eta ? <span className="shrink-0 font-semibold">· {formatTimeIST(eta)}</span> : null}
+            {eta && !event ? <span className="shrink-0 font-semibold">· {formatTimeIST(eta)}</span> : null}
           </span>
         </div>
       </div>
       <div className="relative w-[70px] shrink-0">
-        {halts.map((h) => {
+        {shown.map((h) => {
           const leaveF = Math.min(1, Math.max(0, (h.distanceKm + 0.6 - from.distanceKm) / span));
           return (
-            <div key={h.code} className="absolute right-0 -translate-y-1/2" style={{ top: y(fracOf(h)) }}>
+            <div key={h.code} className="absolute right-0 -translate-y-1/2" style={{ top: rowOf(h) }}>
               <HaltTime className="text-right" scheduled={h.scheduledLeave ?? h.scheduledPass} actual={leaveF <= f ? (h.expectedLeave ?? h.expectedPass) : null} />
             </div>
           );
