@@ -188,8 +188,9 @@ export function TrackingMap({
     for (const m of movingMarkers) if (Number.isFinite(m.lat)) bounds.push([m.lat, m.lng]);
     if (fittedRef.current !== routeKey) {
       fittedRef.current = routeKey;
-      if (bounds.length >= 2) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 13 });
-      else if (bounds.length === 1) map.setView(bounds[0]!, 11);
+      // At once, not animated: in a tab that isn't being drawn the animation waits, and would later undo a zoom.
+      if (bounds.length >= 2) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 13, animate: false });
+      else if (bounds.length === 1) map.setView(bounds[0]!, 11, { animate: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staticKey, onMarkerClick]);
