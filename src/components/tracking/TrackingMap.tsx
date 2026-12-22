@@ -125,6 +125,8 @@ export function TrackingMap({
   const [follow, setFollow] = useState(false);
   const followRef = useRef(false);
   followRef.current = follow;
+  // Moving the map while it is zooming cancels the zoom: following waits until it is done.
+  const zoomingRef = useRef(false);
   const marksRef = useRef<L.LayerGroup | null>(null);
   const roadRef = useRef<L.Polyline | null>(null);
   const close = zoom >= CLOSE_ZOOM;
@@ -140,7 +142,11 @@ export function TrackingMap({
       attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19,
     }).addTo(map);
-    map.on("zoomend", () => setZoom(map.getZoom()));
+    map.on("zoomstart", () => (zoomingRef.current = true));
+    map.on("zoomend", () => {
+      zoomingRef.current = false;
+      setZoom(map.getZoom());
+    });
     map.on("dragstart", () => setFollow(false));
     marksRef.current = L.layerGroup().addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
@@ -254,7 +260,7 @@ export function TrackingMap({
       v.marker.setPopupContent(popup);
       const from = v.marker.getLatLng();
       const to = L.latLng(m.lat, m.lng);
-      if (followRef.current && (m.kind === "bus" || m.kind === "train") && !map.getBounds().pad(-0.3).contains(to)) map.panTo(to, { animate: true, duration: 0.8 });
+      if (followRef.current && !zoomingRef.current && (m.kind === "bus" || m.kind === "train") && !map.getBounds().pad(-0.3).contains(to)) map.panTo(to, { animate: true, duration: 0.8 });
       if (from.equals(to)) continue;
       if (v.anim !== null) cancelAnimationFrame(v.anim);
       const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -307,9 +313,13 @@ export function TrackingMap({
     if (!target) return;
     setFollow(true);
     // With the road's signals and bumps to show, go in close enough to see them.
-    const go = () => map.setView(target as [number, number], Math.max(map.getZoom(), roadMarks?.length ? 17 : 12), { animate: true });
+    const go = () => {
+      const z = Math.max(map.getZoom(), roadMarks?.length ? 17 : 12);
+      if (z !== map.getZoom()) zoomingRef.current = true;
+      map.setView(target as [number, number], z, { animate: true });
+    };
     // Leaflet ignores a new view while it is still zooming (as when the page has just opened): go when it is done.
-    if ((map as unknown as { _animatingZoom?: boolean })._animatingZoom) map.once("zoomend", () => setTimeout(go, 0));
+    if (zoomingRef.current) map.once("zoomend", () => setTimeout(go, 0));
     else go();
   };
 
