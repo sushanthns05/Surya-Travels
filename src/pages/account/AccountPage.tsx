@@ -4,6 +4,7 @@ import { collection, doc, getDoc, getDocs, limit, orderBy, query, updateDoc, del
 import { updatePassword, EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
 import { Bell, Bus, CreditCard, Download, KeyRound, LayoutGrid, Pencil, Plus, Ticket, Train, Trash2, User, Users, History, Ban } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, Modal, Money, PageHeader, SelectInput, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
+import { PushAlerts } from "@/components/common/PushAlerts";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsync } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -83,7 +84,7 @@ export function AccountPage() {
           ) : active === "passengers" ? (
             <SavedPassengersTab />
           ) : active === "notifications" ? (
-            <NotificationsTab />
+            <><PushAlerts className="mb-4" /><NotificationsTab /></>
           ) : active === "payments" ? (
             <PaymentsTab />
           ) : (

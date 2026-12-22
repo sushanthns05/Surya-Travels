@@ -1,4 +1,5 @@
 import { formatTimeIST } from "@/services/tracking";
+import { tr, useLang } from "@/i18n";
 
 /**
  * One side of a stop's timings (arrival or departure). On top, the timetable time; under it, once it has
@@ -18,6 +19,7 @@ export function TimeCell({
   empty: string | null;
   className: string;
 }) {
+  useLang();
   if (scheduled === null) {
     return (
       <div className={`shrink-0 whitespace-nowrap pt-2 ${className}`}>
@@ -35,16 +37,16 @@ export function TimeCell({
       {actual !== null ? (
         <p
           className={`mt-1 text-[12px] font-semibold leading-4 tabular-nums ${late > 0 ? "text-red-600" : "text-emerald-600"}`}
-          title={late > 0 ? `${late} min late` : late < 0 ? `${-late} min early` : "On time"}
+          title={late > 0 ? tr("{0} min late", late) : late < 0 ? tr("{0} min early", -late) : tr("On time")}
         >
           {formatTimeIST(actual)}
         </p>
       ) : expLate !== 0 ? (
         <p
           className={`mt-1 text-[11px] font-medium leading-4 tabular-nums ${expLate > 0 ? "text-amber-600" : "text-emerald-600"}`}
-          title={expLate > 0 ? `Expected ${expLate} min late` : `Expected ${-expLate} min early`}
+          title={expLate > 0 ? tr("Expected {0} min late", expLate) : tr("Expected {0} min early", -expLate)}
         >
-          exp {formatTimeIST(expected!)}
+          {tr("exp {0}", formatTimeIST(expected!))}
         </p>
       ) : null}
     </div>

@@ -11,7 +11,7 @@ import { deliverChartStatus, deliverNotConfirmed, deliverRunChart } from "../not
 import { FieldValue, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import { db } from "../lib/firebase";
 import { logger } from "firebase-functions";
-import { CHART_LEAD_MS, WAITLIST_CLERKAGE_RUPEES, formatINR, passengerShares, rupeesToPaise, type Quota, type TrainClass } from "../shared";
+import { CHART_LEAD_MS, WAITLIST_CLERKAGE_RUPEES, formatDateIST, formatINR, isAfterChart, passengerShares, rupeesToPaise, type BookingClaim, type Quota, type TrainClass } from "../shared";
 import { createNotification } from "../notifications/service";
 import { waitlistMoved } from "../realtime/tatkal";
 import {
@@ -21,6 +21,12 @@ import {
   trainInventoryId,
   wlPrefixOf,
 } from "./service";
+import { alternateRuns, planMove } from "./alternateMove";
+import { backfillOutcomes, countOutcome, NOT_CONFIRMED_REASON } from "./waitlistChance";
+import { writeAudit } from "../lib/audit";
+import { anonymousContext } from "../lib/context";
+import { getSettings } from "../lib/settings";
+import { deliverTicket } from "../notifications/messages";
 import { occupyBerth, pickBerths, type Leg, type PassengerAllocation, type TrainInventoryState } from "./berths";
 
 export { CHART_LEAD_MS };
@@ -42,6 +48,14 @@ export interface QueueBooking {
   /** Stations the passengers travel between. */
   leg?: Leg;
 }
+/** When a ticket is cancelled another way, a refund claim still waiting on it is closed. Returns the booking's new claim field. */
+export function closeOpenClaim(tx: Transaction, b: { claim?: BookingClaim | null } | FirebaseFirestore.DocumentData, now: number): { claim?: BookingClaim } {
+  const claim = b.claim as BookingClaim | null | undefined;
+  if (claim?.status !== "PENDING") return {};
+  tx.update(db().collection("refundClaims").doc(claim.id), { status: "CLOSED", decidedAt: now, updatedAt: FieldValue.serverTimestamp() });
+  return { claim: { ...claim, status: "CLOSED", decidedAt: now } };
+}
+
 export interface Movement {
   bookingId: string;
   uid: string;
@@ -169,27 +183,39 @@ export async function notifyMovements(moved: Movement[]): Promise<void> {
       title: `Status update for ${m.reference}`,
       body: m.changes.join(". ") + ".",
       bookingId: m.bookingId,
+      push: { kind: "moved", ref: m.reference, changes: m.changes },
     }).catch((e) => logger.warn("Status notification failed", { bookingId: m.bookingId, err: (e as Error).message }));
   }
 }
 
-/** Queue fields stored on a booking that has RAC or WL passengers. */
-/** Every train booking gets a chart time (4 hours before departure); only RAC/WL bookings join the queue. */
-export function queueFields(invId: string, allocations: PassengerAllocation[], departureEpoch: number) {
+/**
+ * Every train booking gets a chart time (4 hours before departure); only RAC/WL bookings join the queue. A booking
+ * made after the chart with everyone confirmed is final straight away, so it has no chart to wait for.
+ */
+export function queueFields(invId: string, allocations: PassengerAllocation[], departureEpoch: number, now?: number): { waitKey: string | null; chartAt: number | null; chartPrepared?: boolean } {
+  if (now !== undefined && isAfterChart(departureEpoch, now) && !allocations.some(isQueued)) return { waitKey: null, chartAt: null, chartPrepared: true };
   return { waitKey: allocations.some(isQueued) ? invId : null, chartAt: departureEpoch - CHART_LEAD_MS };
 }
 
 /**
- * Prepares charts that are due: RAC passengers keep their shared berth, bookings that are entirely waitlisted are
- * cancelled with a refund of the fare minus clerkage. Safe to run repeatedly.
+ * Prepares charts that are due: RAC passengers keep their shared berth. Bookings that are entirely waitlisted move to
+ * another train when the customer agreed to that and one has room; otherwise they are cancelled with a refund of the
+ * fare minus clerkage. Whoever joined a waiting list first is handled first. Safe to run repeatedly.
  */
-export async function prepareDueCharts(now = Date.now()): Promise<{ charted: number; dropped: number }> {
+export async function prepareDueCharts(now = Date.now()): Promise<{ charted: number; dropped: number; moved: number }> {
+  await backfillOutcomes().catch((e) => logger.warn("Counting past waitlist outcomes failed", { err: (e as Error).message }));
+  const rules = (await getSettings()).booking;
   const due = await db().collection("bookings").where("chartAt", "<=", now).limit(200).get();
+  const joined = (d: (typeof due.docs)[number]) => Math.min(...((d.data().passengers ?? []) as QueuedPassenger[]).map((p) => p.allocation?.queueSeq ?? Infinity));
+  const inOrder = due.docs.map((d) => ({ d, seq: joined(d) })).sort((x, y) => (x.seq === y.seq ? 0 : x.seq - y.seq)).map((x) => x.d);
+  let moved = 0;
   let charted = 0;
   let dropped = 0;
   const runs = new Map<string, { trainId: string; startDate: string }>();
-  for (const d of due.docs) {
+  for (const d of inOrder) {
     try {
+      const first = d.data();
+      const others = rules.alternateTrain && first.alternateOk && first.waitKey ? await alternateRuns(first, now, rules.alternateMaxHours) : [];
       const out = await db().runTransaction(async (tx) => {
         const snap = await tx.get(d.ref);
         const b = snap.data();
@@ -197,18 +223,34 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
         const passengers = (b.passengers ?? []) as QueuedPassenger[];
         const chargeable = passengers.filter((p) => p.allocation && p.allocation.status !== "CHILD_NO_BERTH" && p.allocation.status !== "CAN");
         const allWaitlisted = b.status === "CONFIRMED" && chargeable.length > 0 && chargeable.every((p) => p.allocation!.status === "WL");
+        const count = b.status === "CONFIRMED" ? await countOutcome(tx, b) : () => undefined;
         if (!allWaitlisted) {
+          count();
           tx.update(d.ref, { waitKey: null, chartAt: null, chartPrepared: b.status === "CONFIRMED", updatedAt: FieldValue.serverTimestamp() });
           return b.status === "CONFIRMED" ? { kind: "charted" as const, b } : null;
         }
-        const j = b.journey as { trainId: string; startDate: string; classCode: TrainClass; quota?: Quota };
+        const j = b.journey as { trainId: string; trainNumber: string; startDate: string; classCode: TrainClass; quota?: Quota };
         const train = await loadTrain(j.trainId, tx);
         const invRef = db().collection("trainInventory").doc(trainInventoryId(j.trainId, j.startDate, j.classCode, j.quota ?? "GN"));
         const inv = inventoryFromSnap(await tx.get(invRef), train, j.startDate, j.classCode, true, j.quota ?? "GN");
+        const move = others.length && b.alternateOk ? await planMove(tx, b, others, now) : null;
+        if (move) {
+          count();
+          tx.set(invRef, { wl: Math.max(0, inv.wl - chargeable.length), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+          move.write();
+          tx.update(d.ref, { ...move.booking, chartPrepared: false, ...queueFields(move.invId, move.allocations, move.departureEpoch, now), ...closeOpenClaim(tx, b, now), updatedAt: FieldValue.serverTimestamp() });
+          writeAudit(
+            anonymousContext(now),
+            { action: "booking.alternate.move", entityType: "booking", entityId: d.id, before: { trainNumber: j.trainNumber, startDate: j.startDate }, after: { trainNumber: move.booking.journey.trainNumber, startDate: move.booking.journey.startDate }, note: "Still waitlisted at chart time; moved with the customer's consent" },
+            tx,
+          );
+          return { kind: "moved" as const, b, to: move.booking.journey };
+        }
         // Only the passengers still on the ticket: anyone cancelled earlier has had their own refund.
-        const shares = passengerShares(Math.max(0, (b.fare?.basePaise ?? 0) - (b.fare?.discountPaise ?? 0)), passengers.map((p) => Number(p.age ?? 30)));
+        const shares = passengerShares(Math.max(0, (b.fare?.basePaise ?? 0) - (b.fare?.discountPaise ?? 0)), passengers.map((p) => Number(p.age ?? 30)), b.fare);
         const refundable = passengers.reduce((n, p, i) => n + (chargeable.includes(p) ? shares[i]! : 0), 0);
         const refundPaise = Math.max(0, refundable - rupeesToPaise(WAITLIST_CLERKAGE_RUPEES) * chargeable.length);
+        count();
         inv.wl = Math.max(0, inv.wl - chargeable.length);
         tx.set(invRef, { wl: inv.wl, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
         let refundId: string | null = null;
@@ -236,8 +278,9 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
           waitKey: null,
           chartAt: null,
           chartPrepared: true,
-          cancellation: { at: now, byUid: null, byRole: "system", reason: "Waitlisted when the chart was prepared", refundPaise, refundPercent: null, hoursBeforeDeparture: 4 },
+          cancellation: { at: now, byUid: null, byRole: "system", reason: NOT_CONFIRMED_REASON, refundPaise, refundPercent: null, hoursBeforeDeparture: 4 },
           refund: refundId ? { refundId, amountPaise: refundPaise, status: "PENDING" } : (b.refund ?? null),
+          ...closeOpenClaim(tx, b, now),
           updatedAt: FieldValue.serverTimestamp(),
         });
         return { kind: "dropped" as const, b, refundPaise };
@@ -248,8 +291,13 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
       if (out.kind === "charted") {
         charted++;
         const finals = ((out.b.passengers ?? []) as QueuedPassenger[]).map((p, i) => `Passenger ${i + 1}: ${p.allocation?.label ?? "-"}`);
-        await createNotification(out.b.uid, { type: "BOOKING_STATUS", title: `Chart prepared for ${out.b.reference}`, body: `Final status. ${finals.join(". ")}.`, bookingId: d.id });
+        await createNotification(out.b.uid, { type: "BOOKING_STATUS", title: `Chart prepared for ${out.b.reference}`, body: `Final status. ${finals.join(". ")}.`, bookingId: d.id, push: { kind: "chart", ref: out.b.reference, finals } });
         await deliverChartStatus(d.id);
+      } else if (out.kind === "moved") {
+        moved++;
+        const text = `${out.b.journey.trainNumber} ${out.b.journey.trainName} had no berth for you, so as you agreed your ticket is now on ${out.to.trainNumber} ${out.to.trainName}, leaving ${out.to.fromName} on ${formatDateIST(out.to.journeyDate)} at ${out.to.departure}. Your berths are confirmed. Your PNR is the same and nothing more was charged.`;
+        await createNotification(out.b.uid, { type: "BOOKING_STATUS", title: `${out.b.reference}: you have a confirmed berth on another train`, body: text, bookingId: d.id, push: { kind: "otherTrain", ref: out.b.reference, train: `${out.to.trainNumber} ${out.to.trainName}`, from: String(out.to.fromName), date: String(out.to.journeyDate), time: String(out.to.departure) } });
+        await deliverTicket(d.id, { title: "Your ticket has moved to another train", intro: text });
       } else {
         dropped++;
         await createNotification(out.b.uid, {
@@ -257,6 +305,7 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
           title: `${out.b.reference} was not confirmed`,
           body: `Your waitlisted ticket was not confirmed when the chart was prepared, so it has been cancelled.${out.refundPaise > 0 ? ` A refund of ${formatINR(out.refundPaise)} is pending.` : ""}`,
           bookingId: d.id,
+          push: { kind: "dropped", ref: out.b.reference, refundPaise: out.refundPaise },
         });
         await deliverNotConfirmed(d.id, out.refundPaise);
       }
@@ -266,7 +315,7 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
   }
   // The full chart of each train run goes to operations once.
   for (const r of runs.values()) await deliverRunChart(r.trainId, r.startDate, now);
-  return { charted, dropped };
+  return { charted, dropped, moved };
 }
 
 /**

@@ -1,6 +1,6 @@
 import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, where, type Unsubscribe } from "@/services/store";
 import { db } from "@/services/store";
-import type { FareBreakdown, IdProof, TransportMode } from "@shared";
+import type { BookingClaim, FamilyRelation, MovedFrom, FareBreakdown, IdProof, TransportMode } from "@shared";
 
 export interface Allocation {
   status: "CNF" | "RAC" | "WL" | "CHILD_NO_BERTH" | "CAN";
@@ -40,6 +40,14 @@ export interface Booking {
   idProof?: (IdProof & { passenger: number }) | null;
   /** Passengers cancelled while the others still travel. */
   partialCancellations?: { at: number; passengers: number[]; reason: string; refundPaise: number; refundId: string | null; byRole: string | null }[];
+  /** Set once the ticket has been transferred to family (only once per ticket). */
+  transfer?: { at: number; passengers: { index: number; fromName: string; toName: string; relation: FamilyRelation }[] } | null;
+  /** The customer agreed to move to another train if still waitlisted at chart time. */
+  alternateOk?: boolean;
+  /** The train first booked, after such a move. */
+  movedFrom?: MovedFrom | null;
+  /** The latest refund claim. */
+  claim?: BookingClaim | null;
   lastPaymentError?: string;
   failureReason?: string;
   createdAt?: { toMillis(): number };

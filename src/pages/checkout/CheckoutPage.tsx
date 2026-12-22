@@ -13,7 +13,8 @@ import { doc, getDoc } from "@/services/store";
 import { db } from "@/services/store";
 import { useAuth } from "@/contexts/AuthContext";
 import { clearDraft, loadDraft, saveDraft, type BusDraft, type Draft, type TrainDraft } from "@/utils/draft";
-import { BERTH_RULE_LABELS, berthRulesFor, formatDateIST, formatDuration, getCity, getStation, isHeldQuota, QUOTA_NAMES, quotaPassengerError, TRAIN_CLASS_NAMES, type BerthRule, type CancellationSlab, type FareBreakdown, type Quota } from "@shared";
+import { BERTH_RULE_LABELS, berthRulesFor, formatDateIST,getCity, getStation, isHeldQuota, QUOTA_NAMES, quotaPassengerError, TRAIN_CLASS_NAMES, type BerthRule, type CancellationSlab, type FareBreakdown, type Quota } from "@shared";
+import { sayDuration, mark, say, tr, useLang } from "@/i18n";
 
 interface QuoteResponse {
   fare: FareBreakdown;
@@ -21,14 +22,16 @@ interface QuoteResponse {
 }
 
 export function CheckoutPage() {
+  useLang();
   const { bookingType } = useParams();
   const mode = bookingType === "bus" ? "bus" : bookingType === "train" ? "train" : null;
-  useDocumentTitle("Review & checkout");
+  useDocumentTitle(tr("Review & checkout"));
   if (!mode) return <Navigate to="/" replace />;
   return <Checkout mode={mode} />;
 }
 
 function Checkout({ mode }: { mode: "train" | "bus" }) {
+  useLang();
   const navigate = useNavigate();
   const [draft, setDraft] = useState<Draft | null>(() => loadDraft(mode));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -40,7 +43,7 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
   const [accepted, setAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const { data: config } = useAsync(() => publicApi<{ cancellation: Record<"train" | "bus", CancellationSlab[]>; paymentMode: string; booking?: { requireIdProof: boolean }; quotas?: { code: Quota; maxPassengers: number }[] }>("getConfig"), []);
+  const { data: config } = useAsync(() => publicApi<{ cancellation: Record<"train" | "bus", CancellationSlab[]>; paymentMode: string; booking?: { requireIdProof: boolean; alternateTrain?: boolean; alternateMaxHours?: number }; quotas?: { code: Quota; maxPassengers: number }[] }>("getConfig"), []);
 
   const holdLeft = useCountdown(draft?.mode === "bus" ? draft.holdExpiresAt : null);
   const holdExpired = draft?.mode === "bus" && holdLeft === 0;
@@ -48,11 +51,11 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
   const quoteInput = useMemo(() => {
     if (!draft) return null;
     return draft.mode === "train"
-      ? { mode: "train", trainId: draft.trainId, classCode: draft.classCode, quota: draft.quota ?? "GN", date: draft.date, from: draft.from, to: draft.to, passengers: draft.passengers.map((p) => ({ age: Number(p.age) || 1 })) }
+      ? { mode: "train", trainId: draft.trainId, classCode: draft.classCode, quota: draft.quota ?? "GN", date: draft.date, from: draft.from, to: draft.to, passengers: draft.passengers.map((p) => ({ age: Number(p.age) || 1, ...(p.gender ? { gender: p.gender } : {}) })) }
       : { mode: "bus", busId: draft.busId, seatIds: draft.seats.map((s) => s.id), quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id };
-    // Re-quote only when ages / seats change.
+    // Re-quote only when ages, genders (concessions) or seats change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft?.mode, draft && JSON.stringify(draft.mode === "train" ? draft.passengers.map((p) => p.age) : draft.seats)]);
+  }, [draft?.mode, draft && JSON.stringify(draft.mode === "train" ? draft.passengers.map((p) => [p.age, p.gender]) : draft.seats)]);
 
   const runQuote = useCallback(
     async (code: string | null) => {
@@ -90,8 +93,8 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
   if (!draft) {
     return (
       <div className="container-page py-10">
-        <EmptyState icon={mode === "train" ? <Train className="size-6" /> : <Bus className="size-6" />} title="Nothing to check out" action={<Link to={mode === "train" ? "/trains" : "/buses"} className="text-sm font-semibold text-royal-700">Start a new search</Link>}>
-          Your booking session has ended. Please search again.
+        <EmptyState icon={mode === "train" ? <Train className="size-6" /> : <Bus className="size-6" />} title={tr("Nothing to check out")} action={<Link to={mode === "train" ? "/trains" : "/buses"} className="text-sm font-semibold text-royal-700">{tr("Start a new search")}</Link>}>
+          {tr("Your booking session has ended. Please search again.")}
         </EmptyState>
       </div>
     );
@@ -110,10 +113,10 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
       const r = await runQuote(code);
       if (r?.coupon?.ok) {
         setCoupon(code);
-        setCouponMsg({ ok: true, text: `Coupon ${code} applied.` });
+        setCouponMsg({ ok: true, text: tr("Coupon {0} applied.", code) });
       } else {
         setCoupon(null);
-        setCouponMsg({ ok: false, text: r?.coupon?.reason ?? "This coupon is not valid." });
+        setCouponMsg({ ok: false, text: r?.coupon?.reason ?? mark("This coupon is not valid.") });
         await runQuote(null);
       }
     } catch (e) {
@@ -131,6 +134,8 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
   const rules = draft.mode === "train" ? berthRulesFor(draft.classCode).filter((r) => r !== "NONE" || !isHeldQuota(quota)) : [];
   const berthRule: BerthRule = draft.mode === "train" && draft.berthRule && rules.includes(draft.berthRule) ? draft.berthRule : (rules[0] ?? "NONE");
 
+  const offerAlternate = draft.mode === "train" && !!draft.waitlisted && quota === "GN" && berthRule === "NONE" && !!config?.booking?.alternateTrain;
+
   const submit = async () => {
     setSubmitError(null);
     const paxErrs = validatePassengers(draft.passengers as PassengerRow[], draft.contact, { ladiesSeats: draft.mode === "bus" ? draft.seats.filter((s) => s.ladies).map((s) => s.id) : [] });
@@ -143,16 +148,16 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
     }
     const wrong = quotaPassengerError(quota, draft.passengers.map((p) => ({ age: Number(p.age), gender: p.gender })), maxPassengers);
     if (wrong) return setSubmitError(wrong);
-    if (quota === "PT" && !quote) return setSubmitError("Wait for the current fare to load, then try again.");
+    if (quota === "PT" && !quote) return setSubmitError(mark("Wait for the current fare to load, then try again."));
     if (!accepted) {
-      setSubmitError("Please accept the terms and cancellation policy to continue.");
+      setSubmitError(mark("Please accept the terms and cancellation policy to continue."));
       return;
     }
     setSubmitting(true);
     try {
       const payload =
         draft.mode === "train"
-          ? { mode: "train", trainId: draft.trainId, date: draft.date, from: draft.from, to: draft.to, classCode: draft.classCode, quota: draft.quota ?? "GN", passengers: draft.passengers.map((p) => ({ ...p, age: Number(p.age) })), berthRule, ...(quote ? { quotedTotalPaise: quote.totalPaise } : {}), idProof: idProofPayload(idProof), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey }
+          ? { mode: "train", trainId: draft.trainId, date: draft.date, from: draft.from, to: draft.to, classCode: draft.classCode, quota: draft.quota ?? "GN", passengers: draft.passengers.map((p) => ({ ...p, age: Number(p.age) })), berthRule, ...(offerAlternate && draft.alternateOk ? { alternateOk: true } : {}), ...(quote ? { quotedTotalPaise: quote.totalPaise } : {}), idProof: idProofPayload(idProof), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey }
           : { mode: "bus", holdId: draft.holdId, quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id, passengers: draft.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender, seatId: p.seatId })), idProof: idProofPayload(idProof), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey };
       const res = await customerApi<{ bookingId: string }>("createBooking", payload);
       clearDraft(draft.mode);
@@ -173,19 +178,19 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
     <div className="container-page py-6">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Review your booking</h1>
-          <p className="text-sm text-muted">Check passenger details, apply a coupon and continue to payment.</p>
+          <h1 className="text-2xl font-bold">{tr("Review your booking")}</h1>
+          <p className="text-sm text-muted">{tr("Check passenger details, apply a coupon and continue to payment.")}</p>
         </div>
         {draft.mode === "bus" && (
           <div className={holdExpired ? "rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700" : "rounded-lg bg-sun-50 px-3 py-2 text-sm font-semibold text-amber-900"} role="timer" aria-live="polite">
             <Clock className="mr-1 inline size-4" />
-            {holdExpired ? "Seat hold expired" : `Seats held for ${formatCountdown(holdLeft)}`}
+            {holdExpired ? tr("Seat hold expired") : tr("Seats held for {0}", formatCountdown(holdLeft))}
           </div>
         )}
       </div>
       {holdExpired && (
-        <Alert kind="error" className="mb-4" title="Your seat hold has expired">
-          The seats may now be booked by someone else. <Link className="font-semibold underline" to={`/buses/${(draft as BusDraft).busId}/seats?date=${draft.date}${(draft as BusDraft).quota === "TQ" ? "&quota=TQ" : ""}`}>{(draft as BusDraft).quota === "TQ" ? "Request Tatkal seats again" : "Select seats again"}</Link>. Your reservation has been released, and nothing was charged.
+        <Alert kind="error" className="mb-4" title={tr("Your seat hold has expired")}>
+          {tr("The seats may now be booked by someone else. {0}. Your reservation has been released, and nothing was charged.", <Link className="font-semibold underline" to={`/buses/${(draft as BusDraft).busId}/seats?date=${draft.date}${(draft as BusDraft).quota === "TQ" ? "&quota=TQ" : ""}`}>{(draft as BusDraft).quota === "TQ" ? tr("Request Tatkal seats again") : tr("Select seats again")}</Link>)}
         </Alert>
       )}
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
@@ -193,8 +198,8 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
           <JourneySummary draft={draft} />
           <section className="card p-5">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="font-semibold">Passengers</h2>
-              {draft.mode === "train" && <Link to={`/trains/${draft.trainId}?from=${draft.from}&to=${draft.to}&date=${draft.date}&class=${draft.classCode}${quota !== "GN" ? `&quota=${quota}` : ""}`} className="text-sm font-semibold text-royal-700 hover:underline">Change class</Link>}
+              <h2 className="font-semibold">{tr("Passengers")}</h2>
+              {draft.mode === "train" && <Link to={`/trains/${draft.trainId}?from=${draft.from}&to=${draft.to}&date=${draft.date}&class=${draft.classCode}${quota !== "GN" ? `&quota=${quota}` : ""}`} className="text-sm font-semibold text-royal-700 hover:underline">{tr("Change class")}</Link>}
             </div>
             <PassengerForm
               rows={draft.passengers as PassengerRow[]}
@@ -209,32 +214,41 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
               ladiesSeats={draft.mode === "bus" ? draft.seats.filter((s) => s.ladies).map((s) => s.id) : []}
             />
             <div className="mt-4">
-              <IdProofFields value={idProof} onChange={(v) => update({ idProof: v })} errors={errors} required={idRequired} holder={lead?.name?.trim() || "one passenger aged 12 or over"} />
+              <IdProofFields value={idProof} onChange={(v) => update({ idProof: v })} errors={errors} required={idRequired} holder={lead?.name?.trim() || tr("one passenger aged 12 or over")} />
             </div>
           </section>
           {draft.mode === "train" && (
             <section className="card p-5">
-              <h2 className="font-semibold">Booking condition</h2>
-              <p className="mt-1 text-sm text-muted">We try to meet every preference and keep you in one coach. If you must have something, choose it here: when it can't be met, nothing is booked and you pay nothing.</p>
-              <div className="mt-3 grid gap-2" role="radiogroup" aria-label="Booking condition">
+              <h2 className="font-semibold">{tr("Booking condition")}</h2>
+              <p className="mt-1 text-sm text-muted">{tr("We try to meet every preference and keep you in one coach. If you must have something, choose it here: when it can't be met, nothing is booked and you pay nothing.")}</p>
+              <div className="mt-3 grid gap-2" role="radiogroup" aria-label={tr("Booking condition")}>
                 {rules.map((r) => (
                   <label key={r} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm has-[:checked]:border-royal-600 has-[:checked]:bg-royal-50/50">
                     <input type="radio" name="berth-rule" className="size-4 accent-royal-600" checked={berthRule === r} onChange={() => update({ berthRule: r } as Partial<TrainDraft>)} />
-                    {BERTH_RULE_LABELS[r]}
+                    {say(BERTH_RULE_LABELS[r])}
                   </label>
                 ))}
               </div>
+              {offerAlternate && (
+                <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-lg bg-canvas p-3 text-sm">
+                  <input type="checkbox" className="mt-0.5 size-4 accent-royal-600" checked={!!draft.alternateOk} onChange={(e) => update({ alternateOk: e.target.checked } as Partial<TrainDraft>)} />
+                  <span>
+                    <b>{tr("Move me to another train if I'm still waitlisted.")}</b>
+                    <span className="mt-1 block text-muted">{tr("If everyone on this ticket is still waitlisted when the chart is prepared, we book confirmed berths on another Surya train instead of cancelling. It goes between the same stations in the same class and leaves up to {0} hours later. You pay nothing more, and a lower fare on that train is not refunded. The normal cancellation charges then apply. You can change your mind until the chart is prepared.", config?.booking?.alternateMaxHours ?? 12)}</span>
+                  </span>
+                </label>
+              )}
             </section>
           )}
           <section className="card p-5">
-            <h2 className="font-semibold">Cancellation policy</h2>
-            {!noRefund && <p className="mt-1 text-sm text-muted">Refunds are calculated on the base fare (after discounts). Convenience fee and GST are non-refundable.{draft.mode === "train" ? " A per-passenger class charge also applies." : ""}</p>}
-            {noRefund && <Alert kind="warning" className="mt-3">Confirmed {QUOTA_NAMES[quota]} tickets are not refundable.</Alert>}
+            <h2 className="font-semibold">{tr("Cancellation policy")}</h2>
+            {!noRefund && <p className="mt-1 text-sm text-muted">{tr("Refunds are calculated on the base fare (after discounts). Convenience fee and GST are non-refundable.{0}", draft.mode === "train" ? tr(" A per-passenger class charge also applies.") : "")}</p>}
+            {noRefund && <Alert kind="warning" className="mt-3">{tr("Confirmed {0} tickets are not refundable.", say(QUOTA_NAMES[quota]))}</Alert>}
             {!noRefund && <ul className="mt-3 grid gap-2 sm:grid-cols-2">
               {[...slabs].sort((a, b) => b.hoursBefore - a.hoursBefore).map((s, i, arr) => (
                 <li key={s.hoursBefore} className="rounded-lg bg-canvas px-3 py-2 text-sm">
-                  <span className="font-medium">{s.hoursBefore === 0 ? `Less than ${arr[i - 1]?.hoursBefore ?? 0}h` : i === 0 ? `${s.hoursBefore}h or more` : `${s.hoursBefore}–${arr[i - 1].hoursBefore}h`} before departure</span>
-                  <span className="float-right font-semibold">{s.refundPercent}% refund</span>
+                  <span className="font-medium">{tr("{0} before departure", s.hoursBefore === 0 ? tr("Less than {0}h", arr[i - 1]?.hoursBefore ?? 0) : i === 0 ? tr("{0}h or more", s.hoursBefore) : tr("{0}–{1}h", s.hoursBefore, arr[i - 1]!.hoursBefore))}</span>
+                  <span className="float-right font-semibold">{tr("{0}% refund", s.refundPercent)}</span>
                 </li>
               ))}
             </ul>}
@@ -242,27 +256,27 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
         </div>
         <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
           <div className="card p-5">
-            <FareSummary fare={quote} note="All amounts are calculated by Surya Travels servers." />
+            <FareSummary fare={quote} note={tr("All amounts are calculated by Surya Travels servers.")} />
             {quoteError && <Alert kind="error" className="mt-3">{quoteError}</Alert>}
             <div className="mt-4 border-t border-line pt-4">
-              <label htmlFor="coupon" className="label flex items-center gap-1"><Tag className="size-3.5" /> Coupon code</label>
+              <label htmlFor="coupon" className="label flex items-center gap-1"><Tag className="size-3.5" />{" "}{tr("Coupon code")}</label>
               <div className="flex gap-2">
-                <input id="coupon" className="input uppercase" value={couponInput} onChange={(e) => setCouponInput(e.target.value)} placeholder="e.g. WELCOME10" maxLength={20} />
+                <input id="coupon" className="input uppercase" value={couponInput} onChange={(e) => setCouponInput(e.target.value)} placeholder={tr("e.g. WELCOME10")} maxLength={20} />
                 {coupon ? (
-                  <Button variant="outline" onClick={() => { setCoupon(null); setCouponInput(""); setCouponMsg(null); }}>Remove</Button>
+                  <Button variant="outline" onClick={() => { setCoupon(null); setCouponInput(""); setCouponMsg(null); }}>{tr("Remove")}</Button>
                 ) : (
-                  <Button variant="outline" onClick={applyCoupon} disabled={!couponInput.trim()}>Apply</Button>
+                  <Button variant="outline" onClick={applyCoupon} disabled={!couponInput.trim()}>{tr("Apply")}</Button>
                 )}
               </div>
-              {couponMsg && <p className={couponMsg.ok ? "mt-1 text-xs font-medium text-green-700" : "mt-1 text-xs text-red-600"} role="status">{couponMsg.text}</p>}
+              {couponMsg && <p className={couponMsg.ok ? "mt-1 text-xs font-medium text-green-700" : "mt-1 text-xs text-red-600"} role="status">{say(couponMsg.text)}</p>}
             </div>
             <label className="mt-4 flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 size-4 accent-royal-600" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
-              <span>I agree to the <Link to="/policies/terms" target="_blank" className="font-semibold text-royal-700">terms & conditions</Link> and <Link to="/policies/cancellation" target="_blank" className="font-semibold text-royal-700">cancellation policy</Link>{draft.isDemo ? ", and understand this is a demo booking that is not valid for travel" : ""}.</span>
+              <span>{tr("I agree to the {0} and {1}{2}.", <Link to="/policies/terms" target="_blank" className="font-semibold text-royal-700">{tr("terms & conditions")}</Link>, <Link to="/policies/cancellation" target="_blank" className="font-semibold text-royal-700">{tr("cancellation policy")}</Link>, draft.isDemo ? tr(", and understand this is a demo booking that is not valid for travel") : "")}</span>
             </label>
             {submitError && <Alert kind="error" className="mt-3">{submitError}</Alert>}
             <Button block size="lg" className="mt-4" onClick={submit} loading={submitting} disabled={holdExpired || !quote} icon={<ArrowRight className="size-4" />}>
-              Continue to payment
+              {tr("Continue to payment")}
             </Button>
           </div>
         </aside>
@@ -272,24 +286,25 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
 }
 
 function JourneySummary({ draft }: { draft: Draft }) {
+  useLang();
   return (
     <section className="card p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 font-semibold">{draft.mode === "train" ? <Train className="size-4 text-muted" /> : <Bus className="size-4 text-muted" />} Journey</h2>
-        {draft.isDemo && <DemoBadge label="Demo booking" />}
+        <h2 className="flex items-center gap-2 font-semibold">{draft.mode === "train" ? <Train className="size-4 text-muted" /> : <Bus className="size-4 text-muted" />}{" "}{tr("Journey")}</h2>
+        {draft.isDemo && <DemoBadge label={tr("Demo booking")} />}
       </div>
       {draft.mode === "train" ? (
         <div className="mt-3 grid gap-1 text-sm">
           <p className="font-semibold">{draft.trainNumber} · {draft.trainName}</p>
           <p>{getStation(draft.from)?.name} ({draft.from}) <b>{draft.departure}</b> → {getStation(draft.to)?.name} ({draft.to}) <b>{draft.arrival}</b></p>
-          <p className="text-muted">{formatDateIST(draft.date)} · {formatDuration(draft.durationMin)} · {draft.classCode} ({TRAIN_CLASS_NAMES[draft.classCode]}) · {QUOTA_NAMES[draft.quota ?? "GN"]} quota · {draft.availabilityLabel}</p>
+          <p className="text-muted">{tr("{0} · {1} · {2} ({3}) · {4} quota · {5}", formatDateIST(draft.date), sayDuration(draft.durationMin), draft.classCode, say(TRAIN_CLASS_NAMES[draft.classCode]), say(QUOTA_NAMES[draft.quota ?? "GN"]), draft.availabilityLabel)}</p>
         </div>
       ) : (
         <div className="mt-3 grid gap-1 text-sm">
           <p className="font-semibold">{draft.operatorName} · {draft.busName}</p>
           <p>{getCity(draft.fromCityId)?.name} <b>{draft.departure}</b> → {getCity(draft.toCityId)?.name} <b>{draft.arrival}</b></p>
-          <p className="text-muted">{formatDateIST(draft.date)} · {formatDuration(draft.durationMin)} · Seats {draft.seats.map((s) => s.id).join(", ")}{draft.quota === "TQ" ? " · Tatkal quota" : ""}</p>
-          <p className="text-muted">Boarding: {draft.boarding.time} · {draft.boarding.name} — Dropping: {draft.dropping.time} · {draft.dropping.name}</p>
+          <p className="text-muted">{tr("{0} · {1} · Seats {2}{3}", formatDateIST(draft.date), sayDuration(draft.durationMin), draft.seats.map((s) => s.id).join(", "), draft.quota === "TQ" ? tr(" · Tatkal quota") : "")}</p>
+          <p className="text-muted">{tr("Boarding: {0} · {1} — Dropping: {2} · {3}", draft.boarding.time, draft.boarding.name, draft.dropping.time, draft.dropping.name)}</p>
         </div>
       )}
     </section>

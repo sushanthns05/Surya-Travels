@@ -67,6 +67,15 @@ code (`npm run android:build` for a debug APK). See [docs/MOBILE_APP.md](docs/MO
 - Berth preferences that are honoured where possible, and "book only if" conditions (all confirmed, same coach, a lower berth).
 - Photo ID for every booking: type and last 4 characters only, checked on board.
 - Cancelling only some passengers on a train ticket, each refunded by their own status.
+- After booking a train: change the boarding station until the chart, transfer a confirmed ticket once to a family member, and claim a refund for a cancelled train, a long delay or not travelling (Admin → Refund claims).
+- Current booking: berths still vacant after the chart are sold until 30 minutes before departure, and `/vacant-berths` shows them by train, date and coach.
+- Finding a seat: a 30-day availability calendar, other trains and buses when a class is waitlisted, journeys with one change when there is no direct train, and how often past passengers at the same waitlist position were confirmed.
+- With the customer's agreement, a ticket still waitlisted at chart time moves to another train instead of being cancelled.
+- Optional concessions for Disability, senior citizens, children and women (Admin → Settings, 0% by default).
+- English, Hindi and Kannada for searching, booking, tickets, PNR and live status (language menu in the header). Emails, the PDF ticket and admin pages are in English.
+- Coach position on the platform, on the ticket and PNR pages.
+- Alerts on phones and browsers, where the customer switches them on: waitlist changes, chart prepared, delays and cancellations.
+- Meal orders by train and station, paid to the staff on delivery (Admin → Meals; off by default).
 - Cancellation and refunds with PENDING → PROCESSING → SUCCESSFUL / FAILED tracking.
 
 **Admin (`/admin`)** — Super Admin, Operations Admin, Support Agent (server-enforced custom claims)

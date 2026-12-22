@@ -7,7 +7,7 @@ import { db } from "@/services/store";
 import { adminApi, errorMessage } from "@/services/api";
 import type { Booking } from "@/services/bookings";
 import { bookingTitle, downloadText, GENDER_LABEL, toCsv } from "@/utils/bookingText";
-import { formatDateIST, formatDateTimeIST, formatINR, ID_PROOF_LABELS } from "@shared";
+import { CLAIM_REASON_LABELS, FAMILY_RELATION_LABELS, formatDateIST, formatDateTimeIST, formatINR, ID_PROOF_LABELS } from "@shared";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection, LoadMore, TableWrap, tsToMillis, usePagedQuery } from "./adminCommon";
 
@@ -204,6 +204,9 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
           {canEdit && <UpiReview b={b} onDone={async (text) => { setDone(text); await load(); onChanged(); }} />}
           {b.refund && <RefundControls b={b} canEdit={canEdit} onDone={async (text, ok) => { if (ok) { setError(null); setDone(text); } else { setDone(null); setError(text); } await load(); onChanged(); }} />}
           <ResendMessages b={b} onDone={async (text, ok) => { if (ok) { setError(null); setDone(text); } else { setDone(null); setError(text); } await load(); }} />
+          {b.journey.boardAt && <Alert kind="info" title="Boarding station changed">Boards at {b.journey.boardAt.name} ({b.journey.boardAt.code}) on {formatDateIST(b.journey.boardAt.date)} at {b.journey.boardAt.departure}.</Alert>}
+          {b.transfer && <Alert kind="info" title="Ticket transferred">{formatDateTimeIST(b.transfer.at)}: {b.transfer.passengers.map((p) => `${p.fromName} to ${p.toName} (${FAMILY_RELATION_LABELS[p.relation].toLowerCase()})`).join(", ")}.</Alert>}
+          {b.claim && <Alert kind={b.claim.status === "PENDING" ? "warning" : "info"} title={`Refund claim: ${b.claim.status.toLowerCase()}`}>{CLAIM_REASON_LABELS[b.claim.reason]}, {formatDateTimeIST(b.claim.at)}.{b.claim.note ? ` ${b.claim.note}` : ""}{b.claim.status === "PENDING" ? " Decide it in Refund claims." : ""}</Alert>}
           {b.partialCancellations?.map((c) => (
             <Alert key={c.at} kind="info" title="Passengers cancelled">{formatDateTimeIST(c.at)} by {c.byRole ?? "system"}: {c.passengers.map((i) => b.passengers[i]?.name).join(", ")}. {c.reason}. Refund {formatINR(c.refundPaise)}.</Alert>
           ))}
@@ -255,7 +258,7 @@ function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: b
       setBusy(null);
     }
   };
-  const labels: Record<string, string> = { ticket: "Ticket", chart: "Chart status", notConfirmed: "Not confirmed", cancellation: "Cancellation", partialCancellation: "Passenger cancelled", refund: "Refund" };
+  const labels: Record<string, string> = { ticket: "Ticket", chart: "Chart status", notConfirmed: "Not confirmed", cancellation: "Cancellation", partialCancellation: "Passenger cancelled", claim: "Claim not approved", refund: "Refund" };
   return (
     <div className="rounded-lg border border-line p-3 text-sm">
       <h3 className="font-semibold">Emails</h3>

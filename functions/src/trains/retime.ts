@@ -3,7 +3,7 @@ import { writeAudit } from "../lib/audit";
 import type { CallContext } from "../lib/context";
 import { getRetimeFrom, setRetimeCache } from "../lib/timetable";
 import { invalidateCaches } from "../lib/catalogCache";
-import { addDays, EXPRESS_RETIME_DATE, isRetimedType, istToEpoch, todayIST, trainOn, type Train } from "../shared";
+import { addDays, CHART_LEAD_MS, EXPRESS_RETIME_DATE, isRetimedType, istToEpoch, todayIST, trainOn, type BoardingPoint, type Train } from "../shared";
 import { createNotification } from "../notifications/service";
 import { deliverTicket } from "../notifications/messages";
 import { loadTrain } from "./service";
@@ -21,6 +21,8 @@ export interface RetimedBooking {
   passengers: number;
   old: { journeyDate: string; departure: string; arrival: string };
   next: { journeyDate: string; departure: string; arrival: string; departureEpoch: number; arrivalEpoch: number; durationMin: number };
+  /** New times at the boarding station the customer changed to, if any. */
+  boardAt?: BoardingPoint;
 }
 
 type Journey = {
@@ -67,7 +69,10 @@ async function bookingsToRetime(retimeFrom: string | null, now: number): Promise
     if (a.departure === j.departure && b.arrival === j.arrival && journeyDate === j.journeyDate) continue;
     const departureEpoch = istToEpoch(j.startDate, a.departure, a.dayOffset);
     const arrivalEpoch = istToEpoch(j.startDate, b.arrival, b.dayOffset);
+    const board = (data.journey as { boardAt?: BoardingPoint | null }).boardAt;
+    const stop = board && t.stops.find((s) => s.code === board.code);
     list.push({
+      ...(board && stop?.departure ? { boardAt: { ...board, departure: stop.departure, date: addDays(j.startDate, stop.dayOffset), epoch: istToEpoch(j.startDate, stop.departure, stop.dayOffset) } } : {}),
       bookingId: id,
       reference: String(data.reference ?? id),
       status: String(data.status),
@@ -111,19 +116,23 @@ export async function setExpressRetime(ctx: CallContext, input: { enabled: boole
   invalidateCaches();
   let emailed = 0;
   for (const m of moved) {
-    await db()
-      .collection("bookings")
-      .doc(m.bookingId)
-      .update({
+    const ref = db().collection("bookings").doc(m.bookingId);
+    await db().runTransaction(async (tx) => {
+      const chartAt = (await tx.get(ref)).data()?.chartAt;
+      tx.update(ref, {
         "journey.journeyDate": m.next.journeyDate,
         "journey.departure": m.next.departure,
         "journey.arrival": m.next.arrival,
         "journey.departureEpoch": m.next.departureEpoch,
         "journey.arrivalEpoch": m.next.arrivalEpoch,
         "journey.durationMin": m.next.durationMin,
+        ...(m.boardAt ? { "journey.boardAt": m.boardAt } : {}),
+        // The chart stays four hours before departure; null means it has been prepared.
+        ...(typeof chartAt === "number" ? { chartAt: m.next.departureEpoch - CHART_LEAD_MS } : {}),
         retimedAt: ctx.now,
       });
-    const snap = await db().collection("bookings").doc(m.bookingId).get();
+    });
+    const snap = await ref.get();
     const uid = String(snap.data()?.uid ?? "");
     if (uid && !uid.startsWith("counter:"))
       await createNotification(uid, {

@@ -19,7 +19,7 @@ import { setDeliveryFetch } from "../notifications/delivery";
 import { retryFailedEmails } from "../notifications/messages";
 import { prepareDueCharts } from "../trains/waitlist";
 import { cancelBookingsOnEndedTrains, expireBooking, finalizeBooking } from "../bookings/service";
-import { addDays, tatkalOpensAt, todayIST, type AdminRole, type BusSearchResult, type TrainSearchResult } from "../shared";
+import { addDays, CHART_LEAD_MS, tatkalOpensAt, todayIST, type AdminRole, type BusSearchResult, type TrainSearchResult } from "../shared";
 
 const PROJECT = process.env.GCLOUD_PROJECT;
 const DATE = addDays(todayIST(), 10);
@@ -1018,6 +1018,7 @@ describe("Faster Express timetable", () => {
     const booked = (await db().collection("bookings").doc(c.bookingId).get()).data()!;
     expect(booked.journey.arrival).toBe(mine.next.arrival);
     expect(booked.journey.departure).toBe(mine.next.departure);
+    expect(booked.chartAt).toBe(booked.journey.departureEpoch - CHART_LEAD_MS);
     const s2 = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "UD", date: DATE });
     const t2 = s2.results.find((r) => r.trainId === t.trainId)!;
     expect(t2.arrival).toBe(mine.next.arrival);

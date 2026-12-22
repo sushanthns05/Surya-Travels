@@ -7,6 +7,7 @@ import { HomePage } from "@/pages/home/HomePage";
 import { TrainSearchPage } from "@/pages/trains/TrainSearchPage";
 import { TrainDetailsPage } from "@/pages/trains/TrainDetailsPage";
 import { BusStatusLookupPage, TrainRunningPage, TrainStatusLookupPage } from "@/pages/trains/TrainStatusPages";
+import { VacantBerthsPage } from "@/pages/trains/VacantBerthsPage";
 import { BusSearchPage } from "@/pages/buses/BusSearchPage";
 import { BusSeatsPage } from "@/pages/buses/BusSeatsPage";
 import { CheckoutPage } from "@/pages/checkout/CheckoutPage";
@@ -35,6 +36,7 @@ export const router = createBrowserRouter([
       { path: "/trains/:trainId", element: <TrainDetailsPage /> },
       { path: "/trains/:trainId/running", element: <TrainRunningPage mode="train" key="train" /> },
       { path: "/train-status", element: <TrainStatusLookupPage /> },
+      { path: "/vacant-berths", element: <VacantBerthsPage /> },
       { path: "/bus-status", element: <BusStatusLookupPage /> },
       { path: "/buses/:busId/running", element: <TrainRunningPage mode="bus" key="bus" /> },
       { path: "/tracking", element: <TrackingHubPage /> },

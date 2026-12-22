@@ -82,7 +82,38 @@
 - Premium Tatkal fares rise as berths sell, up to an admin limit, and are never charged above the total the customer saw. No refund once confirmed.
 - No data migration: berths are kept back inside the General inventory, so existing bookings are untouched.
 
+## 2026-12-22 — Booking features, phase 3: after booking
+
+- Customers can choose a later boarding station until the chart is prepared; the fare and berth don't change.
+- A confirmed ticket can be transferred once to a family member, until 24 hours before departure, with an audit entry.
+- Current booking: vacant berths are sold after the chart as confirmed berths only. RAC is no longer sold after the chart, and online sales stop 30 minutes before departure (before, they stopped at departure).
+- Public page of vacant berths by train, date and coach (`/vacant-berths`), with nothing about passengers.
+- Refund claims for a cancelled train, a long delay or not travelling, checked against Surya's records and decided in Admin → Refund claims.
+- Each feature can be switched off in Admin → Settings → Booking rules. No data migration.
+
+## 2026-12-23 — Booking features, phase 4: finding a seat
+
+- Availability calendar on the train details page: 30 days at a time, with places left or the waitlist position, and the fare.
+- A waitlisted class or ticket shows other Surya trains and buses with confirmed seats.
+- With the customer's agreement (checkout or ticket page), a fully waitlisted General ticket moves to another train when the chart is prepared, instead of being cancelled. Same PNR, nothing more charged, no fare difference refunded.
+- Journeys with one change when no direct train runs, with at least 60 minutes to change. Each train is a separate ticket.
+- Waitlist chance from Surya's own past charts, shown only from 20 past passengers at about the same position. Past charts are counted once, by a job that is safe to repeat.
+- Optional concessions for Disability, senior citizens, children and women (Admin → Settings, 0% by default), worked out on the server and shown as fare lines. Never on Tatkal or Premium Tatkal, and those places can't be transferred.
+- The refund table in Admin → Settings no longer makes the page too wide on phones.
+
+## 2026-12-23 — Booking features, phase 5: service
+
+- Hindi and Kannada for the customer screens. The English sentence is the key (`src/i18n`); `tests/unit/i18n.test.ts` fails if a sentence has no translation or a wrong placeholder. To add text: write it with `tr("…")` and add it to `hi.ts` and `kn.ts`. Still English: emails, PDF ticket, account and sign-in pages, the UPI payment panel, the live train map page, admin pages, and text edited in Admin (FAQ, policies, announcements).
+- Coach position: admins set each train's order (Admin → Trains) and the stations where it reverses. Until then the usual order is shown and labelled as such.
+- Push alerts through Firebase Cloud Messaging, per device, next to the existing emails: waitlist changes, chart prepared, delays from 15 minutes (Admin → Settings) and cancelled runs. Android needs `android/app/google-services.json` (docs/DEPLOYMENT.md).
+- Meal orders: menu, stations and cut-off set by admins. The order is recorded only and paid on delivery; no payment code is involved. Off by default.
+- Fixed: editing a train or bus in Admin cleared its service dates, Tatkal override and featured flag.
+- Fixed: header, footer, home, tracking and bus results were too wide on some phones and tablets.
+
 ## Known limitations
+
+- Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.
+- The Hindi and Kannada texts have not been read by a native speaker.
 
 - Train GPS needs a crew phone on board running /driver/tracking (Train tab); otherwise live status = timetable + reported delays.
 - Not IRCTC: no railway PNRs; railway integration needs IRCTC authorisation (docs/PROVIDER_INTEGRATION.md).

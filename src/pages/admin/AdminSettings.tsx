@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Database, Plus, Trash2 } from "lucide-react";
 import { Alert, Button, PageHeader, Spinner, TextInput } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { adminApi, errorMessage } from "@/services/api";
-import { DEFAULT_SMART_FARE_RULES, TATKAL_CHARGE_RUPEES, TRAIN_CLASSES, DEFAULT_BOOKING_SETTINGS, type BookingSettings, type CancellationRules, type CancellationSlab, type FeeSettings, type SmartFareRules } from "@shared";
+import { CONCESSION_KINDS, CONCESSION_NAMES, DEFAULT_CONCESSIONS, MAX_CONCESSION_PCT, type ConcessionKind, type ConcessionSettings, DEFAULT_SMART_FARE_RULES, TATKAL_CHARGE_RUPEES, TRAIN_CLASSES, DEFAULT_BOOKING_SETTINGS, type BookingSettings, type CancellationRules, type CancellationSlab, type FeeSettings, type SmartFareRules } from "@shared";
 
-interface Ops { fees: FeeSettings; cancellation: CancellationRules; smartFare?: SmartFareRules; booking?: BookingSettings }
+interface Ops { fees: FeeSettings; cancellation: CancellationRules; smartFare?: SmartFareRules; booking?: BookingSettings; concessions?: ConcessionSettings }
 
 const FEE_FIELDS: [keyof FeeSettings, string][] = [
   ["convenienceFeeFlatRupees", "Convenience fee — flat per booking (₹)"],
@@ -46,8 +46,8 @@ export function AdminSettings() {
         <h3 className="mb-2 font-semibold capitalize">{mode} cancellation refunds</h3>
         <div className="space-y-2">
           {slabs.map((sl, i) => (
-            <div key={i} className="flex items-center gap-2 text-sm">
-              <span className="w-24 text-muted">If ≥</span>
+            <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-muted sm:w-24">If ≥</span>
               <input aria-label={`${mode} slab ${i + 1} hours`} type="number" className="input h-9 w-20" disabled={!isSuper} value={sl.hoursBefore} onChange={(e) => setSlabs(slabs.map((x, j) => (j === i ? { ...x, hoursBefore: Number(e.target.value) } : x)))} />
               <span className="text-muted">hours before departure, refund</span>
               <input aria-label={`${mode} slab ${i + 1} percent`} type="number" className="input h-9 w-20" disabled={!isSuper} value={sl.refundPercent} onChange={(e) => setSlabs(slabs.map((x, j) => (j === i ? { ...x, refundPercent: Number(e.target.value) } : x)))} />
@@ -85,6 +85,7 @@ export function AdminSettings() {
             </div>
           </section>
           <BookingRules value={s.booking ?? DEFAULT_BOOKING_SETTINGS} disabled={!isSuper} onChange={(booking) => setS({ ...s, booking })} />
+          <Concessions value={{ ...DEFAULT_CONCESSIONS, ...s.concessions }} disabled={!isSuper} onChange={(concessions) => setS({ ...s, concessions })} />
           <SmartFareEditor value={s.smartFare ?? DEFAULT_SMART_FARE_RULES} disabled={!isSuper} onChange={(smartFare) => setS({ ...s, smartFare })} />
           {isSuper && <Button loading={busy} onClick={save}>Save settings</Button>}
         </>
@@ -116,6 +117,30 @@ function BookingRules({ value, disabled, onChange }: { value: BookingSettings; d
         <input type="checkbox" className="mt-0.5" disabled={disabled} checked={value.segmentWise} onChange={(e) => onChange({ ...value, segmentWise: e.target.checked })} />
         <span><b>Segment-wise berths (trains).</b> <span className="text-muted">When a passenger gets off, the same berth can be sold for the rest of the route. Berth records are checked against the bookings before it is switched on, and waiting passengers get the newly free berths first. Run the check below before you switch it on.</span></span>
       </label>
+      <RuleRow title="Change of boarding station (trains)" help="Customers can choose a later boarding station until the chart is prepared. The fare does not change." checked={value.boardingChange} disabled={disabled} onCheck={(boardingChange) => onChange({ ...value, boardingChange })} />
+      <RuleRow title="Transfer to family (trains)" help="A confirmed ticket can be transferred once. Tatkal, Disability and staff-issued tickets can't be." checked={value.ticketTransfer} disabled={disabled} onCheck={(ticketTransfer) => onChange({ ...value, ticketTransfer })}>
+        <RuleNumber label="Until this many hours before departure" value={value.transferHoursBefore} min={4} max={240} disabled={disabled} onChange={(transferHoursBefore) => onChange({ ...value, transferHoursBefore })} />
+      </RuleRow>
+      <RuleRow title="Current booking (trains)" help="Berths still vacant after the chart are sold online as confirmed berths. Leave enough time for UPI payments to be approved before the train leaves." checked={value.currentBooking} disabled={disabled} onCheck={(currentBooking) => onChange({ ...value, currentBooking })}>
+        <RuleNumber label="Closes this many minutes before departure" value={value.currentBookingCloseMinutes} min={5} max={180} disabled={disabled} onChange={(currentBookingCloseMinutes) => onChange({ ...value, currentBookingCloseMinutes })} />
+      </RuleRow>
+      <RuleRow title="Refund claims (trains)" help="Customers can claim for a cancelled train, a long delay or not travelling. Nothing is refunded until an admin approves." checked={value.refundClaims} disabled={disabled} onCheck={(refundClaims) => onChange({ ...value, refundClaims })}>
+        <RuleNumber label="Days after the journey to claim" value={value.claimWindowDays} min={1} max={30} disabled={disabled} onChange={(claimWindowDays) => onChange({ ...value, claimWindowDays })} />
+        <RuleNumber label="Long delay means at least (minutes)" value={value.claimMinDelayMinutes} min={30} max={1440} disabled={disabled} onChange={(claimMinDelayMinutes) => onChange({ ...value, claimMinDelayMinutes })} />
+      </RuleRow>
+      <RuleRow title="Move waitlisted tickets to another train" help="Only when the customer ticked the box for it. A ticket still fully waitlisted at chart time gets confirmed berths on another train between the same stations in the same class, instead of being cancelled. Nothing more is charged and no fare difference is refunded." checked={value.alternateTrain} disabled={disabled} onCheck={(alternateTrain) => onChange({ ...value, alternateTrain })}>
+        <RuleNumber label="Leaving at most this many hours later" value={value.alternateMaxHours} min={1} max={48} disabled={disabled} onChange={(alternateMaxHours) => onChange({ ...value, alternateMaxHours })} />
+      </RuleRow>
+      <RuleRow title="Journeys with one change (trains)" help="Offered when no direct train runs on the date searched. Each train is a separate ticket." checked={value.connections} disabled={disabled} onCheck={(connections) => onChange({ ...value, connections })}>
+        <RuleNumber label="Shortest time to change trains (minutes)" value={value.connectionMinMinutes} min={30} max={360} disabled={disabled} onChange={(connectionMinMinutes) => onChange({ ...value, connectionMinMinutes })} />
+      </RuleRow>
+      <RuleRow title="Waitlist chance (trains)" help="Shows how often past passengers at about the same waitlist position were confirmed. Nothing is shown until there are at least 20 of them." checked={value.waitlistChance} disabled={disabled} onCheck={(waitlistChance) => onChange({ ...value, waitlistChance })} />
+      <RuleRow title="Meal orders (trains)" help="Customers order from your menu (Meals page) and pay the staff on delivery. Switch this on only when you have a menu and people to deliver." checked={value.meals} disabled={disabled} onCheck={(meals) => onChange({ ...value, meals })}>
+        <RuleNumber label="Orders close this many minutes before the station" value={value.mealCutoffMinutes} min={30} max={1440} disabled={disabled} onChange={(mealCutoffMinutes) => onChange({ ...value, mealCutoffMinutes })} />
+        <RuleNumber label="Most items per passenger at a station" value={value.mealMaxPerPassenger} min={1} max={10} disabled={disabled} onChange={(mealMaxPerPassenger) => onChange({ ...value, mealMaxPerPassenger })} />
+      </RuleRow>
+      <RuleRow title="Alerts on phones and browsers" help="Only on devices where the customer switched them on: waitlist changes, chart prepared, delays and cancellations." checked={value.pushAlerts} disabled={disabled} onCheck={(pushAlerts) => onChange({ ...value, pushAlerts })} />
+      <div className="pl-6"><RuleNumber label="Tell passengers about a delay of at least (minutes)" value={value.delayAlertMinutes} min={5} max={180} disabled={disabled} onChange={(delayAlertMinutes) => onChange({ ...value, delayAlertMinutes })} /></div>
       {!disabled && <Button size="sm" variant="outline" loading={busy} onClick={run}>Check berth records</Button>}
       {error && <Alert kind="error">{error}</Alert>}
       {check && (
@@ -128,6 +153,41 @@ function BookingRules({ value, disabled, onChange }: { value: BookingSettings; d
           )}
         </Alert>
       )}
+    </section>
+  );
+}
+
+function RuleRow({ title, help, checked, disabled, onCheck, children }: { title: string; help: string; checked: boolean; disabled: boolean; onCheck: (v: boolean) => void; children?: ReactNode }) {
+  return (
+    <div>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-0.5" disabled={disabled} checked={checked} onChange={(e) => onCheck(e.target.checked)} />
+        <span><b>{title}.</b> <span className="text-muted">{help}</span></span>
+      </label>
+      {checked && children && <div className="ml-5 mt-2 flex flex-wrap gap-3">{children}</div>}
+    </div>
+  );
+}
+
+function RuleNumber({ label, value, min, max, disabled, onChange }: { label: string; value: number; min: number; max: number; disabled: boolean; onChange: (v: number) => void }) {
+  return <TextInput label={label} type="number" min={min} max={max} className="max-w-32" disabled={disabled} value={String(value)} onChange={(e) => onChange(Number(e.target.value))} />;
+}
+
+const CONCESSION_HELP: Record<ConcessionKind, string> = { DISABILITY: "Everyone booked in the Disability quota", SENIOR: "Aged 60 or over", CHILD: "Aged 5 to 11", WOMAN: "Women and girls aged 12 or over" };
+
+/** Percent off train fares for passengers who qualify. */
+function Concessions({ value, disabled, onChange }: { value: ConcessionSettings; disabled: boolean; onChange: (v: ConcessionSettings) => void }) {
+  return (
+    <section className="card space-y-3 p-4 text-sm">
+      <div>
+        <h3 className="font-semibold">Concessions (trains)</h3>
+        <p className="mt-1 text-muted">Percent taken off the fare of each passenger who qualifies; 0 means none. Someone who qualifies for two gets the larger one. Tatkal and Premium Tatkal tickets never get a concession. Staff check proof on board, and a place bought with a concession can't be transferred.</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {CONCESSION_KINDS.map((k) => (
+          <TextInput key={k} label={`${CONCESSION_NAMES[k]} (%)`} hint={CONCESSION_HELP[k]} type="number" min={0} max={MAX_CONCESSION_PCT} disabled={disabled} value={String(value[k])} onChange={(e) => onChange({ ...value, [k]: Number(e.target.value) })} />
+        ))}
+      </div>
     </section>
   );
 }

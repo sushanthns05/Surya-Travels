@@ -15,6 +15,7 @@ import {
 } from "firebase/auth";
 import { auth } from "@/firebase/config";
 import { customerApi } from "@/services/api";
+import { refreshPush, turnPushOff } from "@/services/push";
 import type { AdminRole } from "@shared";
 
 interface AuthState {
@@ -84,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       async login(email, password) {
         await signInWithEmailAndPassword(auth, email, password);
         await ensureProfile();
+        void refreshPush();
       },
       async loginWithGoogle() {
         const provider = new GoogleAuthProvider();
@@ -102,6 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       async logout() {
         sessionStorage.clear();
+        await turnPushOff(); // the next person on this device must not get these alerts
         await signOut(auth);
       },
       async resetPassword(email) {

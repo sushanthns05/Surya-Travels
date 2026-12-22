@@ -22,6 +22,9 @@ import type {
   trainSchema,
 } from "./schemas";
 import { createNotification } from "../notifications/service";
+import { notifyRunCancelled } from "../notifications/disruptions";
+import { dropMealOrders } from "../meals/service";
+import { checkedCoachOrder } from "../trains/coaches";
 
 function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "item";
@@ -58,6 +61,8 @@ export async function upsertTrain(ctx: CallContext, input: z.infer<typeof trainS
   const dup = await db().collection("trains").where("number", "==", input.number).limit(2).get();
   if (dup.docs.some((d) => d.id !== id)) fail("already-exists", `Train number ${input.number} already exists.`);
   const data: Omit<Train, "id"> = {
+    // What the form does not show (service dates, Tatkal settings, coach order, featured) stays as it was.
+    ...(existing.data() as Omit<Train, "id"> | undefined),
     number: input.number,
     name: input.name,
     type: input.type,
@@ -70,7 +75,14 @@ export async function upsertTrain(ctx: CallContext, input: z.infer<typeof trainS
     provider: existing.exists ? (existing.data()?.provider ?? "surya") : "surya",
     routeId: input.routeId ?? null,
   };
+  // A station that is no longer on the route can't be where the train turns round.
+  if (data.reversesAt) data.reversesAt = data.reversesAt.filter((c) => data.stationCodes.includes(c));
   return { id: await auditedUpsert(ctx, "trains", id, data, "train") };
+}
+
+export async function setCoachOrder(ctx: CallContext, input: { trainId: string; order: string[]; reversesAt: string[] }) {
+  await auditedPatch(ctx, "trains", input.trainId, await checkedCoachOrder(ctx, input), "train", "train.coaches");
+  return { ok: true };
 }
 
 export async function setEntityActive(ctx: CallContext, input: { collection: "trains" | "buses" | "operators" | "routes" | "coupons" | "announcements" | "faqs"; id: string; active: boolean }) {
@@ -105,6 +117,8 @@ export async function upsertBus(ctx: CallContext, input: z.infer<typeof busSchem
   const id = input.id ?? `bus-${input.fromCityId}-${input.toCityId}-${input.departureTime.replace(":", "")}-${slugify(input.fleetNo)}`;
   const existing = await db().collection("buses").doc(id).get();
   const data = {
+    // What the form does not show stays as it was.
+    ...existing.data(),
     ...input,
     id: undefined,
     operatorName: op.data()!.name as string,
@@ -142,7 +156,7 @@ export async function updateSchedule(ctx: CallContext, input: z.infer<typeof sch
   const id = scheduleId(input.mode, input.entityId, input.date);
   const trainEntity = input.mode === "train" ? ({ id: entity.id, ...entity.data() } as Train) : null;
   const ref = db().collection("schedules").doc(id);
-  await db().runTransaction(async (tx) => {
+  const newlyCancelled = await db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const invRefs =
       input.mode === "train" && input.capacity
@@ -169,8 +183,17 @@ export async function updateSchedule(ctx: CallContext, input: z.infer<typeof sch
       tx.set(db().collection("busInventory").doc(busInventoryId(input.entityId, input.date)), { busId: input.entityId, date: input.date, bookingOpen: input.bookingOpen && !input.cancelled }, { merge: true });
     }
     writeAudit(ctx, { action: "schedule.update", entityType: "schedule", entityId: id, before: snap.data() ?? null, after: { ...data, updatedAt: undefined, capacity: input.capacity ?? null } }, tx);
+    return input.cancelled && snap.data()?.cancelled !== true;
   });
-  return { id };
+  // Everyone booked on the run hears about it once, when it is cancelled.
+  let notified = 0;
+  if (newlyCancelled) {
+    const e = entity.data()!;
+    const run = input.mode === "train" ? { trainId: input.entityId, startDate: input.date } : { busId: input.entityId, date: input.date };
+    notified = await notifyRunCancelled(run, input.mode === "train" ? `${e.number} ${e.name}` : `Bus ${e.fleetNo}`, (await getSettings()).booking.refundClaims);
+    if (input.mode === "train") await dropMealOrders({ trainId: input.entityId, startDate: input.date }, "Train cancelled");
+  }
+  return { id, notified };
 }
 
 export async function listSchedules(input: { mode: "train" | "bus"; entityId: string; fromDate?: string; days?: number }) {
@@ -212,8 +235,9 @@ export async function updateSettingsDoc(ctx: CallContext, docId: "public" | "ope
  * get the newly usable berths before new customers do.
  */
 export async function updateOperationsSettings(ctx: CallContext, data: z.infer<typeof operationsSettingsSchema>) {
-  const current = (await getSettings()).booking;
-  const booking = data.booking ?? current;
+  const saved = await getSettings();
+  const current = saved.booking;
+  const booking = { ...current, ...data.booking };
   const turningOn = booking.segmentWise && !current.segmentWise;
   if (turningOn) {
     const { conflicts } = await syncBerthRecords({ apply: true, now: ctx.now });
@@ -222,7 +246,7 @@ export async function updateOperationsSettings(ctx: CallContext, data: z.infer<t
       fail("failed-precondition", `Segment-wise booking was not switched on: ${conflicts.length} berth(s) are held by two passengers at once (for example ${c.coach} berth ${c.berth} on the run of ${c.startDate}: ${c.references.join(", ")}). Move one of them in Passenger charts, then try again.`);
     }
   }
-  await updateSettingsDoc(ctx, "operations", { ...data, booking });
+  await updateSettingsDoc(ctx, "operations", { ...data, booking, concessions: { ...saved.concessions, ...data.concessions } });
   const waiting = turningOn ? await confirmWaitingPassengers(ctx.now) : null;
   return { ok: true, ...(waiting ? { confirmedFromWaitlist: waiting.confirmed } : {}) };
 }

@@ -12,6 +12,8 @@ import {
   mergeTatkalSettings,
   mergeQuotaSettings,
   type QuotaSettings,
+  type ConcessionSettings,
+  DEFAULT_CONCESSIONS,
 } from "../shared";
 
 export interface ServerSettings {
@@ -21,6 +23,8 @@ export interface ServerSettings {
   tatkal: TatkalSettings;
   booking: BookingSettings;
   quotas: QuotaSettings;
+  /** Percent off the fare of passengers who qualify (trains). */
+  concessions: ConcessionSettings;
 }
 
 let cache: { at: number; value: ServerSettings } | null = null;
@@ -38,6 +42,7 @@ export async function getSettings(): Promise<ServerSettings> {
       tatkal: mergeTatkalSettings(tk!.data() as Parameters<typeof mergeTatkalSettings>[0]),
       booking: { ...DEFAULT_BOOKING_SETTINGS, ...(d.booking ?? {}) },
       quotas: mergeQuotaSettings(qs!.data() as Parameters<typeof mergeQuotaSettings>[0]),
+      concessions: { ...DEFAULT_CONCESSIONS, ...(d.concessions ?? {}) },
     };
     cache = { at: Date.now(), value };
     return value;
@@ -51,6 +56,7 @@ export async function getSettings(): Promise<ServerSettings> {
       tatkal: mergeTatkalSettings(undefined),
       booking: { ...DEFAULT_BOOKING_SETTINGS },
       quotas: mergeQuotaSettings(undefined),
+      concessions: { ...DEFAULT_CONCESSIONS },
     };
   }
 }
@@ -81,6 +87,7 @@ export function cachedSettings(): ServerSettings {
       tatkal: mergeTatkalSettings(undefined),
       booking: { ...DEFAULT_BOOKING_SETTINGS },
       quotas: mergeQuotaSettings(undefined),
+      concessions: { ...DEFAULT_CONCESSIONS },
     }
   );
 }

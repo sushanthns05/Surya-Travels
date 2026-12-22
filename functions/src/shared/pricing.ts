@@ -9,6 +9,7 @@ import type {
   TransportMode,
 } from "./types";
 import { todayIST } from "./time";
+import { concessionLines, concessionTotal, type PassengerConcession } from "./concessions";
 
 /** Fixed reservation charge per passenger, in rupees (simulated). */
 export const RESERVATION_CHARGE_RUPEES: Record<TrainClass, number> = {
@@ -91,17 +92,22 @@ export function computeTotals(
   discountPaise = 0,
   couponCode: string | null = null,
   baseLabel = "Base fare",
+  concessions: PassengerConcession[] = [],
 ): FareBreakdown {
+  // `discountPaise` is the coupon's part; the stored discount includes the concessions as well.
+  const couponPaise = discountPaise;
+  discountPaise += concessionTotal(concessions);
   const afterDiscount = Math.max(0, basePaise - discountPaise);
   const convenienceFeePaise =
     rupeesToPaise(fees.convenienceFeeFlatRupees) + Math.round((afterDiscount * fees.convenienceFeePercent) / 100);
   const taxPaise = Math.round((convenienceFeePaise * fees.gstPercentOnFee) / 100);
   const totalPaise = afterDiscount + convenienceFeePaise + taxPaise;
   const lines = [{ label: baseLabel, amountPaise: basePaise }];
-  if (discountPaise > 0) lines.push({ label: `Discount${couponCode ? ` (${couponCode})` : ""}`, amountPaise: -discountPaise });
+  lines.push(...concessionLines(concessions));
+  if (couponPaise > 0) lines.push({ label: `Discount${couponCode ? ` (${couponCode})` : ""}`, amountPaise: -couponPaise });
   if (convenienceFeePaise > 0) lines.push({ label: "Convenience fee", amountPaise: convenienceFeePaise });
   if (taxPaise > 0) lines.push({ label: `GST on convenience fee (${fees.gstPercentOnFee}%)`, amountPaise: taxPaise });
-  return { basePaise, discountPaise, convenienceFeePaise, taxPaise, totalPaise, couponCode, lines };
+  return { basePaise, discountPaise, convenienceFeePaise, taxPaise, totalPaise, couponCode, lines, ...(concessions.length ? { concessions } : {}) };
 }
 
 export interface RefundQuote {
@@ -118,9 +124,22 @@ export interface RefundQuote {
  * Refund on cancellation. Convenience fee and GST are non-refundable; refund is a percentage of
  * (base − discount) minus any flat per-passenger train cancellation charge.
  */
-/** Each passenger's part of an amount paid for the whole ticket. Under-5s travel free; the parts always add up exactly. */
-export function passengerShares(netPaise: number, ages: number[]): number[] {
+/**
+ * Each passenger's part of an amount paid for the whole ticket. Under-5s travel free; the parts always add up exactly.
+ * With concessions, everyone's part follows their own fare after the concession.
+ */
+export function passengerShares(netPaise: number, ages: number[], fare?: { basePaise: number; concessions?: PassengerConcession[] }): number[] {
   const paying = chargeablePassengers(ages);
+  if (paying && fare?.concessions?.length) {
+    const own = fare.basePaise / paying;
+    const weights = ages.map((a, i) => (a < CHILD_FREE_AGE ? 0 : Math.max(0, own - (fare.concessions!.find((c) => c.passenger === i)?.amountPaise ?? 0))));
+    const total = weights.reduce((n, w) => n + w, 0);
+    if (total > 0) {
+      const parts = weights.map((w) => Math.floor((netPaise * w) / total));
+      let left = netPaise - parts.reduce((n, p) => n + p, 0);
+      return parts.map((p, i) => p + (weights[i]! > 0 && left-- > 0 ? 1 : 0));
+    }
+  }
   const each = paying ? Math.floor(netPaise / paying) : 0;
   let extra = paying ? netPaise - each * paying : 0;
   return ages.map((a) => (a < CHILD_FREE_AGE ? 0 : each + (extra-- > 0 ? 1 : 0)));
@@ -198,11 +217,12 @@ export function computeTrainRefund(
     classCode?: TrainClass;
     tatkal: boolean;
     passengers: { age: number; status?: TicketStatus }[];
+    concessions?: PassengerConcession[];
     /** Positions of the passengers being cancelled. */
     selected: number[];
   },
 ): RefundQuote {
-  const shares = passengerShares(Math.max(0, args.basePaise - args.discountPaise), args.passengers.map((p) => p.age));
+  const shares = passengerShares(Math.max(0, args.basePaise - args.discountPaise), args.passengers.map((p) => p.age), args);
   const paying = args.selected.filter((i) => (args.passengers[i]?.age ?? 0) >= CHILD_FREE_AGE && args.passengers[i]!.status !== "CAN");
   const queued = paying.filter((i) => args.passengers[i]!.status === "RAC" || args.passengers[i]!.status === "WL");
   const confirmed = paying.filter((i) => !queued.includes(i));

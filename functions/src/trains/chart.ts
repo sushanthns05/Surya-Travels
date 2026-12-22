@@ -7,7 +7,7 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";
 import { writeAudit } from "../lib/audit";
-import { CHILD_FREE_AGE, quotaCounts, stockOf, TRAIN_CLASSES, type Quota, type TrainClass } from "../shared";
+import { CHILD_FREE_AGE, quotaCounts, stockOf, TRAIN_CLASSES, type BoardingPoint, type Quota, type TrainClass } from "../shared";
 import { COACH_PREFIX, PER_COACH, berthSeq, cnfLabel, inventoryFromSnap, loadTrain, simulatedBerth, trainInventoryId, writeTrainInventory, type Berth, type Leg, type PassengerAllocation } from "./service";
 import { getSettings } from "../lib/settings";
 import { holdsBerth, isFreeFor, legsOverlap, moveRecord, occupyBerth, otherLegs, vacateBerth } from "./berths";
@@ -21,7 +21,7 @@ interface ChartBooking {
   uid: string;
   contact: { email: string; phone: string };
   chartPrepared?: boolean;
-  journey: { trainId: string; trainNumber: string; trainName: string; startDate: string; journeyDate: string; from: string; to: string; classCode: TrainClass; quota?: Quota };
+  journey: { trainId: string; trainNumber: string; trainName: string; startDate: string; journeyDate: string; from: string; to: string; classCode: TrainClass; quota?: Quota; boardAt?: BoardingPoint | null; currentBooking?: boolean };
   passengers: { name: string; age: number; gender: string; allocation?: PassengerAllocation }[];
   idProof?: { type: string; last4: string; passenger: number } | null;
   createdAt?: { toMillis(): number };
@@ -59,6 +59,8 @@ export async function getTrainChart(q: { trainId?: string; trainNumber?: string;
       quota: b.journey.quota ?? "GN",
       from: b.journey.from,
       to: b.journey.to,
+      boardAt: b.journey.boardAt?.code ?? null,
+      currentBooking: !!b.journey.currentBooking,
       journeyDate: b.journey.journeyDate,
       contact: b.contact,
       bookedAt: b.createdAt?.toMillis() ?? null,

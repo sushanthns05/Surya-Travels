@@ -90,7 +90,7 @@ export function AdminCounterBooking() {
     setBusy("quote");
     setError(null);
     try {
-      const r = await adminApi<{ fare: FareBreakdown }>("counterQuote", { trainId: train.id, classCode: cls, quota, from, to, date, passengers: passengers().map((p) => ({ age: p.age })) });
+      const r = await adminApi<{ fare: FareBreakdown }>("counterQuote", { trainId: train.id, classCode: cls, quota, from, to, date, passengers: passengers().map((p) => ({ age: p.age, gender: p.gender })) });
       setQuote(r.fare);
     } catch (e) {
       setError(errorMessage(e));

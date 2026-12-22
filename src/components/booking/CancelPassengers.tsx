@@ -1,4 +1,5 @@
 import type { Booking } from "@/services/bookings";
+import { tr, useLang } from "@/i18n";
 
 /** Positions of the passengers still travelling on a booking. */
 export const travelling = (b: Booking) => b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [] : [i]));
@@ -8,9 +9,10 @@ export const canCancelSome = (b: Booking) => b.mode === "train" && b.status === 
 
 /** Tick boxes choosing who is cancelled. */
 export function CancelPassengers({ booking, selected, onChange, disabled }: { booking: Booking; selected: number[]; onChange: (positions: number[]) => void; disabled?: boolean }) {
+  useLang();
   return (
     <fieldset disabled={disabled}>
-      <legend className="label">Passengers to cancel</legend>
+      <legend className="label">{tr("Passengers to cancel")}</legend>
       <ul className="divide-y divide-line rounded-lg border border-line">
         {travelling(booking).map((i) => {
           const p = booking.passengers[i]!;

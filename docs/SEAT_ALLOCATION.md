@@ -81,6 +81,36 @@ Rules: `shared/quotas.ts`; inventory: `trains/service.ts`; settings: `trains/quo
 stay on the booking with status `CAN`, their berths go to the queue, and their refund is worked out from their own
 share of the fare and their own status. Someone aged 12 or over must stay on the ticket.
 
+### After the chart: current booking
+
+The chart for a journey is prepared 4 hours before it leaves its boarding station. From then on General sells only the
+berths still vacant, as confirmed berths (`currentBookingFree`): free berths, less those held back by staff, less one for
+every RAC passenger. RAC and the waiting list are closed. Online sales stop 30 minutes before departure (Admin →
+Settings); the counter can sell until the train leaves. Unpaid bookings expire at departure at the latest, and a payment
+that arrives after departure is refunded. The public vacant berth chart (`trains/vacantBerths.ts`) reads the inventory only.
+
+### Still waitlisted at the chart: moving to another train (`trains/alternateMove.ts`)
+
+When a chart is prepared, a General ticket whose passengers are all still waitlisted is normally cancelled and refunded.
+If the customer agreed (`alternateOk`), Surya first looks for another train between the same stations in the same class:
+leaving no earlier than the booked one, at least 1 hour from now, and within the hours set by the admins (12 by default).
+The first train with a confirmed berth for everyone is taken. Berths are checked and taken in the same transaction as the
+chart, so a berth can't also be sold to someone else. The PNR and the amount paid stay the same. If no train has room, the
+ticket is cancelled and refunded as before. A ticket with some passengers confirmed or on RAC is not moved.
+
+### Waitlist chance (`trains/waitlistChance.ts`)
+
+The same transaction counts each passenger's result against the waitlist position they booked at (`waitlistStats`). A
+chance is shown only from 20 past passengers at about that position, on that train or else in that class, to the nearest 5%.
+
+### Changes to a ticket (`bookings/changes.ts`)
+
+- A new boarding station is stored in `journey.boardAt`. The berth stays sold from the original station, so nothing is
+  released and the fare and refund times don't change.
+- A transfer changes the passenger's name, age and gender and keeps their berth. It is allowed once per ticket, and not
+  for Tatkal, Premium Tatkal, Disability, Duty Pass or Emergency tickets, nor for a place bought with a concession.
+- An approved refund claim (`bookings/claims.ts`) goes through the normal cancellation, so berths return to the stock.
+
 ## Buses (`functions/src/buses/service.ts`, `buses/tatkal.ts`)
 
 `busInventory/{busId}_{date}` holds `booked` (seat → booking) and `holds` (seat → hold with `uid`, `expiresAt`,

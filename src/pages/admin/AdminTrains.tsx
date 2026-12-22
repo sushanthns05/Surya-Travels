@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { collection, orderBy, query } from "@/services/store";
 import clsx from "clsx";
-import { ArrowDown, ArrowUp, GripVertical, Plus, Pencil, Power, Trash2, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, Plus, Pencil, Power, Trash2, Search, TrainTrack } from "lucide-react";
 import { Alert, Badge, Button, DemoBadge, Modal, PageHeader, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { db } from "@/services/store";
 import { adminApi, ApiError, errorMessage } from "@/services/api";
 import { TRAIN_CLASSES, TRAIN_CLASS_NAMES, runningDaysLabel, type Train, type TrainClass, type TrainStop } from "@shared";
 import { useCanEdit } from "./AdminApp";
 import { FasterTimetableCard } from "@/components/admin/FasterTimetableCard";
+import { CoachOrderEditor } from "@/components/admin/CoachOrderEditor";
 import { StationInput, moveItem, useRowDrag } from "@/components/admin/StopsPicker";
 import { AdminSection, DayPicker, FieldErrors, TableWrap, usePagedQuery } from "./adminCommon";
 
@@ -15,6 +16,7 @@ export function AdminTrains() {
   const canEdit = useCanEdit();
   const list = usePagedQuery<Train>(() => query(collection(db, "trains"), orderBy("number")), [], 1000);
   const [editing, setEditing] = useState<Train | "new" | null>(null);
+  const [coaches, setCoaches] = useState<Train | null>(null);
   const [q, setQ] = useState("");
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const rows = useMemo(() => list.items.filter((t) => !q || `${t.number} ${t.name} ${t.stationCodes?.join(" ")}`.toLowerCase().includes(q.toLowerCase())), [list.items, q]);
@@ -56,6 +58,7 @@ export function AdminTrains() {
                       {canEdit && (
                         <>
                           <button className="rounded p-1.5 hover:bg-canvas" aria-label={`Edit ${t.number}`} onClick={() => setEditing(t)}><Pencil className="size-4" /></button>
+                          <button className="rounded p-1.5 hover:bg-canvas" aria-label={`Coach order of ${t.number}`} title="Coach order" onClick={() => setCoaches(t)}><TrainTrack className="size-4" /></button>
                           <button className="rounded p-1.5 hover:bg-canvas" aria-label={`${t.active ? "Deactivate" : "Activate"} ${t.number}`} onClick={() => act(() => adminApi("setEntityActive", { collection: "trains", id: t.id, active: !t.active }), `Train ${t.number} ${t.active ? "deactivated" : "activated"}.`)}><Power className="size-4" /></button>
                           <button className="rounded p-1.5 text-red-700 hover:bg-red-50" aria-label={`Delete ${t.number}`} onClick={() => confirm(`Delete train ${t.number}? Trains with bookings can only be deactivated.`) && act(() => adminApi("deleteEntity", { collection: "trains", id: t.id }), `Train ${t.number} deleted.`)}><Trash2 className="size-4" /></button>
                         </>
@@ -75,6 +78,7 @@ export function AdminTrains() {
           </div>
         )}
       </AdminSection>
+      {coaches && <CoachOrderEditor train={coaches} onClose={() => setCoaches(null)} onSaved={() => { setCoaches(null); setMsg({ kind: "success", text: `Coach order of ${coaches.number} saved.` }); }} />}
       {editing && <TrainEditor initial={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={(n) => { setEditing(null); setMsg({ kind: "success", text: `Train ${n} saved.` }); void list.reload(); }} />}
     </div>
   );

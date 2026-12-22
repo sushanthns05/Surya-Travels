@@ -9,6 +9,7 @@ import { errorMessage, paymentApi } from "@/services/api";
 import { watchBooking, type Booking } from "@/services/bookings";
 import { bookingTitle } from "@/utils/bookingText";
 import { SuryaPayUpi } from "@/components/payments/SuryaPayUpi";
+import { tr, useLang } from "@/i18n";
 
 type Order =
   | {
@@ -25,9 +26,10 @@ type Order =
   | { mode: "already-paid"; bookingId: string };
 
 export function PaymentPage() {
+  useLang();
   const { bookingId = "" } = useParams();
   const navigate = useNavigate();
-  useDocumentTitle("Payment");
+  useDocumentTitle(tr("Payment"));
   const [booking, setBooking] = useState<Booking | null | undefined>(undefined);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
@@ -54,8 +56,8 @@ export function PaymentPage() {
     setSubmittedUtr(res.utr);
   };
 
-  if (booking === undefined) return <Spinner label="Loading booking" className="py-24" />;
-  if (!booking) return <div className="container-page py-10"><EmptyState title="Booking not found">{loadErr}</EmptyState></div>;
+  if (booking === undefined) return <Spinner label={tr("Loading booking")} className="py-24" />;
+  if (!booking) return <div className="container-page py-10"><EmptyState title={tr("Booking not found")}>{loadErr}</EmptyState></div>;
 
   const expired = booking.status === "EXPIRED" || (booking.status === "PENDING_PAYMENT" && left === 0 && !submittedUtr);
   if (booking.status !== "PENDING_PAYMENT" || expired) {
@@ -63,10 +65,10 @@ export function PaymentPage() {
       <div className="container-page max-w-2xl py-10">
         <EmptyState
           icon={<XCircle className="size-6" />}
-          title={expired ? "Payment window expired" : booking.status === "FAILED" ? "Booking could not be completed" : `Booking ${booking.status.toLowerCase().replace("_", " ")}`}
-          action={<div className="flex gap-2"><Link to={booking.mode === "train" ? "/trains" : "/buses"}><Button>Start a new booking</Button></Link><Link to={`/booking/confirmation/${booking.id}`}><Button variant="outline">View booking</Button></Link></div>}
+          title={expired ? tr("Payment window expired") : booking.status === "FAILED" ? tr("Booking could not be completed") : tr("Booking {0}", booking.status.toLowerCase().replace("_", " "))}
+          action={<div className="flex gap-2"><Link to={booking.mode === "train" ? "/trains" : "/buses"}><Button>{tr("Start a new booking")}</Button></Link><Link to={`/booking/confirmation/${booking.id}`}><Button variant="outline">{tr("View booking")}</Button></Link></div>}
         >
-          {expired ? "The time to complete payment has passed and any held seats were released. No money was taken for this booking." : booking.failureReason ?? ""}
+          {expired ? tr("The time to complete payment has passed and any held seats were released. No money was taken for this booking.") : booking.failureReason ?? ""}
         </EmptyState>
       </div>
     );
@@ -76,12 +78,12 @@ export function PaymentPage() {
     <div className="container-page max-w-4xl py-6">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Complete your payment</h1>
-          <p className="text-sm text-muted">Booking reference <b className="text-ink">{booking.reference}</b> · {bookingTitle(booking)}</p>
+          <h1 className="text-2xl font-bold">{tr("Complete your payment")}</h1>
+          <p className="text-sm text-muted">{tr("Booking reference {0} · {1}", <b className="text-ink">{booking.reference}</b>, bookingTitle(booking))}</p>
         </div>
         {!submittedUtr && (
           <div className="rounded-lg bg-sun-50 px-3 py-2 text-sm font-semibold text-amber-900" role="timer" aria-live="polite">
-            <Clock className="mr-1 inline size-4" />Pay within {formatCountdown(left)}
+            <Clock className="mr-1 inline size-4" />{tr("Pay within {0}", formatCountdown(left))}
           </div>
         )}
       </div>
@@ -90,7 +92,7 @@ export function PaymentPage() {
         <section className="card p-5">
           {error && <Alert kind="error" className="mb-4">{error}</Alert>}
           {!order ? (
-            <Spinner label="Preparing payment" />
+            <Spinner label={tr("Preparing payment")} />
           ) : order.mode === "upi" ? (
             <SuryaPayUpi
               amountPaise={order.amountPaise}
@@ -103,10 +105,10 @@ export function PaymentPage() {
               onSubmitUtr={handleSubmitUtr}
             />
           ) : (
-            <Spinner label="Finalising" />
+            <Spinner label={tr("Finalising")} />
           )}
           <p className="mt-6 flex items-center gap-1.5 text-xs text-muted">
-            <Lock className="size-3.5" /> Pay directly to Surya Travels via UPI. Amounts are calculated on our servers and we never ask for your card number or UPI PIN.
+            <Lock className="size-3.5" />{" "}{tr("Pay directly to Surya Travels via UPI. Amounts are calculated on our servers and we never ask for your card number or UPI PIN.")}
           </p>
         </section>
         <aside className="card h-fit p-5"><FareSummary fare={booking.fare} /></aside>

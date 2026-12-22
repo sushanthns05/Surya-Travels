@@ -1,26 +1,27 @@
 import { Link } from "react-router";
 import { clsx } from "clsx";
 import { ArrowRight } from "lucide-react";
-import { formatDuration, formatINR, getStation, isHeldQuota, QUOTA_NAMES, runningDaysLabel, TRAIN_CLASS_NAMES, type PublicHeldQuota, type ClassAvailability, type Quota, type TrainSearchResult } from "@shared";
+import {formatINR, getStation, isHeldQuota, QUOTA_NAMES, runningDaysLabel, TRAIN_CLASS_NAMES, type PublicHeldQuota, type ClassAvailability, type Quota, type TrainSearchResult } from "@shared";
+import { sayDuration, dateLocale, say, sayDays, tr, useLang } from "@/i18n";
 
 const opensLabel = (epoch: number) =>
-  new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(epoch);
+  new Intl.DateTimeFormat(dateLocale(), { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(epoch);
 
 export function availabilityText(c: Pick<ClassAvailability, "status" | "count"> & { opensAtEpoch?: number }, quota: Quota = "GN"): string {
   const tq = quota === "TQ" ? "TQ " : "";
   switch (c.status) {
     case "NOT_OPEN_YET":
-      return c.opensAtEpoch ? `OPENS ${opensLabel(c.opensAtEpoch)}` : "NOT OPEN YET";
+      return c.opensAtEpoch ? tr("OPENS {0}", opensLabel(c.opensAtEpoch)) : tr("NOT OPEN YET");
     case "AVAILABLE":
-      return `AVAILABLE ${c.count}`;
+      return tr("AVAILABLE {0}", c.count);
     case "RAC":
       return `RAC ${c.count}`;
     case "WAITLIST":
       return `${tq}WL ${c.count}`;
     case "BOOKING_CLOSED":
-      return "BOOKING CLOSED";
+      return tr("BOOKING CLOSED");
     default:
-      return "NOT AVAILABLE";
+      return tr("NOT AVAILABLE");
   }
 }
 
@@ -40,16 +41,20 @@ export function quotaView(c: ClassAvailability, quota: Quota) {
 
 /** Demand shown under a class, worked out only from real bookings on this train and date. */
 export function DemandHint({ c, status, count, quota }: { c: ClassAvailability; status: ClassAvailability["status"]; count: number; quota: Quota }) {
-  if (c.chartPrepared) return <p className="text-[11px] font-medium text-muted">Chart prepared</p>;
-  if (status === "AVAILABLE" && count <= 10) return <p className="text-[11px] font-semibold text-red-600">Only {count} left</p>;
-  if (status === "AVAILABLE" && quota === "GN" && (c.bookedPct ?? 0) >= 75) return <p className="text-[11px] font-semibold text-orange-600">Filling fast · {c.bookedPct}% booked</p>;
-  if (status === "RAC" || status === "WAITLIST") return <p className="text-[11px] font-medium text-amber-700">All berths booked</p>;
+  useLang();
+  if (c.currentBooking && quota === "GN") return <p className="text-[11px] font-semibold text-royal-700">{tr("Current booking")}</p>;
+  if (c.chartPrepared) return <p className="text-[11px] font-medium text-muted">{tr("Chart prepared")}</p>;
+  if (status === "AVAILABLE" && count <= 10) return <p className="text-[11px] font-semibold text-red-600">{tr("Only {0} left", count)}</p>;
+  if (status === "AVAILABLE" && quota === "GN" && (c.bookedPct ?? 0) >= 75) return <p className="text-[11px] font-semibold text-orange-600">{tr("Filling fast · {0}% booked", c.bookedPct)}</p>;
+  if (status === "WAITLIST" && quota === "GN" && c.chance) return <p className="text-[11px] font-medium text-amber-700">{tr("About {0}% got a berth before", c.chance.pct)}</p>;
+  if (status === "RAC" || status === "WAITLIST") return <p className="text-[11px] font-medium text-amber-700">{tr("All berths booked")}</p>;
   return null;
 }
 
 export const isBookableStatus = (s: ClassAvailability["status"]) => s === "AVAILABLE" || s === "RAC" || s === "WAITLIST";
 
 export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchResult; preferredClass?: string; quota?: Quota }) {
+  useLang();
   const q = (cls?: string) => {
     const p = new URLSearchParams({ from: t.from, to: t.to, date: t.journeyDate });
     if (cls) p.set("class", cls);
@@ -64,9 +69,9 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
             <h3 className="font-semibold">
               <span className="mr-2 rounded bg-navy-50 px-1.5 py-0.5 text-xs font-bold text-navy-900">{t.number}</span>
               {t.name}
-              {t.featured && <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2 py-0.5 align-middle text-[11px] font-bold text-white shadow-sm">★ Featured</span>}
+              {t.featured && <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2 py-0.5 align-middle text-[11px] font-bold text-white shadow-sm">{tr("★ Featured")}</span>}
             </h3>
-            <p className="mt-1 text-xs text-muted">{t.type} · Runs {runningDaysLabel(t.runningDays)} · {t.distanceKm} km</p>
+            <p className="mt-1 text-xs text-muted">{tr("{0} · Runs {1} · {2} km", t.type, sayDays(runningDaysLabel(t.runningDays)), t.distanceKm)}</p>
           </div>
 
         </div>
@@ -76,7 +81,7 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
             <p className="truncate text-sm text-muted" title={getStation(t.from)?.name}>{getStation(t.from)?.name ?? t.from} ({t.from})</p>
           </div>
           <div className="flex flex-col items-center text-xs text-muted">
-            <span>{formatDuration(t.durationMin)}</span>
+            <span>{sayDuration(t.durationMin)}</span>
             <span className="my-1 h-px w-16 bg-line sm:w-28" aria-hidden />
           </div>
           <div className="text-right">
@@ -91,7 +96,7 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
               return (
                 <div key={c.classCode} className="min-w-[8.5rem] shrink-0 rounded-lg border border-dashed border-line px-3 py-2 text-muted">
                   <span className="text-sm font-bold">{c.classCode}</span>
-                  <p className="mt-0.5 text-xs">No {QUOTA_NAMES[quota]} quota</p>
+                  <p className="mt-0.5 text-xs">{tr("No {0} quota", say(QUOTA_NAMES[quota]))}</p>
                 </div>
               );
             return (
@@ -102,7 +107,7 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
                   "min-w-[8.5rem] shrink-0 rounded-lg border px-3 py-2 transition-colors hover:border-royal-600/50 hover:bg-royal-50/40",
                   preferredClass === c.classCode ? "border-royal-600 bg-royal-50/50" : "border-line",
                 )}
-                aria-label={`${TRAIN_CLASS_NAMES[c.classCode]}${quota !== "GN" ? ` ${QUOTA_NAMES[quota]}` : ""}: ${availabilityText(v, quota)}, ${formatINR(v.farePaise)}`}
+                aria-label={`${say(TRAIN_CLASS_NAMES[c.classCode])}${quota !== "GN" ? ` ${say(QUOTA_NAMES[quota])}` : ""}: ${availabilityText(v, quota)}, ${formatINR(v.farePaise)}`}
               >
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-sm font-bold">{c.classCode}</span>
@@ -116,11 +121,11 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
         </div>
       </div>
       <div className="flex items-center justify-between gap-3 border-t border-line bg-canvas/60 px-4 py-2.5 sm:px-5">
-        <p className="text-xs text-muted">Live seat availability · refreshes automatically</p>
+        <p className="text-xs text-muted">{tr("Live seat availability · refreshes automatically")}</p>
         <div className="flex gap-2">
-          <Link to={q()} className="hidden h-9 items-center rounded-lg px-3 text-sm font-semibold text-navy-900 hover:bg-white sm:inline-flex">View details</Link>
+          <Link to={q()} className="hidden h-9 items-center rounded-lg px-3 text-sm font-semibold text-navy-900 hover:bg-white sm:inline-flex">{tr("View details")}</Link>
           <Link to={q(preferredClass || t.classes.find((c) => { const v = quotaView(c, quota); return v && isBookableStatus(v.status); })?.classCode)} className="inline-flex h-9 items-center gap-1 rounded-lg bg-royal-600 px-3 text-sm font-semibold text-white hover:bg-royal-700">
-            Book now <ArrowRight className="size-4" />
+            {tr("Book now")}{" "}<ArrowRight className="size-4" />
           </Link>
         </div>
       </div>

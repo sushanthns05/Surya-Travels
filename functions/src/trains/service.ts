@@ -46,10 +46,12 @@ import {
   type TrainClass,
   type TrainSearchResult,
   type TrainStop,
-  CHART_LEAD_MS,
+  isAfterChart,
+  currentBookingClosesAt,
   trainForJourney,
   type BerthRule,
 } from "../shared";
+import { addChances } from "./waitlistChance";
 import { freeOnLeg, occupyBerth, pickForRule, quotaFree, vacateBerth, type Berth, type Leg, type PassengerAllocation, type TrainInventoryState } from "./berths";
 
 export const WL_QUOTA = 40;
@@ -178,6 +180,20 @@ export function availabilityOf(inv: TrainInventoryState, cls: TrainClass, leg?: 
   return { status: "NOT_AVAILABLE", count: 0 };
 }
 
+/**
+ * Berths that can be sold after the chart: vacant ones, less one for every RAC passenger, who has first claim on
+ * them, and less the ones held back by staff.
+ */
+export const currentBookingFree = (inv: TrainInventoryState, leg?: Leg) => Math.max(0, freeOnLeg(inv, leg) - inv.rac);
+
+/** Availability after the chart (General quota): confirmed berths only, until booking closes shortly before departure. */
+export function currentBookingAvailability(inv: TrainInventoryState, leg: Leg, departureEpoch: number, now: number): { status: AvailabilityStatus; count: number } {
+  const rules = cachedSettings().booking;
+  if (!inv.bookingOpen || !rules.currentBooking || now >= currentBookingClosesAt(departureEpoch, rules)) return { status: "BOOKING_CLOSED", count: 0 };
+  const count = currentBookingFree(inv, leg);
+  return count > 0 ? { status: "AVAILABLE", count } : { status: "NOT_AVAILABLE", count: 0 };
+}
+
 export async function loadTrain(trainId: string, tx?: Transaction): Promise<Train> {
   const ref = db().collection("trains").doc(trainId);
   const snap = tx ? await tx.get(ref) : await ref.get();
@@ -218,7 +234,7 @@ export function sameCityCodes(code: string): string[] {
   return STATIONS.filter((s) => s.city === st.city).map((s) => s.code);
 }
 
-async function scheduleOpenMap(keys: string[]): Promise<Map<string, boolean>> {
+export async function scheduleOpenMap(keys: string[]): Promise<Map<string, boolean>> {
   const m = new Map<string, boolean>();
   if (!keys.length) return m;
   const refs = keys.map((k) => db().collection("schedules").doc(k));
@@ -263,18 +279,18 @@ export async function buildResults(
   const lastBookable = addDays(todayIST(now), bookingWindowDays);
   const { smartFare: rules } = await getSettings();
 
-  return rows.map(({ m, times, seg }) => {
+  const results = rows.map(({ m, times, seg }): TrainSearchResult => {
     const departed = times.departureEpoch <= now;
     const open = !departed && journeyDate <= lastBookable && (schedules.get(scheduleId("train", m.train.id, times.startDate)) ?? true);
     const classes: ClassAvailability[] = TRAIN_CLASSES.filter((c) => m.train.classes[c]).map((cls) => {
       const inv = inventoryFromSnap(invMap.get(trainInventoryId(m.train.id, times.startDate, cls)), m.train, times.startDate, cls, open, "GN", now);
-      const chartPrepared = !departed && times.departureEpoch - now <= CHART_LEAD_MS;
-      let av = availabilityOf(inv, cls, m);
-      if (chartPrepared && av.status === "WAITLIST") av = { status: "NOT_AVAILABLE", count: 0 };
+      const chartPrepared = !departed && isAfterChart(times.departureEpoch, now);
+      const av = chartPrepared ? currentBookingAvailability(inv, m, times.departureEpoch, now) : availabilityOf(inv, cls, m);
+      const current = chartPrepared && av.status === "AVAILABLE" ? { currentBooking: { closesAtEpoch: currentBookingClosesAt(times.departureEpoch, cachedSettings().booking) } } : {};
       const bookedPct = inv.capacity > 0 ? Math.min(100, Math.round((inv.booked / inv.capacity) * 100)) : 0;
       const sf = smartTrainFare(m.train, cls, m.from, m.to, times.departureEpoch, now, rules);
       const farePaise = sf.farePaise;
-      const out: ClassAvailability = { classCode: cls, ...av, farePaise, simulated: m.train.isDemo, bookedPct, ...(chartPrepared ? { chartPrepared } : {}), ...(sf.pct ? { smartFare: { pct: sf.pct, reasons: sf.reasons } } : {}) };
+      const out: ClassAvailability = { classCode: cls, ...av, farePaise, simulated: m.train.isDemo, bookedPct, ...(chartPrepared ? { chartPrepared } : {}), ...current, ...(sf.pct ? { smartFare: { pct: sf.pct, reasons: sf.reasons } } : {}) };
       const tr = tatkalRulesFor(m.train);
       if (isTatkalClass(cls, tr)) {
         const opensAtEpoch = tatkalOpensAt(times.startDate, cls, tr);
@@ -327,6 +343,8 @@ export async function buildResults(
       provider: m.train.provider,
     };
   });
+  await addChances(results, now);
+  return results;
 }
 
 // Search results are shared for 20 s: availability refreshes often enough while keeping Firestore reads low.
@@ -337,7 +355,7 @@ export function searchTrains(q: { from: string; to: string; date: string; classC
 }
 
 /** Trains that stop at exactly these stations, in this order (boarding stop must have a departure). */
-function matchTrains(all: Train[], fromCodes: string[], toCodes: Set<string>, classCode?: TrainClass) {
+export function matchTrains(all: Train[], fromCodes: string[], toCodes: Set<string>, classCode?: TrainClass) {
   const trains = all.filter((t) => t.active && t.stationCodes?.some((c) => fromCodes.includes(c)));
   const matches: { train: Train; from: string; to: string }[] = [];
   for (const train of trains) {

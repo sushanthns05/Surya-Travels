@@ -86,6 +86,33 @@ async function staleWhileRevalidate(request) {
   return cached || network;
 }
 
+/* Alerts: shown here for open and closed tabs alike. A tap opens the ticket, in the open tab if there is one. */
+self.addEventListener("push", (event) => {
+  let d = {};
+  try {
+    d = event.data.json().data || {};
+  } catch {
+    // Not one of ours.
+  }
+  if (!d.title) return;
+  event.waitUntil(self.registration.showNotification(d.title, { body: d.body, tag: d.tag, renotify: !!d.tag, icon: "/icons/icon-192.png", badge: "/icons/icon-192.png", data: { url: d.url } }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const path = (event.notification.data || {}).url || "/";
+  const target = new URL(path, self.location.origin);
+  if (target.origin !== self.location.origin) return;
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (tabs) => {
+      const tab = tabs.find((t) => new URL(t.url).origin === self.location.origin);
+      if (!tab) return self.clients.openWindow(target.href);
+      await tab.focus();
+      return tab.navigate(target.href).catch(() => self.clients.openWindow(target.href));
+    }),
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;

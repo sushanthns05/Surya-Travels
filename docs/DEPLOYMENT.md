@@ -22,6 +22,12 @@ The project is shared with other apps. Deploy **only** the Surya Travels resourc
 7. **First day of service**: set `SERVICE_START_DATE=YYYY-MM-DD` in `functions/.env` if it should not be the day after
    the timetable is loaded.
 
+## Push alerts
+
+- **Website:** works with the Firebase web app settings already in use. To use your own Web Push key, create it in Firebase console → Project settings → Cloud Messaging and set `VITE_FIREBASE_VAPID_KEY` before building.
+- **Server:** needs the Firebase service account it already uses, with Cloud Messaging allowed.
+- **Android:** in Firebase console, add an Android app with the package name from `capacitor.config.ts`, download `google-services.json` into `android/app/`, then run `npm run android:build`. Without that file the app builds and works, but has no alerts.
+
 ## Release checklist
 
 ```bash

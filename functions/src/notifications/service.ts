@@ -2,6 +2,8 @@ import { FieldValue } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { db } from "../lib/firebase";
 import { deliverTicket } from "./messages";
+import { sendPush } from "./push";
+import type { PushAlert } from "./pushText";
 
 export type NotificationType =
   | "BOOKING_CONFIRMED"
@@ -12,10 +14,14 @@ export type NotificationType =
   | "REFUND_UPDATE"
   | "ANNOUNCEMENT"
   | "BOOKING_FAILED"
-  | "BOOKING_STATUS";
+  | "BOOKING_STATUS"
+  | "DELAY";
 
-/** In-app notification (users/{uid}/notifications). Owners may only toggle `read`. */
-export async function createNotification(uid: string, n: { type: NotificationType; title: string; body: string; bookingId?: string }): Promise<void> {
+/**
+ * In-app notification (users/{uid}/notifications). Owners may only toggle `read`. With `push`, the news also goes to
+ * the devices where the customer switched alerts on.
+ */
+export async function createNotification(uid: string, { push, ...n }: { type: NotificationType; title: string; body: string; bookingId?: string; push?: PushAlert }): Promise<void> {
   if (uid.startsWith("counter:")) return; // counter ticket for a customer without an account
   try {
     await db().collection("users").doc(uid).collection("notifications").add({
@@ -27,6 +33,7 @@ export async function createNotification(uid: string, n: { type: NotificationTyp
   } catch (e) {
     logger.warn("Failed to create notification", { type: n.type, err: (e as Error).message });
   }
+  if (push) await sendPush(uid, push, n.bookingId);
 }
 
 /** Booking confirmed: in-app notification, then the email with the e-ticket PDF. */

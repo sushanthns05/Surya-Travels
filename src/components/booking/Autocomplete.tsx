@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { clsx } from "clsx";
+import { tr, useLang } from "@/i18n";
 
 export interface Option {
   value: string;
@@ -30,6 +31,7 @@ export function Autocomplete({
   error?: string;
   id?: string;
 }) {
+  useLang();
   const auto = useId();
   const id = idProp ?? auto;
   const listId = `${id}-list`;
@@ -107,7 +109,7 @@ export function Autocomplete({
       {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
       {open && (
         <ul id={listId} role="listbox" className="absolute z-30 mt-1 max-h-72 w-full min-w-64 overflow-auto rounded-xl border border-line bg-white py-1 shadow-[var(--shadow-raised)]">
-          {options.length === 0 && <li className="px-3 py-3 text-sm text-muted">No matches</li>}
+          {options.length === 0 && <li className="px-3 py-3 text-sm text-muted">{tr("No matches")}</li>}
           {options.map((o, i) => (
             <li
               key={o.value}

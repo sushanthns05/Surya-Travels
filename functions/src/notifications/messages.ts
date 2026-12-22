@@ -8,7 +8,7 @@ import { logger } from "firebase-functions";
 import { jsPDF } from "jspdf";
 import QR from "qrcode";
 import { db } from "../lib/firebase";
-import { formatDateIST, formatINR, QUOTA_NAMES, type Quota } from "../shared";
+import { boardingOf, CLAIM_REASON_LABELS, formatDateIST, formatINR, QUOTA_NAMES, type BoardingPoint, type BookingClaim, type Quota } from "../shared";
 import { SURYA_CONTACT } from "../shared/defaultContent";
 import { buildChartPdf, buildTicketPdf, formatPnr, ticketCheckUrl, type ChartPdfRow, type TicketPdfBooking } from "../shared/ticketPdf";
 import { sendEmail, type DeliveryStatus } from "./delivery";
@@ -36,10 +36,12 @@ async function support(): Promise<{ email: string; phone: string }> {
   }
 }
 
+const boardText = (p: BoardingPoint) => `${p.name} (${p.code}) on ${formatDateIST(p.date)} at ${p.departure}`;
+
 function journeyLine(b: BookingData): string {
   const j = b.journey;
   return b.mode === "train"
-    ? `${j.trainNumber} ${j.trainName}, ${j.fromName} (${j.from}) to ${j.toName} (${j.to}), ${formatDateIST(j.journeyDate)}, departs ${j.departure}, class ${j.classCode}${j.quota && j.quota !== "GN" ? ` (${QUOTA_NAMES[j.quota as Quota] ?? j.quota} quota)` : ""}`
+    ? `${j.trainNumber} ${j.trainName}, ${j.fromName} (${j.from}) to ${j.toName} (${j.to}), ${formatDateIST(j.journeyDate)}, departs ${j.departure}, class ${j.classCode}${j.quota && j.quota !== "GN" ? ` (${QUOTA_NAMES[j.quota as Quota] ?? j.quota} quota)` : ""}${j.currentBooking ? " (current booking)" : ""}${j.boardAt ? `. Board at ${boardText(j.boardAt)}` : ""}`
     : `${j.operatorName}, ${j.fromCity} to ${j.toCity}, ${formatDateIST(j.journeyDate)}, departs ${j.departure}`;
 }
 
@@ -93,8 +95,8 @@ async function record(bookingId: string, key: string, email: { status: DeliveryS
 
 const attemptsOf = (b: BookingData, key: string) => Number((b as { delivery?: Record<string, { attempts?: number }> }).delivery?.[key]?.attempts ?? 0);
 
-/** Ticket confirmed: email with the e-ticket PDF attached. */
-export async function deliverTicket(bookingId: string): Promise<Outcome> {
+/** Ticket confirmed: email with the e-ticket PDF attached. `update` says what changed when the ticket is sent again. */
+export async function deliverTicket(bookingId: string, update?: { title: string; intro: string }): Promise<Outcome> {
   try {
     const b = await load(bookingId);
     if (!b) return { skipped: "Booking not found" };
@@ -102,22 +104,22 @@ export async function deliverTicket(bookingId: string): Promise<Outcome> {
     const sup = await support();
     const link = b.uid.startsWith("counter:") ? ticketCheckUrl(b) : `${SITE}/booking/confirmation/${bookingId}`;
     const text =
-      `Your Surya Travels ticket ${b.reference} is confirmed.${b.pnr ? ` PNR: ${formatPnr(b.pnr)}.` : ""}\n\n${journeyLine(b)}\n\n${passengerLines(b).join("\n")}\n\nTotal paid: ${formatINR(b.fare.totalPaise)}\n` +
+      `${update ? `${update.title}. ${update.intro}\n\nTicket ${b.reference}.` : `Your Surya Travels ticket ${b.reference} is confirmed.`}${b.pnr ? ` PNR: ${formatPnr(b.pnr)}.` : ""}\n\n${journeyLine(b)}\n\n${passengerLines(b).join("\n")}\n\nTotal paid: ${formatINR(b.fare.totalPaise)}\n` +
       (b.mode === "train" && b.passengers.some((p) => p.allocation && /^(RAC|WL)/.test(p.allocation.label))
         ? `\nRAC and waitlisted passengers move up automatically as berths free up. The final status is emailed when the chart is prepared, 4 hours before departure.\n`
-        : b.mode === "train"
+        : b.mode === "train" && !b.chartPrepared
           ? `\nThe chart is prepared 4 hours before departure; we'll email you then.\n`
           : "") +
       `\nYour e-ticket is attached. View it online: ${link}\nHelp: ${sup.email} | ${sup.phone}`;
     const email = await sendEmail({
       to: b.contact.email,
-      subject: `Ticket confirmed: ${b.reference}${b.pnr ? ` · PNR ${formatPnr(b.pnr)}` : ""} · ${b.mode === "train" ? `${b.journey.trainNumber} ${b.journey.from}→${b.journey.to}` : `${b.journey.fromCity}→${b.journey.toCity}`} · ${formatDateIST(b.journey.journeyDate)}`,
+      subject: `${update?.title ?? "Ticket confirmed"}: ${b.reference}${b.pnr ? ` · PNR ${formatPnr(b.pnr)}` : ""} · ${b.mode === "train" ? `${b.journey.trainNumber} ${b.journey.from}→${b.journey.to}` : `${b.journey.fromCity}→${b.journey.toCity}`} · ${formatDateIST(b.journey.journeyDate)}`,
       text,
       html: html(
-        "Your ticket is confirmed",
-        "Thank you for booking with Surya Travels. Your e-ticket is attached to this email.",
+        update?.title ?? "Your ticket is confirmed",
+        update ? `${update.intro} Your updated e-ticket is attached.` : "Thank you for booking with Surya Travels. Your e-ticket is attached to this email.",
         b,
-        `<p style="margin:14px 0 0">Total paid: <b>${esc(formatINR(b.fare.totalPaise))}</b></p><p style="margin:14px 0 0"><a href="${esc(link)}" style="background:#f59e0b;color:#142b4a;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold">View ticket</a></p>${b.mode === "train" ? `<p style="margin:14px 0 0;font-size:14px">The chart is prepared 4 hours before departure; we'll email your final berth details then.</p>` : ""}`,
+        `<p style="margin:14px 0 0">Total paid: <b>${esc(formatINR(b.fare.totalPaise))}</b></p><p style="margin:14px 0 0"><a href="${esc(link)}" style="background:#f59e0b;color:#142b4a;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold">View ticket</a></p>${b.mode === "train" && !b.chartPrepared ? `<p style="margin:14px 0 0;font-size:14px">The chart is prepared 4 hours before departure; we'll email your final berth details then.</p>` : ""}`,
         sup,
       ),
       attachments: [await ticketAttachment(b, sup)],
@@ -175,13 +177,13 @@ export async function deliverNotConfirmed(bookingId: string, refundPaise: number
 /** Some passengers cancelled, the others still travel: who was cancelled, the refund, and the updated e-ticket. */
 export async function deliverPartialCancellation(bookingId: string): Promise<Outcome> {
   try {
-    const b = (await load(bookingId)) as (BookingData & { partialCancellations?: { passengers: number[]; refundPaise: number; byRole?: string | null }[]; payment?: { provider?: string } | null }) | null;
+    const b = (await load(bookingId)) as (BookingData & { partialCancellations?: { passengers: number[]; refundPaise: number; byRole?: string | null; claimId?: string }[]; payment?: { provider?: string } | null }) | null;
     const last = b?.partialCancellations?.at(-1);
     if (!b || !last) return { skipped: "No passenger has been cancelled on this booking." };
     if (b.status !== "CONFIRMED") return { skipped: "The whole booking has been cancelled." };
     const sup = await support();
     const names = last.passengers.map((i) => b.passengers[i]?.name).filter(Boolean).join(", ");
-    const intro = `${last.byRole && last.byRole !== "customer" ? "Surya Travels has cancelled" : "As you asked, we have cancelled"} ${names} on this ticket. ${last.passengers.length === 1 ? "This passenger" : "These passengers"} cannot travel on it; the others are still booked. Your updated e-ticket is attached.`;
+    const intro = `${last.claimId ? "We have approved your refund claim and removed" : last.byRole && last.byRole !== "customer" ? "Surya Travels has cancelled" : "As you asked, we have cancelled"} ${names} on this ticket. ${last.passengers.length === 1 ? "This passenger" : "These passengers"} cannot travel on it; the others are still booked. Your updated e-ticket is attached.`;
     const refundText =
       last.refundPaise > 0
         ? `A refund of ${formatINR(last.refundPaise)} has been started. It will be returned ${PROVIDER_WAY[b.payment?.provider ?? ""] ?? "to your original payment method"}, and we will email you again as soon as the money has been sent.`
@@ -196,6 +198,27 @@ export async function deliverPartialCancellation(bookingId: string): Promise<Out
     return await record(bookingId, "partialCancellation", email, attemptsOf(b, "partialCancellation"));
   } catch (e) {
     logger.warn("Passenger cancellation email failed", { bookingId, err: (e as Error).message });
+    return { email: "FAILED", error: (e as Error).message };
+  }
+}
+
+/** Refund claim turned down: the reason, and that the ticket is unchanged. */
+export async function deliverClaimRejected(bookingId: string): Promise<Outcome> {
+  try {
+    const b = (await load(bookingId)) as (BookingData & { claim?: BookingClaim | null }) | null;
+    if (!b?.claim || b.claim.status !== "REJECTED") return { skipped: "No refund claim has been rejected on this booking." };
+    const sup = await support();
+    const intro = `We have checked your refund claim (${CLAIM_REASON_LABELS[b.claim.reason]}) and can't approve it. Reason: ${b.claim.note ?? "it does not match our records"}`;
+    const extra = `If you think this is wrong, reply to ${sup.email} with your booking reference.`;
+    const email = await sendEmail({
+      to: b.contact.email,
+      subject: `Refund claim not approved: ${b.reference}`,
+      text: `${intro}\n\nBooking ${b.reference}\n${journeyLine(b)}\n\n${extra}\nHelp: ${sup.email} | ${sup.phone}`,
+      html: html("Refund claim not approved", intro, b, `<p style="margin:14px 0 0">${esc(extra)}</p>`, sup),
+    });
+    return await record(bookingId, "claim", email, attemptsOf(b, "claim"));
+  } catch (e) {
+    logger.warn("Refund claim email failed", { bookingId, err: (e as Error).message });
     return { email: "FAILED", error: (e as Error).message };
   }
 }
@@ -224,7 +247,7 @@ const moneyTable = (rows: [string, string][]) =>
 /** Booking cancelled: what was paid, the cancellation charge and the refund due (or that none is due). */
 export async function deliverCancellation(bookingId: string): Promise<Outcome> {
   try {
-    const b = (await load(bookingId)) as (BookingData & { status: string; fare: { totalPaise: number }; payment?: { provider?: string } | null; cancellation?: { refundPaise?: number; refundPercent?: number; at?: number; byRole?: string } | null; refund?: { amountPaise?: number } | null; partialCancellations?: { refundPaise: number }[] }) | null;
+    const b = (await load(bookingId)) as (BookingData & { status: string; fare: { totalPaise: number }; payment?: { provider?: string } | null; cancellation?: { refundPaise?: number; refundPercent?: number; at?: number; byRole?: string; claimId?: string } | null; refund?: { amountPaise?: number } | null; partialCancellations?: { refundPaise: number }[] }) | null;
     if (!b) return { skipped: "Booking not found" };
     if (b.status !== "CANCELLED") return { skipped: "The booking is not cancelled." };
     const sup = await support();
@@ -234,18 +257,18 @@ export async function deliverCancellation(bookingId: string): Promise<Outcome> {
     const refund = Number((partial === null ? b.refund?.amountPaise : null) ?? b.cancellation?.refundPaise ?? 0);
     const way = PROVIDER_WAY[b.payment?.provider ?? ""] ?? "to your original payment method";
     const byUs = b.cancellation?.byRole && b.cancellation.byRole !== "customer";
-    const intro = byUs ? "Surya Travels has cancelled this booking. You cannot travel on it." : "Your booking has been cancelled as you asked. You cannot travel on it.";
+    const intro = b.cancellation?.claimId ? "We have approved your refund claim, so this ticket is now closed. It can no longer be used to travel." : byUs ? "Surya Travels has cancelled this booking. You cannot travel on it." : "Your booking has been cancelled as you asked. You cannot travel on it.";
     const refundText = !paid
       ? "No payment was taken for this booking, so there is nothing to refund."
       : refund > 0
         ? `A refund of ${formatINR(refund)} has been started. It will be returned ${way}, and we will email you again as soon as the money has been sent.`
         : "Under the cancellation policy no refund is due for this cancellation.";
-    const rows: [string, string][] = paid ? [["Amount paid", formatINR(paid)], ...(partial ? ([["Refunded for passengers cancelled earlier", formatINR(partial)]] as [string, string][]) : []), ["Cancellation charge", formatINR(Math.max(0, paid - (partial ?? 0) - refund))], ["Refund", formatINR(refund)]] : [];
+    const rows: [string, string][] = paid ? [["Amount paid", formatINR(paid)], ...(partial ? ([["Refunded for passengers cancelled earlier", formatINR(partial)]] as [string, string][]) : []), [b.cancellation?.claimId ? "Not refunded" : "Cancellation charge", formatINR(Math.max(0, paid - (partial ?? 0) - refund))], ["Refund", formatINR(refund)]] : [];
     const email = await sendEmail({
       to: b.contact.email,
-      subject: `Cancelled: ${b.reference} · ${refund > 0 ? `refund ${formatINR(refund)}` : "no refund due"}`,
+      subject: `${b.cancellation?.claimId ? "Refund claim approved" : "Cancelled"}: ${b.reference} · ${refund > 0 ? `refund ${formatINR(refund)}` : "no refund due"}`,
       text: `${intro}\n\nBooking ${b.reference}\n${journeyLine(b)}\n\n${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}${rows.length ? "\n\n" : ""}${refundText}\n\nHelp: ${sup.email} | ${sup.phone}`,
-      html: html("Booking cancelled", intro, b, `${rows.length ? moneyTable(rows) : ""}<p style="margin:14px 0 0">${esc(refundText)}</p>`, sup),
+      html: html(b.cancellation?.claimId ? "Refund claim approved" : "Booking cancelled", intro, b, `${rows.length ? moneyTable(rows) : ""}<p style="margin:14px 0 0">${esc(refundText)}</p>`, sup),
     });
     return await record(bookingId, "cancellation", email, attemptsOf(b, "cancellation"));
   } catch (e) {
@@ -340,7 +363,7 @@ export async function deliverRunChart(trainId: string, startDate: string, now = 
           name: p.name,
           age: p.age,
           gender: p.gender,
-          from: String(b.journey.from),
+          from: boardingOf(b.journey).code,
           to: String(b.journey.to),
           reference: b.pnr ?? b.reference,
         });
@@ -426,6 +449,11 @@ export async function retryFailedEmails(now = Date.now()): Promise<{ retried: nu
         }
         if (b.status === "CONFIRMED" && due("partialCancellation")) {
           await deliverPartialCancellation(d.id);
+          retried++;
+          continue;
+        }
+        if ((b as { claim?: { status?: string } | null }).claim?.status === "REJECTED" && due("claim")) {
+          await deliverClaimRejected(d.id);
           retried++;
           continue;
         }

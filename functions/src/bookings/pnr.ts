@@ -1,7 +1,7 @@
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { isValidPnr, suryaPnr } from "../lib/ids";
-import { CHART_LEAD_MS, QUOTA_NAMES, TRAIN_CLASS_NAMES, type Quota, type TrainClass } from "../shared";
+import { CHART_LEAD_MS, QUOTA_NAMES, TRAIN_CLASS_NAMES, type BoardingPoint, type Quota, type TrainClass } from "../shared";
 import type { BookingDoc } from "./service";
 
 /**
@@ -34,6 +34,8 @@ export interface PnrPassengerStatus {
 
 export interface PnrStatus {
   pnr: string;
+  /** For the coach position. */
+  trainId: string;
   trainNumber: string;
   trainName: string;
   journeyDate: string;
@@ -51,6 +53,10 @@ export interface PnrStatus {
   quota: string;
   quotaName: string;
   distanceKm: number | null;
+  /** Boarding station chosen after booking, when it isn't the original one. */
+  boardAt: BoardingPoint | null;
+  /** Bought after the chart was prepared. */
+  currentBooking: boolean;
   status: "CONFIRMED" | "CANCELLED";
   chart: { prepared: boolean; at: number };
   totalFarePaise: number;
@@ -80,6 +86,7 @@ export async function getPnrStatus(pnr: string, now: number): Promise<PnrStatus>
   const quota = String(j.quota ?? "GN") as Quota;
   return {
     pnr: p,
+    trainId: String(j.trainId ?? ""),
     trainNumber: String(j.trainNumber ?? ""),
     trainName: String(j.trainName ?? ""),
     journeyDate: j.journeyDate,
@@ -97,6 +104,8 @@ export async function getPnrStatus(pnr: string, now: number): Promise<PnrStatus>
     quota,
     quotaName: QUOTA_NAMES[quota] ?? quota,
     distanceKm: typeof j.distanceKm === "number" ? j.distanceKm : null,
+    boardAt: (j.boardAt as BoardingPoint | null | undefined) ?? null,
+    currentBooking: j.currentBooking === true,
     status: cancelled ? "CANCELLED" : "CONFIRMED",
     chart: { prepared: !cancelled && (b.chartPrepared === true || now >= chartAt), at: chartAt },
     totalFarePaise: b.fare.totalPaise,

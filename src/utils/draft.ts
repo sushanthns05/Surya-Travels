@@ -22,6 +22,10 @@ export interface TrainDraft {
   farePerAdultPaise: number;
   availabilityLabel: string;
   berthRule?: BerthRule;
+  /** Some passengers would be waitlisted, so the choice below is offered. */
+  waitlisted?: boolean;
+  /** Move to another train if everyone is still waitlisted at chart time. */
+  alternateOk?: boolean;
   idProof?: IdProofInput;
   passengers: PassengerInput[];
   contact: ContactInput;

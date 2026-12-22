@@ -73,16 +73,21 @@ export function runningDaysLabel(days: number[]): string {
   return [...days].sort((a, b) => a - b).map((d) => DAY_NAMES[d]).join(", ");
 }
 
+/** Dates follow the language chosen in the app; the server always uses English unless told otherwise. */
+const DATE_LOCALES = { en: "en-IN", hi: "hi-IN-u-nu-latn", kn: "kn-IN-u-nu-latn" } as const;
+let dateLang: keyof typeof DATE_LOCALES = "en";
+export const setDateLanguage = (lang: keyof typeof DATE_LOCALES) => { dateLang = lang; };
+
 /** Human friendly IST date, e.g. "Sat, 19 Dec 2026". */
-export function formatDateIST(date: string): string {
+export function formatDateIST(date: string, lang = dateLang): string {
   const m = DATE_RE.exec(date);
   if (!m) return date;
   const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-  return dt.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+  return dt.toLocaleDateString(DATE_LOCALES[lang], { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
-export function formatDateTimeIST(epochMs: number): string {
-  return new Date(epochMs).toLocaleString("en-IN", {
+export function formatDateTimeIST(epochMs: number, lang = dateLang): string {
+  return new Date(epochMs).toLocaleString(DATE_LOCALES[lang], {
     timeZone: "Asia/Kolkata",
     day: "2-digit",
     month: "short",

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router";
 import { clsx } from "clsx";
-import { Armchair, BarChart3, Building2, MapPinned, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Radio, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink, ClipboardList, BadgeCheck, Store , Zap } from "lucide-react";
+import { Armchair, BarChart3, FileQuestion, Building2, MapPinned, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Radio, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink, ClipboardList, BadgeCheck, Store , Zap, UtensilsCrossed } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { Badge } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
@@ -20,6 +20,8 @@ import { AdminTrainChart } from "./AdminTrainChart";
 import { AdminCounterBooking } from "./AdminCounterBooking";
 import { AdminPaymentApprovals } from "./AdminPaymentApprovals";
 import { AdminRefunds } from "./AdminRefunds";
+import { AdminClaims } from "./AdminClaims";
+import { AdminMeals } from "./AdminMeals";
 import { AdminUsers } from "./AdminUsers";
 import { AdminCoupons } from "./AdminCoupons";
 import { AdminContent } from "./AdminContent";
@@ -41,7 +43,9 @@ const NAV: { to: string; label: string; icon: typeof BarChart3; roles: AdminRole
   { to: "counter", label: "Counter booking", icon: Store, roles: OPS },
   { to: "tatkal", label: "Tatkal", icon: Zap, roles: ALL },
   { to: "quotas", label: "Quotas", icon: Armchair, roles: ALL },
+  { to: "claims", label: "Refund claims", icon: FileQuestion, roles: ALL },
   { to: "refunds", label: "Refunds", icon: Wallet, roles: ALL },
+  { to: "meals", label: "Meals", icon: UtensilsCrossed, roles: ALL },
   { to: "trains", label: "Trains", icon: Train, roles: ALL },
   { to: "buses", label: "Buses & operators", icon: Bus, roles: ALL },
   { to: "stations", label: "Stations", icon: MapPinned, roles: ALL },
@@ -109,6 +113,8 @@ export default function AdminApp() {
             <Route path="bookings" element={<AdminBookings />} />
             <Route path="charts" element={<AdminTrainChart />} />
             <Route path="counter" element={<AdminCounterBooking />} />
+            <Route path="claims" element={<AdminClaims />} />
+            <Route path="meals" element={<AdminMeals />} />
             <Route path="refunds" element={<AdminRefunds />} />
             <Route path="trains" element={<AdminTrains />} />
             <Route path="buses" element={<AdminBuses />} />

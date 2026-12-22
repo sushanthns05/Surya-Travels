@@ -6,6 +6,8 @@ import { writeAudit } from "../lib/audit";
 import type { CallContext } from "../lib/context";
 import { addDays, busStops, getCity, istToEpoch, runsOn, todayIST, type Bus, type RunStop, BUS_DELAY_REASONS, type BusDelayReason } from "../shared";
 import { scheduleId } from "../trains/service";
+import { getSettings } from "../lib/settings";
+import { delayAlertDue, notifyBusDelay } from "../notifications/disruptions";
 import { loadBus } from "./service";
 
 export const busRunStatusId = (busId: string, date: string) => `${busId}_${date}`;
@@ -100,12 +102,17 @@ export async function reportBusDelay(ctx: CallContext, input: { busId: string; d
   if (![...bus.boardingPoints, ...bus.droppingPoints].some((p) => p.id === input.fromPointId)) fail("invalid-argument", "That point is not on this bus route.");
   if (!runsOn(bus, input.date)) fail("failed-precondition", "This bus does not run on that date.");
   const ref = db().collection("busRunStatus").doc(busRunStatusId(bus.id, input.date));
-  await db().runTransaction(async (tx) => {
+  const step = (await getSettings()).booking.delayAlertMinutes;
+  const due = await db().runTransaction(async (tx) => {
     const before = await tx.get(ref);
+    const alerted = Number(before.data()?.alertedMinutes ?? 0);
+    const alert = delayAlertDue(input.delayMinutes, alerted, step);
     if (input.delayMinutes > 0 && !input.reason) fail("invalid-argument", "Choose the reason for the delay.");
-    const data = { busId: bus.id, date: input.date, delayMinutes: input.delayMinutes, fromPointId: input.fromPointId, note: input.note ?? null, reason: input.delayMinutes > 0 ? (input.reason ?? null) : null, reportedAt: ctx.now, reportedBy: ctx.uid, updatedAt: FieldValue.serverTimestamp() };
+    const data = { busId: bus.id, date: input.date, delayMinutes: input.delayMinutes, fromPointId: input.fromPointId, note: input.note ?? null, reason: input.delayMinutes > 0 ? (input.reason ?? null) : null, reportedAt: ctx.now, reportedBy: ctx.uid, alertedMinutes: alert ? input.delayMinutes : alerted, updatedAt: FieldValue.serverTimestamp() };
     tx.set(ref, data);
     writeAudit(ctx, { action: "bus.delay.report", entityType: "busRun", entityId: ref.id, before: before.data() ?? null, after: { ...data, updatedAt: undefined } }, tx);
+    return alert;
   });
-  return { id: ref.id };
+  const notified = due ? await notifyBusDelay(bus, input.date, input.delayMinutes, ctx.now) : 0;
+  return { id: ref.id, notified };
 }

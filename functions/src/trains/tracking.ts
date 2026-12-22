@@ -5,6 +5,8 @@ import { fail } from "../lib/errors";
 import { writeAudit } from "../lib/audit";
 import type { CallContext } from "../lib/context";
 import { addDays, buildRunStops, getStation, runsOn, todayIST, TRAIN_DELAY_REASONS, type DelayUpdate, type Train, trainOn, type TrainDelayReason } from "../shared";
+import { getSettings } from "../lib/settings";
+import { delayAlertDue, notifyTrainDelay } from "../notifications/disruptions";
 import { loadTrain, scheduleId } from "./service";
 import { getRetimeFrom } from "../lib/timetable";
 
@@ -102,15 +104,20 @@ export async function reportTrainDelay(ctx: CallContext, input: { trainId: strin
   if (!train.stops.some((s) => s.code === input.fromStation)) fail("invalid-argument", "That station is not on this train's route.");
   if (!runsOn(train, input.startDate)) fail("failed-precondition", "This train does not run on that date.");
   const ref = db().collection("trainRunStatus").doc(runStatusId(train.id, input.startDate));
-  await db().runTransaction(async (tx) => {
+  const step = (await getSettings()).booking.delayAlertMinutes;
+  const due = await db().runTransaction(async (tx) => {
     const before = await tx.get(ref);
+    const alerted = Number(before.data()?.alertedMinutes ?? 0);
+    const alert = delayAlertDue(input.delayMinutes, alerted, step);
     if (input.delayMinutes > 0 && !input.reason) fail("invalid-argument", "Choose the reason for the delay.");
     const reason = input.delayMinutes > 0 ? (input.reason ?? null) : null;
-    const data = { trainId: train.id, startDate: input.startDate, delayMinutes: input.delayMinutes, fromStation: input.fromStation, note: input.note ?? null, reason, reportedAt: ctx.now, reportedBy: ctx.uid, updatedAt: FieldValue.serverTimestamp() };
+    const data = { trainId: train.id, startDate: input.startDate, delayMinutes: input.delayMinutes, fromStation: input.fromStation, note: input.note ?? null, reason, reportedAt: ctx.now, reportedBy: ctx.uid, alertedMinutes: alert ? input.delayMinutes : alerted, updatedAt: FieldValue.serverTimestamp() };
     tx.set(ref, data);
     // Kept as a timeline so customers can see how the delay developed and why.
     tx.set(db().collection("trainRunEvents").doc(), { runId: ref.id, trainId: train.id, startDate: input.startDate, at: ctx.now, delayMinutes: input.delayMinutes, reason, note: input.note ?? null, fromStation: input.fromStation, by: ctx.uid });
     writeAudit(ctx, { action: "train.delay.report", entityType: "trainRun", entityId: ref.id, before: before.data() ?? null, after: { ...data, updatedAt: undefined } }, tx);
+    return alert;
   });
-  return { id: ref.id };
+  const notified = due ? await notifyTrainDelay(train, input.startDate, input.delayMinutes, input.fromStation, ctx.now) : 0;
+  return { id: ref.id, notified };
 }

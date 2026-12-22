@@ -2,7 +2,7 @@
 @import "@fontsource-variable/inter";
 
 @theme {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", "Noto Sans Kannada", "Nirmala UI", sans-serif;
   --color-navy-950: #0c1a2e;
   --color-navy-900: #142b4a;
   --color-navy-800: #1c3a61;

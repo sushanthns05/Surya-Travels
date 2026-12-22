@@ -1,5 +1,7 @@
 import type { TatkalOverride, TatkalStatus } from "./tatkal";
 import type { PublicHeldQuota } from "./quotas";
+import type { PassengerConcession } from "./concessions";
+import type { WaitlistChance } from "./findSeat";
 /** Domain types shared by the web client and Cloud Functions. Amounts are in paise unless named *Rupees. */
 
 export const TRAIN_CLASSES = ["1A", "2A", "3A", "3E", "SL", "CC", "EC", "2S"] as const;
@@ -53,6 +55,10 @@ export interface Train {
   serviceEndDate?: string | null;
   /** Per-train Tatkal settings that override the defaults in Admin → Tatkal. */
   tatkal?: TatkalOverride | null;
+  /** Coaches from the engine back, as set by the admins (e.g. ENG, H1, A1, S1). Missing = the usual order. */
+  coachOrder?: string[] | null;
+  /** Stations where the train leaves in the opposite direction, so its coaches stand the other way round afterwards. */
+  reversesAt?: string[] | null;
   /** A Surya flagship train: shown first in search, marked Featured, and planned first on the line. */
   featured?: boolean;
 }
@@ -71,10 +77,14 @@ export interface ClassAvailability {
   bookedPct?: number;
   /** True once the chart is prepared (4 h before departure): RAC/WL no longer moves. */
   chartPrepared?: boolean;
+  /** Set while vacant berths are being sold after the chart (current booking): when that closes. */
+  currentBooking?: { closesAtEpoch: number };
   /** Tatkal quota for this class, when offered. farePaise includes the Tatkal charge. */
   tatkal?: TatkalAvailability;
   /** Other quotas customers can book in this class, when offered. */
   quotas?: Partial<Record<PublicHeldQuota, QuotaAvailability>>;
+  /** Waitlisted classes only: how often past tickets at this position were confirmed. Missing when there is too little to go on. */
+  chance?: WaitlistChance;
 }
 
 export interface QuotaAvailability {
@@ -218,6 +228,8 @@ export interface FareBreakdown {
   totalPaise: number;
   couponCode: string | null;
   lines: { label: string; amountPaise: number }[];
+  /** Concessions given to passengers. Their total is part of discountPaise. */
+  concessions?: PassengerConcession[];
 }
 
 export type BookingStatus =
@@ -267,9 +279,64 @@ export interface BookingSettings {
   segmentWise: boolean;
   /** Every booking needs a photo ID (type and last 4 characters) of one passenger aged 12 or over. */
   requireIdProof: boolean;
+  /** Customers may choose a later boarding station until the chart is prepared. */
+  boardingChange: boolean;
+  /** Customers may transfer a confirmed ticket to a family member, once, until this many hours before departure. */
+  ticketTransfer: boolean;
+  transferHoursBefore: number;
+  /** Berths still vacant after the chart are sold online until this many minutes before departure. */
+  currentBooking: boolean;
+  currentBookingCloseMinutes: number;
+  /** Customers may claim a refund for a cancelled train, a long delay or not travelling; an admin decides. */
+  refundClaims: boolean;
+  /** Days after the scheduled arrival during which a claim can be made. */
+  claimWindowDays: number;
+  /** Smallest recorded delay at the boarding station that counts as a long delay. */
+  claimMinDelayMinutes: number;
+  /** With the customer's consent, tickets still waitlisted when the chart is prepared move to another train instead of being cancelled. */
+  alternateTrain: boolean;
+  /** The other train leaves at most this many hours after the one booked. */
+  alternateMaxHours: number;
+  /** Offer journeys with one change when there is no direct train. */
+  connections: boolean;
+  /** Shortest safe time to change trains. */
+  connectionMinMinutes: number;
+  /** Show how often tickets like this were confirmed, once there are enough past bookings. */
+  waitlistChance: boolean;
+  /** Customers may order meals for their train journey and pay when they get them. Needs a menu and staff to deliver. */
+  meals: boolean;
+  /** Orders close this many minutes before the train reaches the station. */
+  mealCutoffMinutes: number;
+  /** Most items for each passenger at one station. */
+  mealMaxPerPassenger: number;
+  /** Send alerts to the phones and browsers where customers switched them on. */
+  pushAlerts: boolean;
+  /** Passengers hear about a reported delay once it is this long, and again each time it changes by this much. */
+  delayAlertMinutes: number;
 }
 
-export const DEFAULT_BOOKING_SETTINGS: BookingSettings = { segmentWise: false, requireIdProof: true };
+export const DEFAULT_BOOKING_SETTINGS: BookingSettings = {
+  segmentWise: false,
+  requireIdProof: true,
+  boardingChange: true,
+  ticketTransfer: true,
+  transferHoursBefore: 24,
+  currentBooking: true,
+  currentBookingCloseMinutes: 30,
+  refundClaims: true,
+  claimWindowDays: 3,
+  claimMinDelayMinutes: 180,
+  alternateTrain: true,
+  alternateMaxHours: 12,
+  connections: true,
+  connectionMinMinutes: 60,
+  waitlistChance: true,
+  meals: false,
+  mealCutoffMinutes: 120,
+  mealMaxPerPassenger: 3,
+  pushAlerts: true,
+  delayAlertMinutes: 15,
+};
 
 export interface CancellationSlab {
   hoursBefore: number; // applies when departure is at least this many hours away

@@ -8,13 +8,17 @@ import { newPnr } from "./pnr";
 import { getSettings } from "../lib/settings";
 import { getRetimeFrom } from "../lib/timetable";
 import { recordBookingActivity } from "../stats/activity";
-import { CHART_LEAD_MS, isQueued, notifyMovements, promoteQueue, queueFields, readQueue, writeQueue, type Movement, type QueueBooking } from "../trains/waitlist";
+import { closeOpenClaim, isQueued, notifyMovements, promoteQueue, queueFields, readQueue, writeQueue, type Movement, type QueueBooking } from "../trains/waitlist";
 import type { CallContext } from "../lib/context";
 import { writeAudit } from "../lib/audit";
 import {
   addDays,
   CHILD_FREE_AGE,
   chargeablePassengers,
+  concessionsFor,
+  concessionTotal,
+  type MovedFrom,
+  type PassengerConcession,
   passengerShares,
   type BerthRule,
   type IdProof,
@@ -45,6 +49,7 @@ import {
   formatDateIST,
   formatINR,
   type BookingInput,
+  type BookingSettings,
   type BusBookingInput,
   type Coupon,
   type FareBreakdown,
@@ -56,9 +61,14 @@ import {
   trainForJourney,
   busFareShare,
   busPointEpoch,
+  isAfterChart,
+  currentBookingClosesAt,
+  type BookingClaim,
+  type FamilyRelation,
 } from "../shared";
 import {
   allocateInQuota,
+  currentBookingFree,
   premiumPctOf,
   releaseInQuota,
   inventoryFromSnap,
@@ -79,6 +89,7 @@ import { berthSeq, handOverToGeneral, holdsBerth, type Leg } from "../trains/ber
 import { busInventoryId, busJourney, isActiveHold, layoutOf, loadBus, readInventory, seatPricePaise } from "../buses/service";
 import { busTatkalRulesFor } from "../buses/tatkal";
 import { createNotification, sendBookingConfirmation } from "../notifications/service";
+import { dropMealOrders } from "../meals/service";
 import { getBusProvider, getTrainProvider } from "../providers/registry";
 import { bookingChanged } from "../realtime/tatkal";
 
@@ -93,6 +104,15 @@ export interface PartialCancellation {
   byRole: string | null;
   refundPaise: number;
   refundId: string | null;
+  /** Set when these passengers were cancelled by approving a refund claim. */
+  claimId?: string;
+}
+
+/** A ticket transferred to family members (once per ticket). */
+export interface TicketTransfer {
+  at: number;
+  byUid: string | null;
+  passengers: { index: number; fromName: string; toName: string; relation: FamilyRelation }[];
 }
 
 export interface BookingDoc {
@@ -111,10 +131,18 @@ export interface BookingDoc {
   chartPrepared?: boolean;
   /** "Book only if…" chosen by the customer (train). */
   berthRule?: BerthRule;
+  /** The customer agreed to be moved to another train if everyone is still waitlisted at chart time. */
+  alternateOk?: boolean;
+  /** The train this ticket was booked on, after such a move. */
+  movedFrom?: MovedFrom | null;
   /** Photo ID to be checked on board: type and last 4 characters only, with the position of the passenger it belongs to. */
   idProof?: (IdProof & { passenger: number }) | null;
   /** Passengers cancelled while the others still travel, one entry per request. */
   partialCancellations?: PartialCancellation[];
+  transfer?: TicketTransfer | null;
+  /** The latest refund claim, and how many have been made. */
+  claim?: BookingClaim | null;
+  claimCount?: number;
   provider: string;
   journey: Record<string, unknown> & { departureEpoch: number; arrivalEpoch: number; journeyDate: string };
   passengers: (Record<string, unknown> & { name: string; age: number; gender: string; allocation?: PassengerAllocation; seatId?: string })[];
@@ -232,7 +260,7 @@ export interface QuoteInput {
   date?: string;
   from?: string;
   to?: string;
-  passengers?: { age: number }[];
+  passengers?: { age: number; gender?: string }[];
   busId?: string;
   seatIds?: string[];
   boardingPointId?: string;
@@ -246,6 +274,7 @@ export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { 
   const fees = opts.counter ? { ...settings.fees, convenienceFeeFlatRupees: 0, convenienceFeePercent: 0 } : settings.fees;
   let basePaise = 0;
   let label = "Base fare";
+  let concessions: PassengerConcession[] = [];
   if (input.mode === "train") {
     const train = trainForJourney(await loadTrain(input.trainId!), input.from!, input.date ?? todayIST(ctx.now), await getRetimeFrom());
     if (!train.classes[input.classCode!]) fail("invalid-argument", "This class is not available on the selected train.");
@@ -264,6 +293,7 @@ export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { 
     const p = priceTrain(train, { classCode: input.classCode!, quota: input.quota, from: input.from!, to: input.to!, passengers: input.passengers ?? [] }, smart, premium);
     basePaise = p.basePaise;
     label = p.label;
+    concessions = concessionsFor(input.passengers ?? [], quota, p.perPassengerPaise, settings.concessions);
   } else {
     const bus = await loadBus(input.busId!);
     const layout = layoutOf(bus);
@@ -283,14 +313,14 @@ export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { 
     ]);
     const ev = evaluateCoupon(c.exists ? ({ code, ...c.data() } as Coupon) : null, {
       mode: input.mode,
-      basePaise,
+      basePaise: basePaise - concessionTotal(concessions),
       now: ctx.now,
       userRedemptions: (u?.data()?.count as number | undefined) ?? 0,
     });
     coupon = { code, ok: ev.ok, reason: ev.reason, discountPaise: ev.discountPaise };
     if (ev.ok) discount = ev.discountPaise;
   }
-  return { fare: computeTotals(basePaise, fees, discount, coupon?.ok ? coupon.code : null, label), coupon };
+  return { fare: computeTotals(basePaise, fees, discount, coupon?.ok ? coupon.code : null, label, concessions), coupon };
 }
 
 // ───────────── creation ─────────────
@@ -317,8 +347,10 @@ export async function createBooking(
       if (d.uid !== uid) fail("permission-denied", "Invalid booking request.");
       return { bookingId: existing.id, reference: d.reference, expiresAt: d.expiresAt, fare: d.fare, existing: true };
     }
-    const expiresAt = ctx.now + payMinutes * 60000;
+    let expiresAt = ctx.now + payMinutes * 60000;
     const doc = input.mode === "train" ? await buildTrainBooking(tx, ctx, input) : await buildBusBooking(tx, ctx, input, expiresAt);
+    // A train ticket bought shortly before departure has to be paid for before the train leaves.
+    if (input.mode === "train") expiresAt = Math.min(expiresAt, doc.journey.departureEpoch);
     const reference = bookingReference(input.mode);
     const booking: BookingDoc = {
       ...doc,
@@ -452,9 +484,16 @@ async function idProofOf(input: { idProof?: IdProof | null; passengers: { age: n
   return { type: input.idProof.type, last4: input.idProof.last4, passenger: Math.max(0, input.passengers.findIndex((p) => p.age >= MIN_LEAD_ADULT_AGE)) };
 }
 
+/** Current booking: vacant berths sold after the chart. Online it closes shortly before departure; the counter sells until the train leaves. */
+function assertCurrentBooking(rules: BookingSettings, free: number, need: number, departureEpoch: number, now: number, counter: boolean): void {
+  if (!counter && !rules.currentBooking) fail("failed-precondition", "The chart for this train has been prepared, so online booking has closed.");
+  if (!counter && now >= currentBookingClosesAt(departureEpoch, rules)) fail("failed-precondition", `Current booking closes ${rules.currentBookingCloseMinutes} minutes before departure, so this train can no longer be booked online.`);
+  if (free < need) fail("resource-exhausted", free ? `Only ${free} vacant berth${free === 1 ? " is" : "s are"} left after the chart. Book fewer passengers, or choose another class.` : "No vacant berth is left in this class after the chart. RAC and the waiting list are closed.");
+}
+
 /** counter: sold by Surya staff (no convenience fee); useBlocked: confirm from berths held back for the counter. */
 async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: TrainBookingInput, opts: { counter?: boolean; useBlocked?: boolean } = {}): Promise<BuiltBooking> {
-  const { fees, smartFare: smartRules } = await getSettings();
+  const { fees, smartFare: smartRules, concessions: concessionRules } = await getSettings();
   const train = trainForJourney(await loadTrain(input.trainId, tx), input.from, input.date, await getRetimeFrom());
   if (!train.active) fail("failed-precondition", "This train is not accepting bookings.");
   if (input.passengers.length > fees.maxTrainPassengers) fail("invalid-argument", `Maximum ${fees.maxTrainPassengers} passengers per booking.`);
@@ -493,9 +532,10 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
   if (!inv.bookingOpen) fail("failed-precondition", "Bookings are closed for this train on the selected date.");
 
   const pricing = priceTrain(train, input, { departureEpoch: times.departureEpoch, now: ctx.now, rules: smartRules }, quota === "PT" ? premiumPctOf(inv) : 0);
+  const concessions = concessionsFor(input.passengers, quota, pricing.perPassengerPaise, concessionRules);
   let discount = 0;
   if (coupon) {
-    const ev = evaluateCoupon(coupon.coupon, { mode: "train", basePaise: pricing.basePaise, now: ctx.now, userRedemptions: coupon.userCount });
+    const ev = evaluateCoupon(coupon.coupon, { mode: "train", basePaise: pricing.basePaise - concessionTotal(concessions), now: ctx.now, userRedemptions: coupon.userCount });
     if (!ev.ok) fail("failed-precondition", ev.reason ?? "Coupon is not valid.");
     discount = ev.discountPaise;
   }
@@ -503,6 +543,9 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     const need = input.passengers.filter((p) => p.age >= CHILD_FREE_AGE).length;
     inv.blocked = Math.max(0, (inv.blocked ?? 0) - Math.min(inv.blocked ?? 0, need));
   }
+  // After the chart, General sells the berths still vacant as confirmed berths only ("current booking").
+  const current = quota === "GN" && isAfterChart(times.departureEpoch, ctx.now);
+  if (current) assertCurrentBooking((await getSettings()).booking, currentBookingFree(inv, { from: input.from, to: input.to }), chargeablePassengers(input.passengers.map((p) => p.age)), times.departureEpoch, ctx.now, !!opts.counter);
   const berthRule: BerthRule = input.berthRule ?? "NONE";
   const idProof = await idProofOf(input);
   const fare = computeTotals(
@@ -511,6 +554,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     discount,
     coupon && discount > 0 ? coupon.coupon!.code : null,
     pricing.label,
+    concessions,
   );
   // Premium Tatkal fares move as berths sell: never charge more than the customer has seen.
   if (quota === "PT") {
@@ -520,9 +564,9 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
   const allocations = allocateInQuota(inv, input.classCode, quota, input.passengers.map((p) => p.age), CHILD_FREE_AGE, {
     leg: { from: input.from, to: input.to },
     prefs: input.passengers.map((p) => p.berthPreference),
-    rule: berthRule,
+    rule: current && berthRule === "NONE" ? "CONFIRMED" : berthRule,
   });
-  if (times.departureEpoch - ctx.now <= CHART_LEAD_MS && allocations.some((a) => a.status === "WL"))
+  if (isAfterChart(times.departureEpoch, ctx.now) && allocations.some((a) => a.status === "WL"))
     fail("resource-exhausted", "The chart for this train has been prepared, so waitlisted tickets can no longer be booked.");
 
   // Writes (all reads are complete).
@@ -554,6 +598,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
       quotaName: QUOTA_NAMES[quota],
       tatkalChargePaise: pricing.tatkalChargePaise,
       ...(quota === "PT" ? { premiumPct: pricing.premiumPct } : {}),
+      ...(current ? { currentBooking: true } : {}),
       distanceKm: seg.b.distanceKm - seg.a.distanceKm,
     },
     passengers: input.passengers.map((p, i) => ({ ...p, seatId: undefined, allocation: allocations[i] })),
@@ -564,7 +609,8 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     inventoryReserved: true,
     berthRule,
     idProof,
-    ...queueFields(invRef.id, allocations, times.departureEpoch),
+    ...(input.alternateOk && quota === "GN" && allocations.some((a) => a.status === "WL") ? { alternateOk: true } : {}),
+    ...queueFields(invRef.id, allocations, times.departureEpoch, ctx.now),
   };
 }
 
@@ -857,13 +903,16 @@ export async function finalizeBooking(bookingId: string, pay: VerifiedPayment, n
       const train = await loadTrain(j.trainId, tx);
       const invRef = db().collection("trainInventory").doc(trainInventoryId(j.trainId, j.startDate, j.classCode, j.quota ?? "GN"));
       const inv = inventoryFromSnap(await tx.get(invRef), train, j.startDate, j.classCode, true, j.quota ?? "GN");
+      const afterChart = isAfterChart(b.journey.departureEpoch, now);
       try {
+        if (now >= b.journey.departureEpoch) fail("failed-precondition", "The train has already left.");
         allocations = allocateInQuota(inv, j.classCode, j.quota ?? "GN", b.passengers.map((p) => p.age), CHILD_FREE_AGE, {
           leg: { from: j.from, to: j.to },
           prefs: b.passengers.map((p) => p.berthPreference as string | undefined),
-          rule: b.berthRule ?? "NONE",
+          // The chart is final: a berth that can't be confirmed any more is refunded instead.
+          rule: afterChart && (b.berthRule ?? "NONE") === "NONE" ? "CONFIRMED" : (b.berthRule ?? "NONE"),
         }, true);
-        const qf = queueFields(invRef.id, allocations, b.journey.departureEpoch);
+        const qf = queueFields(invRef.id, allocations, b.journey.departureEpoch, now);
         invWrite = () => {
           writeTrainInventory(tx, invRef, j.trainId, j.startDate, j.classCode, inv, j.quota ?? "GN");
           tx.update(bookingRef, qf);
@@ -895,6 +944,8 @@ export async function finalizeBooking(bookingId: string, pay: VerifiedPayment, n
       paymentStatus: "PAID",
       inventoryReserved: true,
       ...(allocations ? { passengers: b.passengers.map((p, i) => ({ ...p, allocation: allocations![i] })) } : {}),
+      // Paid after its chart time had passed: the berths are final, there is no later chart to wait for.
+      ...(!allocations && b.mode === "train" && b.chartAt == null && isAfterChart(b.journey.departureEpoch, now) ? { chartPrepared: true } : {}),
       payment: { provider: pay.provider, orderId: pay.orderId, paymentId: pay.paymentId, paidAt: now },
       confirmedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
@@ -1036,11 +1087,11 @@ export async function expireStaleBookings(now = Date.now()): Promise<{ bookings:
 type RefundRules = Awaited<ReturnType<typeof getSettings>>["cancellation"];
 
 /** Positions of the passengers still travelling on a ticket. */
-const activePassengers = (b: BookingDoc) => b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [] : [i]));
+export const activePassengers = (b: BookingDoc) => b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [] : [i]));
 
 /** Fare after discount paid for the passengers at these positions (fees excluded). */
-function netFareOf(b: BookingDoc, positions: number[]): number {
-  const shares = passengerShares(Math.max(0, b.fare.basePaise - b.fare.discountPaise), b.passengers.map((p) => p.age));
+export function netFareOf(b: BookingDoc, positions: number[]): number {
+  const shares = passengerShares(Math.max(0, b.fare.basePaise - b.fare.discountPaise), b.passengers.map((p) => p.age), b.fare);
   return positions.reduce((n, i) => n + shares[i]!, 0);
 }
 
@@ -1056,6 +1107,7 @@ function refundQuoteFor(b: BookingDoc, now: number, rules: RefundRules, position
     classCode: j.classCode,
     tatkal: j.quota === "TQ" || j.quota === "PT",
     passengers: b.passengers.map((p) => ({ age: p.age, status: p.allocation?.status })),
+    concessions: b.fare.concessions,
     selected: positions,
   });
 }
@@ -1064,9 +1116,15 @@ function refundQuoteFor(b: BookingDoc, now: number, rules: RefundRules, position
  * Which passengers a cancellation covers. Without a selection it is everyone still travelling. A part of the ticket
  * can only be cancelled on a confirmed train booking, and someone aged 12 or over has to stay on it.
  */
-function cancellationScope(b: BookingDoc, selection: number[] | undefined): { positions: number[]; whole: boolean } {
+function cancellationScope(b: BookingDoc, selection: number[] | undefined, claim = false): { positions: number[]; whole: boolean } {
   const active = activePassengers(b);
   if (!selection) return { positions: active, whole: true };
+  if (claim) {
+    // An approved claim covers whoever did not travel, so the rules about who may stay on the ticket don't apply.
+    const positions = selection.filter((i) => active.includes(i));
+    if (!positions.length) fail("failed-precondition", "These passengers are no longer on the ticket. Reject the claim instead.");
+    return { positions, whole: positions.length === active.length };
+  }
   const positions = [...new Set(selection)].sort((x, y) => x - y);
   if (!positions.length || positions.some((i) => !b.passengers[i])) fail("invalid-argument", "Select the passengers to cancel.");
   if (positions.some((i) => !active.includes(i))) fail("failed-precondition", "One of these passengers has already been cancelled. Refresh the page and try again.");
@@ -1102,7 +1160,30 @@ export async function quoteCancellation(ctx: CallContext, bookingId: string, asA
   };
 }
 
-export async function cancelBooking(ctx: CallContext, bookingId: string, reason: string, asAdmin = false, opts: { fullRefund?: boolean; passengers?: number[] } = {}) {
+/** An approved refund claim: the refund is the amount the admin approved, not the one from the cancellation rules. */
+export interface ApprovedClaim {
+  id: string;
+  refundPaise: number;
+  note: string | null;
+}
+
+/** Checks a claim can still be approved, and that its refund and the ticket's other refunds stay within what was paid. */
+async function readApprovedClaim(tx: Transaction, bookingId: string, b: BookingDoc, claim: ApprovedClaim): Promise<void> {
+  const snap = await tx.get(db().collection("refundClaims").doc(claim.id));
+  if (snap.data()?.status !== "PENDING" || b.claim?.id !== claim.id) fail("failed-precondition", "This claim has already been decided or withdrawn.");
+  if (b.status !== "CONFIRMED" || !b.payment) fail("failed-precondition", "This ticket is no longer active. Reject the claim instead.");
+  const refunds = await tx.get(db().collection("refunds").where("bookingId", "==", bookingId));
+  const elsewhere = refunds.docs.filter((d) => d.data().paymentId === b.payment!.paymentId).reduce((n, d) => n + Number(d.data().amountPaise ?? 0), 0);
+  if (claim.refundPaise > b.fare.totalPaise - elsewhere) fail("invalid-argument", `The refund can be at most ${formatINR(Math.max(0, b.fare.totalPaise - elsewhere))}, which is what is left of the payment.`);
+}
+
+/** Marks a claim approved and returns the booking's new claim field. */
+function settleClaim(tx: Transaction, ctx: CallContext, b: BookingDoc, claim: ApprovedClaim, refundId: string | null): { claim: BookingClaim } {
+  tx.update(db().collection("refundClaims").doc(claim.id), { status: "APPROVED", refundPaise: claim.refundPaise, refundId, note: claim.note, decidedAt: ctx.now, decidedBy: ctx.uid, updatedAt: FieldValue.serverTimestamp() });
+  return { claim: { ...b.claim!, status: "APPROVED", refundPaise: claim.refundPaise, note: claim.note, decidedAt: ctx.now } };
+}
+
+export async function cancelBooking(ctx: CallContext, bookingId: string, reason: string, asAdmin = false, opts: { fullRefund?: boolean; passengers?: number[]; claim?: ApprovedClaim } = {}) {
   const ref = db().collection("bookings").doc(bookingId);
   const { cancellation } = await getSettings();
   const res = await db().runTransaction(async (tx) => {
@@ -1110,17 +1191,19 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
     if (!snap.exists) return fail("not-found", "Booking not found.");
     const b = snap.data() as BookingDoc;
     if (b.uid !== ctx.uid && !(asAdmin && isBookingAdmin(ctx))) return fail("not-found", "Booking not found.");
+    if (opts.claim) await readApprovedClaim(tx, bookingId, b, opts.claim);
     if (b.status === "CANCELLED") return { b, refundPaise: b.refund?.amountPaise ?? 0, refundId: b.refund?.refundId ?? null, already: true };
     if (b.status !== "CONFIRMED" && b.status !== "PENDING_PAYMENT") return fail("failed-precondition", "This booking cannot be cancelled.");
 
-    const { positions, whole } = cancellationScope(b, opts.passengers);
-    if (!whole) return cancelPassengers(tx, ctx, ref, b, positions, reason, cancellation);
+    const { positions, whole } = cancellationScope(b, opts.passengers, !!opts.claim);
+    if (!whole) return cancelPassengers(tx, ctx, ref, b, positions, reason, cancellation, opts.claim);
 
     const apply = await planRelease(tx, bookingId, b, ctx.now);
     let refundPaise = 0;
     let refundId: string | null = null;
     let quote = null;
-    if (b.status === "CONFIRMED" && opts.fullRefund) {
+    if (opts.claim) refundPaise = opts.claim.refundPaise;
+    else if (b.status === "CONFIRMED" && opts.fullRefund) {
       // Surya cancelled the journey (e.g. a timetable change): everything paid is refunded, fees included.
       // Passengers cancelled earlier have had their own refund.
       const earlier = b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [i] : []));
@@ -1133,14 +1216,15 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
     // Writes
     const moved = apply();
     if (b.status === "PENDING_PAYMENT" && b.couponReserved && b.couponCode) releaseCoupon(tx, b.couponCode, b.uid);
-    refundId = openCancellationRefund(tx, bookingId, b, refundPaise, opts.fullRefund ? "TRAIN_WITHDRAWN" : b.uid === ctx.uid ? "CUSTOMER_CANCELLATION" : "ADMIN_CANCELLATION");
+    refundId = openCancellationRefund(tx, bookingId, b, refundPaise, opts.claim ? `CLAIM_${b.claim!.reason}` : opts.fullRefund ? "TRAIN_WITHDRAWN" : b.uid === ctx.uid ? "CUSTOMER_CANCELLATION" : "ADMIN_CANCELLATION");
     const record = {
       at: ctx.now,
       byUid: ctx.uid,
-      byRole: b.uid === ctx.uid ? "customer" : ctx.role,
+      byRole: b.uid === ctx.uid && !opts.claim ? "customer" : ctx.role,
+      ...(opts.claim ? { claimId: opts.claim.id } : {}),
       reason: reason.slice(0, 300),
       refundPaise,
-      refundPercent: opts.fullRefund ? 100 : (quote?.refundPercent ?? 0),
+      refundPercent: opts.claim ? Math.min(100, Math.round((refundPaise / Math.max(1, b.fare.totalPaise)) * 100)) : opts.fullRefund ? 100 : (quote?.refundPercent ?? 0),
       hoursBeforeDeparture: quote ? Math.round(quote.hoursBeforeDeparture * 10) / 10 : null,
     };
     tx.update(ref, {
@@ -1150,6 +1234,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
       couponReserved: false,
       cancellation: record,
       refund: refundId ? { refundId, amountPaise: refundPaise, status: "PENDING" } : (b.partialCancellations?.length ? (b.refund ?? null) : null),
+      ...(opts.claim ? settleClaim(tx, ctx, b, opts.claim, refundId) : closeOpenClaim(tx, b, ctx.now)),
       updatedAt: FieldValue.serverTimestamp(),
     });
     tx.set(db().collection("cancellationAudit").doc(), { bookingId, reference: b.reference, uid: b.uid, ...record, previousStatus: b.status, createdAt: FieldValue.serverTimestamp() });
@@ -1163,7 +1248,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
     const who = res.cancelled.map((i) => res.b.passengers[i]!.name).join(", ");
     await createNotification(res.b.uid, {
       type: "BOOKING_CANCELLED",
-      title: `${res.cancelled.length === 1 ? "A passenger was" : `${res.cancelled.length} passengers were`} cancelled on ${res.b.reference}`,
+      title: opts.claim ? `Refund claim approved for ${res.b.reference}` : `${res.cancelled.length === 1 ? "A passenger was" : `${res.cancelled.length} passengers were`} cancelled on ${res.b.reference}`,
       body: `${who} can no longer travel on this ticket. The others are still booked. ${res.refundPaise > 0 ? `A refund of ${formatINR(res.refundPaise)} is pending.` : "No refund is due for this cancellation."}`,
       bookingId,
     });
@@ -1178,13 +1263,15 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
       .catch((e) => logger.error("Provider cancel failed", { bookingId, err: (e as Error).message }));
     await createNotification(res.b.uid, {
       type: "BOOKING_CANCELLED",
-      title: `Booking ${res.b.reference} cancelled`,
+      title: opts.claim ? `Refund claim approved for ${res.b.reference}` : `Booking ${res.b.reference} cancelled`,
       body:
         res.refundPaise > 0
           ? `A refund of ${formatINR(res.refundPaise)} is pending. We will notify you when it has been sent.`
           : "No refund is applicable for this cancellation.",
       bookingId,
+      push: { kind: "cancelled", ref: res.b.reference, refundPaise: res.refundPaise },
     });
+    if (res.b.mode === "train") await dropMealOrders({ bookingId }, "Ticket cancelled");
     await deliverCancellation(bookingId).catch(() => undefined);
   }
   return { status: "CANCELLED", refundPaise: res.refundPaise, refundId: res.refundId };
@@ -1214,11 +1301,11 @@ function openCancellationRefund(tx: Transaction, bookingId: string, b: BookingDo
  * Cancels some passengers of a confirmed train ticket (inside the cancellation's transaction): their berths or
  * places go to the queue, their share of the fare is refunded by the usual rules, and the others keep travelling.
  */
-async function cancelPassengers(tx: Transaction, ctx: CallContext, ref: DocumentReference, b: BookingDoc, positions: number[], reason: string, rules: RefundRules) {
+async function cancelPassengers(tx: Transaction, ctx: CallContext, ref: DocumentReference, b: BookingDoc, positions: number[], reason: string, rules: RefundRules, claim?: ApprovedClaim) {
   const plan = await planTrainRelease(tx, ref.id, b, ctx.now);
-  const quote = refundQuoteFor(b, ctx.now, rules, positions);
-  if (!quote.allowed) fail("failed-precondition", quote.reason ?? "These passengers can no longer be cancelled.");
-  const refundPaise = quote.refundPaise;
+  const quote = claim ? null : refundQuoteFor(b, ctx.now, rules, positions);
+  if (quote && !quote.allowed) fail("failed-precondition", quote.reason ?? "These passengers can no longer be cancelled.");
+  const refundPaise = claim ? claim.refundPaise : quote!.refundPaise;
 
   // Cancelled passengers stay listed on the ticket, marked CAN, without a berth.
   const passengers = b.passengers.map((p, i) => {
@@ -1237,15 +1324,16 @@ async function cancelPassengers(tx: Transaction, ctx: CallContext, ref: Document
     departureEpoch: b.journey.departureEpoch,
     leg: { from: String(b.journey.from), to: String(b.journey.to) },
   });
-  const refundId = openCancellationRefund(tx, ref.id, b, refundPaise, b.uid === ctx.uid ? "CUSTOMER_PARTIAL_CANCELLATION" : "ADMIN_PARTIAL_CANCELLATION");
+  const refundId = openCancellationRefund(tx, ref.id, b, refundPaise, claim ? `CLAIM_${b.claim!.reason}` : b.uid === ctx.uid ? "CUSTOMER_PARTIAL_CANCELLATION" : "ADMIN_PARTIAL_CANCELLATION");
   const record: PartialCancellation = {
     at: ctx.now,
     passengers: positions,
     reason: reason.slice(0, 300),
     byUid: ctx.uid,
-    byRole: b.uid === ctx.uid ? "customer" : ctx.role,
+    byRole: b.uid === ctx.uid && !claim ? "customer" : ctx.role,
     refundPaise,
     refundId,
+    ...(claim ? { claimId: claim.id } : {}),
   };
   tx.update(ref, {
     passengers,
@@ -1254,6 +1342,7 @@ async function cancelPassengers(tx: Transaction, ctx: CallContext, ref: Document
     // The photo ID belonged to someone who no longer travels: any passenger's ID is then checked on board.
     ...(b.idProof && positions.includes(b.idProof.passenger) ? { idProof: null } : {}),
     partialCancellations: FieldValue.arrayUnion(record),
+    ...(claim ? settleClaim(tx, ctx, b, claim, refundId) : closeOpenClaim(tx, b, ctx.now)),
     updatedAt: FieldValue.serverTimestamp(),
   });
   tx.set(db().collection("cancellationAudit").doc(), { bookingId: ref.id, reference: b.reference, uid: b.uid, ...record, previousStatus: b.status, createdAt: FieldValue.serverTimestamp() });

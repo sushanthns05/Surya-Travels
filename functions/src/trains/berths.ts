@@ -10,11 +10,10 @@
  *   (Admin → Settings), a berth is sold again on the stretches where nobody holds it. A held berth that is not in
  *   `sold` (sold before these records existed) always counts as taken for the whole journey, so it can't be sold twice.
  */
-import { heldTotal, isLowerBerth, preferencePenalty, type BerthRule, type HeldQuota, type Quota, type QuotaCounts, type TrainClass } from "../shared";
+import { COACH_PREFIX, heldTotal, isLowerBerth, PER_COACH, preferencePenalty, type BerthRule, type HeldQuota, type Quota, type QuotaCounts, type TrainClass } from "../shared";
 import { fail } from "../lib/errors";
 
-export const COACH_PREFIX: Record<TrainClass, string> = { "1A": "H", "2A": "A", "3A": "B", "3E": "M", SL: "S", CC: "C", EC: "E", "2S": "D" };
-export const PER_COACH: Record<TrainClass, number> = { "1A": 24, "2A": 46, "3A": 64, "3E": 80, SL: 72, CC: 78, EC: 56, "2S": 108 };
+export { COACH_PREFIX, PER_COACH };
 const SLEEPER_BERTHS = ["LB", "MB", "UB", "LB", "MB", "UB", "SL", "SU"];
 
 export interface Berth {

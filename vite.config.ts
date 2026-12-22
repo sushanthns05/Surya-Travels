@@ -1,9 +1,12 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { existsSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 
 export default defineConfig({
+  // Android alerts need the Firebase file of the Android app; without it the app must not ask for a push token.
+  define: { __ANDROID_PUSH__: JSON.stringify(existsSync(fileURLToPath(new URL("./android/app/google-services.json", import.meta.url)))) },
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

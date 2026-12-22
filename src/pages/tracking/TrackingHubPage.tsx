@@ -4,9 +4,11 @@ import { Bus, MapPin, Navigation, Radio, Search, ShieldCheck, Train } from "luci
 import { Button } from "@/components/common/ui";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { todayDateInput } from "@/services/tracking";
+import { tr, useLang } from "@/i18n";
 
 export function TrackingHubPage() {
-  useDocumentTitle("Live Tracking — Trains & Buses");
+  useLang();
+  useDocumentTitle(tr("Live Tracking — Trains & Buses"));
   const navigate = useNavigate();
   const [trainQuery, setTrainQuery] = useState("");
   const [busQuery, setBusQuery] = useState("");
@@ -31,47 +33,47 @@ export function TrackingHubPage() {
       <div className="mx-auto max-w-4xl">
         <div className="mb-8 text-center">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-navy-50 px-3 py-1 text-xs font-semibold text-navy-900">
-            <Radio className="size-3.5 text-emerald-600" /> Live Tracking Center
+            <Radio className="size-3.5 text-emerald-600" />{" "}{tr("Live Tracking Center")}
           </span>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-navy-900 sm:text-4xl">
-            Where is my Train &amp; Bus?
+            {tr("Where is my Train & Bus?")}
           </h1>
           <p className="mt-2 text-muted">
-            Track live running status, route timelines, delays, and estimated arrivals powered by our Render real-time engine.
+            {tr("Track live running status, route timelines, delays, and estimated arrivals powered by our Render real-time engine.")}
           </p>
         </div>
 
-        <div className="grid gap-6 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <div className="rounded-2xl border border-line bg-white p-6 shadow-sm">
             <div className="flex items-center gap-3">
               <div className="grid size-11 place-items-center rounded-xl bg-navy-900 text-white">
                 <Train className="size-5" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-navy-900">Live Train Tracking</h2>
-                <p className="text-xs text-muted">Search by number, name, or station</p>
+                <h2 className="text-lg font-semibold text-navy-900">{tr("Live Train Tracking")}</h2>
+                <p className="text-xs text-muted">{tr("Search by number, name, or station")}</p>
               </div>
             </div>
             <form onSubmit={handleTrainGo} className="mt-5 flex gap-2">
               <input
                 value={trainQuery}
                 onChange={(e) => setTrainQuery(e.target.value)}
-                placeholder="e.g. 12007 or Shatabdi"
+                placeholder={tr("e.g. 12007 or Shatabdi")}
                 className="min-w-0 flex-1 rounded-lg border border-line px-3 py-2.5 text-sm outline-none focus:border-navy-900"
               />
               <Button type="submit">
-                <Search className="mr-1.5 size-4" /> Track
+                <Search className="mr-1.5 size-4" />{" "}{tr("Track")}
               </Button>
             </form>
             <div className="mt-4 flex flex-wrap gap-2 text-xs">
               <Link to={`/tracking/trains/12007/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                12007 Shatabdi
+                {tr("12007 Shatabdi")}
               </Link>
               <Link to={`/tracking/trains/16515/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                16515 Karwar Exp
+                {tr("16515 Karwar Exp")}
               </Link>
               <Link to={`/tracking/trains/12951/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                12951 Rajdhani
+                {tr("12951 Rajdhani")}
               </Link>
             </div>
           </div>
@@ -82,27 +84,27 @@ export function TrackingHubPage() {
                 <Bus className="size-5" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-navy-900">Live Bus Tracking</h2>
-                <p className="text-xs text-muted">Search by fleet no, city, or booking ref</p>
+                <h2 className="text-lg font-semibold text-navy-900">{tr("Live Bus Tracking")}</h2>
+                <p className="text-xs text-muted">{tr("Search by fleet no, city, or booking ref")}</p>
               </div>
             </div>
             <form onSubmit={handleBusGo} className="mt-5 flex gap-2">
               <input
                 value={busQuery}
                 onChange={(e) => setBusQuery(e.target.value)}
-                placeholder="e.g. KA-01 or Bengaluru"
+                placeholder={tr("e.g. KA-01 or Bengaluru")}
                 className="min-w-0 flex-1 rounded-lg border border-line px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
               />
               <Button type="submit">
-                <MapPin className="mr-1.5 size-4" /> Track
+                <MapPin className="mr-1.5 size-4" />{" "}{tr("Track")}
               </Button>
             </form>
             <div className="mt-4 flex flex-wrap gap-2 text-xs">
               <Link to={`/tracking/buses/st-bus-bengaluru-mysuru-0530/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                ST-B0001 (Bengaluru → Mysuru)
+                {tr("ST-B0001 (Bengaluru → Mysuru)")}
               </Link>
               <Link to="/bus-status" className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                Find your bus
+                {tr("Find your bus")}
               </Link>
             </div>
           </div>
@@ -113,21 +115,21 @@ export function TrackingHubPage() {
             <div className="flex items-center gap-3">
               <Navigation className="size-5 text-navy-900" />
               <div>
-                <p className="text-sm font-semibold text-navy-900">Driver GPS Portal</p>
-                <p className="text-xs text-muted">Authorized drivers start &amp; broadcast live trips</p>
+                <p className="text-sm font-semibold text-navy-900">{tr("Driver GPS Portal")}</p>
+                <p className="text-xs text-muted">{tr("Authorized drivers start & broadcast live trips")}</p>
               </div>
             </div>
-            <span className="text-xs font-semibold text-navy-900">Open →</span>
+            <span className="text-xs font-semibold text-navy-900">{tr("Open →")}</span>
           </Link>
           <Link to="/admin/live-tracking" className="flex items-center justify-between rounded-xl border border-line bg-white p-4 hover:border-navy-900">
             <div className="flex items-center gap-3">
               <ShieldCheck className="size-5 text-navy-900" />
               <div>
-                <p className="text-sm font-semibold text-navy-900">Admin Fleet Dashboard</p>
-                <p className="text-xs text-muted">Monitor active, delayed, stale &amp; offline buses</p>
+                <p className="text-sm font-semibold text-navy-900">{tr("Admin Fleet Dashboard")}</p>
+                <p className="text-xs text-muted">{tr("Monitor active, delayed, stale & offline buses")}</p>
               </div>
             </div>
-            <span className="text-xs font-semibold text-navy-900">Open →</span>
+            <span className="text-xs font-semibold text-navy-900">{tr("Open →")}</span>
           </Link>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TRAIN_CLASSES, dateSchema, timeSchema, getLayout, getStation, getCity } from "../shared";
+import { MAX_CONCESSION_PCT, TRAIN_CLASSES, dateSchema, timeSchema, getLayout, getStation, getCity } from "../shared";
 
 const slugId = z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,63}$/, "Use lowercase letters, digits and hyphens (2–64 chars)");
 const days = z.array(z.number().int().min(0).max(6)).min(1, "Select at least one running day").max(7);
@@ -141,6 +141,8 @@ export const publicSettingsSchema = z.object({
   policies: z.object({ terms: z.string().max(20000), cancellation: z.string().max(20000), privacy: z.string().max(20000) }),
 });
 
+const concessionPct = z.number().int().min(0).max(MAX_CONCESSION_PCT);
+
 export const operationsSettingsSchema = z.object({
   fees: z.object({
     convenienceFeeFlatRupees: z.number().min(0).max(1000),
@@ -166,7 +168,48 @@ export const operationsSettingsSchema = z.object({
       maxPct: z.number().min(0).max(200),
     })
     .optional(),
-  booking: z.object({ segmentWise: z.boolean(), requireIdProof: z.boolean() }).optional(),
+  // Rules left out keep their current value.
+  booking: z
+    .object({
+      segmentWise: z.boolean(),
+      requireIdProof: z.boolean(),
+      boardingChange: z.boolean(),
+      ticketTransfer: z.boolean(),
+      transferHoursBefore: z.number().int().min(4).max(240),
+      currentBooking: z.boolean(),
+      currentBookingCloseMinutes: z.number().int().min(5).max(180),
+      refundClaims: z.boolean(),
+      claimWindowDays: z.number().int().min(1).max(30),
+      claimMinDelayMinutes: z.number().int().min(30).max(1440),
+      alternateTrain: z.boolean(),
+      alternateMaxHours: z.number().int().min(1).max(48),
+      connections: z.boolean(),
+      connectionMinMinutes: z.number().int().min(30).max(360),
+      waitlistChance: z.boolean(),
+      meals: z.boolean(),
+      mealCutoffMinutes: z.number().int().min(30).max(1440),
+      mealMaxPerPassenger: z.number().int().min(1).max(10),
+      pushAlerts: z.boolean(),
+      delayAlertMinutes: z.number().int().min(5).max(180),
+    })
+    .partial()
+    .optional(),
+  // Percent off the train fare for passengers who qualify. Left out: unchanged.
+  concessions: z.object({ DISABILITY: concessionPct, SENIOR: concessionPct, CHILD: concessionPct, WOMAN: concessionPct }).partial().optional(),
+});
+
+const stationList = (max: number) => z.array(z.string().trim().toUpperCase().max(10)).max(max).transform((l) => [...new Set(l)]);
+export const coachOrderSchema = z.object({ trainId: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/), order: z.array(z.string().trim().toUpperCase().max(4)).max(30), reversesAt: stationList(10).default([]) });
+
+export const mealItemSchema = z.object({
+  id: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
+  name: z.string().trim().min(2).max(60),
+  description: z.string().trim().max(200).default(""),
+  veg: z.boolean(),
+  pricePaise: z.number().int().min(100).max(500_000),
+  active: z.boolean(),
+  stations: stationList(400).refine((l) => l.length > 0, "Choose at least one station"),
+  trainIds: z.array(z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/)).max(200).default([]),
 });
 
 export const supportTicketUpdateSchema = z.object({

@@ -87,6 +87,8 @@ export const trainBookingInputSchema = z.object({
   /** "Book only if…": when it can't be met, nothing is booked. */
   berthRule: z.enum(BERTH_RULES).optional().default("NONE"),
   idProof: idProofSchema.optional().nullable(),
+  /** If everyone is still waitlisted when the chart is prepared, move the ticket to another train instead of cancelling it. */
+  alternateOk: z.boolean().optional(),
   couponCode: couponCodeSchema.optional().nullable(),
   idempotencyKey: idempotencyKeySchema,
 });

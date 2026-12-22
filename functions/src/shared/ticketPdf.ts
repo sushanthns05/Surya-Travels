@@ -98,7 +98,7 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
   doc.text(b.mode === "train" ? `${j.trainNumber}  ${j.trainName}` : `${j.operatorName}`, 40, y + 8);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
-  doc.text(b.mode === "train" ? `Class: ${j.classCode} (${j.className})${j.quota && j.quota !== "GN" ? `  |  Quota: ${QUOTA_NAMES[j.quota as Quota] ?? j.quota}` : ""}` : `${j.busName}  |  ${j.fleetNo}`, 40, y + 26);
+  doc.text(b.mode === "train" ? `Class: ${j.classCode} (${j.className})${j.quota && j.quota !== "GN" ? `  |  Quota: ${QUOTA_NAMES[j.quota as Quota] ?? j.quota}` : ""}${j.currentBooking ? "  |  Current booking" : ""}` : `${j.busName}  |  ${j.fleetNo}`, 40, y + 26);
 
   const kv = (label: string, value: string, x: number, yy: number) => {
     doc.setFontSize(8);
@@ -114,11 +114,15 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
   kv("From", b.mode === "train" ? `${j.fromName} (${j.from})` : `${j.fromCity}`, 40, y);
   kv("To", b.mode === "train" ? `${j.toName} (${j.to})` : `${j.toCity}`, 230, y);
   y += 36;
-  kv("Journey date", formatDateIST(j.journeyDate), 40, y);
+  kv("Journey date", formatDateIST(j.journeyDate, "en"), 40, y);
   kv("Departure", j.departure, 230, y);
   kv("Arrival", j.arrival, 320, y);
   kv("Duration", formatDuration(j.durationMin), 410, y);
   y += 36;
+  if (b.mode === "train" && j.boardAt) {
+    kv("Board at (changed)", `${j.boardAt.name} (${j.boardAt.code})  ${formatDateIST(j.boardAt.date, "en")}  ${j.boardAt.departure}`.slice(0, 70), 40, y);
+    y += 36;
+  }
   if (b.mode === "bus") {
     kv("Boarding point", `${j.boardingPoint.time}  ${j.boardingPoint.name}`.slice(0, 48), 40, y);
     kv("Dropping point", `${j.droppingPoint.time}  ${j.droppingPoint.name}`.slice(0, 40), 300, y);
@@ -205,7 +209,7 @@ export function buildChartPdf(run: { trainNumber: string; trainName: string; sta
   const doc = new libs.jsPDF({ unit: "pt", format: "a4", orientation: "landscape" });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
-  header(doc, W, "RESERVATION CHART", `${run.trainNumber} ${run.trainName} · ${formatDateIST(run.startDate)}`);
+  header(doc, W, "RESERVATION CHART", `${run.trainNumber} ${run.trainName} · ${formatDateIST(run.startDate, "en")}`);
   doc.setTextColor(32, 41, 56);
   doc.setFontSize(9);
   const cnf = rows.filter((r) => r.status === "CNF").length;

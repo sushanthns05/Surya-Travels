@@ -1,7 +1,8 @@
 import { clsx } from "clsx";
-import { forwardRef, useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode, type InputHTMLAttributes, type SelectHTMLAttributes } from "react";
+import { Children, forwardRef, useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode, type InputHTMLAttributes, type SelectHTMLAttributes } from "react";
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle, FlaskConical } from "lucide-react";
 import { formatINR } from "@shared";
+import { say, tr } from "@/i18n";
 
 // ───────────── Button ─────────────
 type Variant = "primary" | "secondary" | "accent" | "ghost" | "danger" | "outline";
@@ -58,7 +59,7 @@ export function Field({ label, error, hint, children, htmlFor, required }: { lab
       </label>
       {children}
       {error ? (
-        <p className="mt-1 text-xs text-red-600" role="alert">{error}</p>
+        <p className="mt-1 text-xs text-red-600" role="alert">{say(error)}</p>
       ) : hint ? (
         <p className="mt-1 text-xs text-muted">{hint}</p>
       ) : null}
@@ -98,7 +99,7 @@ export function Spinner({ label = "Loading", className }: { label?: string; clas
   return (
     <div role="status" className={clsx("flex items-center justify-center gap-2 py-10 text-muted", className)}>
       <Loader2 className="size-5 animate-spin" aria-hidden />
-      <span className="text-sm">{label}…</span>
+      <span className="text-sm">{say(label)}…</span>
     </div>
   );
 }
@@ -117,7 +118,7 @@ export function Alert({ kind = "info", title, children, className }: { kind?: ke
       <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
       <div className="min-w-0">
         {title && <p className="font-semibold">{title}</p>}
-        {children && <div className={clsx(title && "mt-0.5")}>{children}</div>}
+        {children && <div className={clsx(title && "mt-0.5")}>{typeof children === "string" ? say(children) : Array.isArray(children) ? Children.map(children, (c: ReactNode) => (typeof c === "string" ? say(c) : c)) : children}</div>}
       </div>
     </div>
   );
@@ -180,7 +181,7 @@ const statusTone: Record<string, keyof typeof badgeTones> = {
   CLOSED: "neutral",
 };
 export function StatusBadge({ status, label }: { status: string; label?: string }) {
-  return <Badge tone={statusTone[status] ?? "neutral"}>{label ?? status.replace(/_/g, " ")}</Badge>;
+  return <Badge tone={statusTone[status] ?? "neutral"}>{say(label ?? status.replace(/_/g, " "))}</Badge>;
 }
 
 export function Money({ paise, className }: { paise: number; className?: string }) {
@@ -219,7 +220,7 @@ export function Modal({ open, onClose, title, children, footer, size = "md" }: {
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <h2 className="text-base font-semibold">{title}</h2>
-          <button onClick={onClose} className="rounded-md p-1 text-muted hover:bg-canvas" aria-label="Close dialog">
+          <button onClick={onClose} className="rounded-md p-1 text-muted hover:bg-canvas" aria-label={tr("Close dialog")}>
             <X className="size-5" />
           </button>
         </div>

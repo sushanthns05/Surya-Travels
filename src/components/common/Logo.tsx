@@ -23,9 +23,9 @@ export function Logo({ light = false, className, compactTagline = false }: { lig
   return (
     <Link to="/" className={clsx("flex shrink-0 items-center gap-2.5 whitespace-nowrap", className)} aria-label="Surya Travels home">
       <LogoMark className="size-9" />
-      <span className="leading-none">
+      <span className={clsx("leading-none", compactTagline && "max-[339px]:hidden")}>
         <span className={clsx("block text-[1.05rem] font-extrabold tracking-wide", light ? "text-white" : "text-navy-900")}>SURYA TRAVELS</span>
-        <span className={clsx("mt-0.5 block text-[0.68rem] font-medium", light ? "text-white/70" : "text-muted", compactTagline && "lg:max-xl:hidden")}>Your Journey. Our Responsibility.</span>
+        <span className={clsx("mt-0.5 block text-[0.68rem] font-medium", light ? "text-white/70" : "text-muted", compactTagline && "max-sm:hidden")}>Your Journey. Our Responsibility.</span>
       </span>
     </Link>
   );

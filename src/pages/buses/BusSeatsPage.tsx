@@ -11,9 +11,10 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ApiError, customerApi, errorMessage, publicApi } from "@/services/api";
 import { blankPassenger } from "@/components/booking/PassengerForm";
 import { loadDraft, newIdempotencyKey, saveDraft, type BusDraft } from "@/utils/draft";
-import { formatDateIST, formatDuration, getCity, isValidDateString, type BusPoint, type TatkalStatus } from "@shared";
+import { formatDateIST,getCity, isValidDateString, type BusPoint, type TatkalStatus } from "@shared";
 import { useTatkalLive } from "@/services/tatkalLive";
 import { TatkalPanel } from "@/components/booking/TatkalCountdown";
+import { sayDuration, say, tr, useLang } from "@/i18n";
 
 interface SeatMapResponse {
   bus: { id: string; operatorName: string; fleetNo: string; name: string; acType: string; seatType: string; fromCityId: string; toCityId: string; departureTime: string; durationMin: number; boardingPoints: BusPoint[]; droppingPoints: BusPoint[]; amenities: string[]; isDemo: boolean };
@@ -30,6 +31,7 @@ interface SeatMapResponse {
 const MAX_SEATS = 6;
 
 export function BusSeatsPage() {
+  useLang();
   const { busId = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const quota: "GN" | "TQ" = params.get("quota") === "TQ" ? "TQ" : "GN";
@@ -45,7 +47,7 @@ export function BusSeatsPage() {
     () => (isValidDateString(date) ? publicApi<SeatMapResponse>("getBusSeatAvailability", { busId, date, from: fromCity, to: toCity }) : Promise.reject(new Error("Invalid date"))),
     [busId, date, fromCity, toCity, user?.uid, initializing],
   );
-  useDocumentTitle(data ? `Select seats · ${data.bus.operatorName}` : "Select seats");
+  useDocumentTitle(data ? tr("Select seats · {0}", data.bus.operatorName) : tr("Select seats"));
   // Seats are taken by the second around Tatkal opening: follow this trip live (Socket.IO).
   const lastLive = useRef(0);
   useTatkalLive([{ mode: "bus", id: busId, date }], (e) => {
@@ -78,7 +80,7 @@ export function BusSeatsPage() {
     setSelected((sel) => {
       if (sel.includes(id)) return sel.filter((x) => x !== id);
       if (sel.length >= MAX_SEATS) {
-        setMsg({ kind: "warning", text: `You can select up to ${MAX_SEATS} seats in one booking.` });
+        setMsg({ kind: "warning", text: tr("You can select up to {0} seats in one booking.", MAX_SEATS) });
         return sel;
       }
       return [...sel, id];
@@ -123,9 +125,9 @@ export function BusSeatsPage() {
   /** Tatkal: the server picks the seats (together where it can) and holds them for the Tatkal payment time. */
   const reserveTatkal = async () => {
     if (!data) return;
-    if (!boarding || !dropping) return setMsg({ kind: "warning", text: "Choose your boarding and dropping points." });
+    if (!boarding || !dropping) return setMsg({ kind: "warning", text: tr("Choose your boarding and dropping points.") });
     if (!user) {
-      navigate("/login", { state: { from: { pathname: `/buses/${busId}/seats`, search: `?date=${date}&quota=TQ` }, reason: "Sign in to book Tatkal seats." } });
+      navigate("/login", { state: { from: { pathname: `/buses/${busId}/seats`, search: `?date=${date}&quota=TQ` }, reason: tr("Sign in to book Tatkal seats.") } });
       return;
     }
     setBusy(true);
@@ -143,10 +145,10 @@ export function BusSeatsPage() {
 
   const proceed = async () => {
     if (!data) return;
-    if (!selected.length) return setMsg({ kind: "warning", text: "Select at least one seat to continue." });
-    if (!boarding || !dropping) return setMsg({ kind: "warning", text: "Choose your boarding and dropping points." });
+    if (!selected.length) return setMsg({ kind: "warning", text: tr("Select at least one seat to continue.") });
+    if (!boarding || !dropping) return setMsg({ kind: "warning", text: tr("Choose your boarding and dropping points.") });
     if (!user) {
-      navigate("/login", { state: { from: { pathname: `/buses/${busId}/seats`, search: `?date=${date}` }, reason: "Sign in to hold your seats." } });
+      navigate("/login", { state: { from: { pathname: `/buses/${busId}/seats`, search: `?date=${date}` }, reason: tr("Sign in to hold your seats.") } });
       return;
     }
     setBusy(true);
@@ -162,40 +164,40 @@ export function BusSeatsPage() {
     }
   };
 
-  if (loading && !data) return <Spinner label="Loading seat layout" className="py-24" />;
+  if (loading && !data) return <Spinner label={tr("Loading seat layout")} className="py-24" />;
   if (error || !data)
     return (
       <div className="container-page py-10">
-        <EmptyState icon={<Bus className="size-6" />} title="We couldn't load this bus">{error}</EmptyState>
+        <EmptyState icon={<Bus className="size-6" />} title={tr("We couldn't load this bus")}>{error}</EmptyState>
       </div>
     );
 
   const { bus } = data;
   return (
     <div className="container-page py-6">
-      <button onClick={() => navigate(-1)} className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-ink"><ArrowLeft className="size-4" /> Back to buses</button>
+      <button onClick={() => navigate(-1)} className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-ink"><ArrowLeft className="size-4" />{" "}{tr("Back to buses")}</button>
       <div className="card mb-6 flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
         <div>
-          <div className="flex flex-wrap items-center gap-2"><h1 className="text-lg font-bold">{bus.operatorName}</h1>{bus.isDemo && <DemoBadge label="Demo bus" />}</div>
-          <p className="text-sm text-muted">{bus.name} · {SEAT_TYPE_LABEL[bus.seatType]} · {bus.fleetNo}</p>
+          <div className="flex flex-wrap items-center gap-2"><h1 className="text-lg font-bold">{bus.operatorName}</h1>{bus.isDemo && <DemoBadge label={tr("Demo bus")} />}</div>
+          <p className="text-sm text-muted">{bus.name} · {say(SEAT_TYPE_LABEL[bus.seatType] ?? "")} · {bus.fleetNo}</p>
         </div>
         <div className="text-sm">
           <p className="font-semibold">{getCity(bus.fromCityId)?.name} {bus.departureTime} → {getCity(bus.toCityId)?.name} {data.arrival}</p>
-          <p className="text-muted">{formatDateIST(date)} · {formatDuration(bus.durationMin)}</p>
+          <p className="text-muted">{formatDateIST(date)} · {sayDuration(bus.durationMin)}</p>
         </div>
       </div>
 
-      {!data.bookingOpen && <Alert kind="warning" className="mb-4">Bookings are closed for this trip.</Alert>}
+      {!data.bookingOpen && <Alert kind="warning" className="mb-4">{tr("Bookings are closed for this trip.")}</Alert>}
       {data.tatkal && (
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div role="radiogroup" aria-label="Booking quota" className="inline-flex rounded-lg border border-line bg-white p-1">
+          <div role="radiogroup" aria-label={tr("Booking quota")} className="inline-flex rounded-lg border border-line bg-white p-1">
             {(["GN", "TQ"] as const).map((q) => (
               <button key={q} role="radio" aria-checked={quota === q} onClick={() => { setQuota(q); setMsg(null); }} className={clsx("rounded-md px-3 py-1 text-sm font-semibold", quota === q ? "bg-navy-900 text-white" : "text-muted hover:text-ink")}>
-                {q === "GN" ? "General" : "Tatkal"}
+                {q === "GN" ? tr("General") : tr("Tatkal")}
               </button>
             ))}
           </div>
-          {quota === "GN" && data.tatkal.active && <span className="text-xs text-muted">Seats marked TQ are kept for Tatkal until Tatkal closes.</span>}
+          {quota === "GN" && data.tatkal.active && <span className="text-xs text-muted">{tr("Seats marked TQ are kept for Tatkal until Tatkal closes.")}</span>}
         </div>
       )}
       {quota === "TQ" && data.tatkal && (
@@ -215,30 +217,30 @@ export function BusSeatsPage() {
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
         <section className="card p-4 sm:p-5" aria-labelledby="seat-h">
           <div className="mb-4 flex items-center justify-between">
-            <h2 id="seat-h" className="font-semibold">Select your seats <span className="font-normal text-muted">({data.layout.name})</span></h2>
-            <Button variant="ghost" size="sm" onClick={() => void reload()} loading={loading} icon={<RefreshCw className="size-4" />}>Refresh</Button>
+            <h2 id="seat-h" className="font-semibold">{tr("Select your seats {0}", <span className="font-normal text-muted">({data.layout.name})</span>)}</h2>
+            <Button variant="ghost" size="sm" onClick={() => void reload()} loading={loading} icon={<RefreshCw className="size-4" />}>{tr("Refresh")}</Button>
           </div>
           <div className="overflow-x-auto pb-2">
             <SeatMap decks={data.layout.decks} seats={data.seats} selected={quota === "TQ" ? [] : selected} onToggle={toggle} disabled={!data.bookingOpen || quota === "TQ"} />
           </div>
-          <p className="mt-3 text-center text-xs text-muted">Seats are held for 10 minutes once you continue. Unpaid holds are released automatically.</p>
+          <p className="mt-3 text-center text-xs text-muted">{tr("Seats are held for 10 minutes once you continue. Unpaid holds are released automatically.")}</p>
         </section>
 
         <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
           <div className="card p-5">
-            <h2 className="font-semibold">Boarding & dropping</h2>
+            <h2 className="font-semibold">{tr("Boarding & dropping")}</h2>
             <div className="mt-3 space-y-3">
-              <PointSelect id="boarding" label="Boarding point" points={bus.boardingPoints} value={boarding} onChange={setBoarding} />
-              <PointSelect id="dropping" label="Dropping point" points={bus.droppingPoints} value={dropping} onChange={setDropping} />
+              <PointSelect id="boarding" label={tr("Boarding point")} points={bus.boardingPoints} value={boarding} onChange={setBoarding} />
+              <PointSelect id="dropping" label={tr("Dropping point")} points={bus.droppingPoints} value={dropping} onChange={setDropping} />
             </div>
           </div>
           {quota === "TQ" && data.tatkal ? (
             <div className="card p-5">
-              <h2 className="font-semibold">Tatkal seats</h2>
+              <h2 className="font-semibold">{tr("Tatkal seats")}</h2>
               <p className="mt-1 text-sm text-muted">
-                Choose how many seats you need. When Tatkal is open the server picks free Tatkal seats for you, side by side where it can, and holds them for {data.tatkal.holdMinutes} minutes while you pay.
+                {tr("Choose how many seats you need. When Tatkal is open the server picks free Tatkal seats for you, side by side where it can, and holds them for {0} minutes while you pay.", data.tatkal.holdMinutes)}
               </p>
-              <label htmlFor="tq-count" className="label mt-3">Seats</label>
+              <label htmlFor="tq-count" className="label mt-3">{tr("Seats")}</label>
               <select id="tq-count" className="input" value={tqCount} onChange={(e) => setTqCount(Number(e.target.value))}>
                 {Array.from({ length: data.tatkal.maxSeats }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
@@ -252,32 +254,32 @@ export function BusSeatsPage() {
                 disabled={!data.bookingOpen || !["AVAILABLE", "LIMITED_AVAILABILITY"].includes(data.tatkal.status) || data.tatkal.free < tqCount}
                 icon={<ArrowRight className="size-4" />}
               >
-                {data.tatkal.status === "NOT_OPEN" ? "Tatkal not open yet" : data.tatkal.free < tqCount && data.tatkal.status !== "CLOSED" ? `Only ${data.tatkal.free} Tatkal seat${data.tatkal.free === 1 ? "" : "s"} free` : data.tatkal.status === "CLOSED" ? "Tatkal closed" : "Get Tatkal seats"}
+                {data.tatkal.status === "NOT_OPEN" ? tr("Tatkal not open yet") : data.tatkal.free < tqCount && data.tatkal.status !== "CLOSED" ? tr("Only {0} Tatkal seat{1} free", data.tatkal.free, data.tatkal.free === 1 ? "" : "s") : data.tatkal.status === "CLOSED" ? tr("Tatkal closed") : tr("Get Tatkal seats")}
               </Button>
-              {data.tatkal.held > 0 && <p className="mt-2 text-xs text-muted">{data.tatkal.held} Tatkal seat{data.tatkal.held === 1 ? " is" : "s are"} held by customers paying now; any not paid for in time come back.</p>}
+              {data.tatkal.held > 0 && <p className="mt-2 text-xs text-muted">{tr("{0} Tatkal seat{1} held by customers paying now; any not paid for in time come back.", data.tatkal.held, data.tatkal.held === 1 ? " is" : "s are")}</p>}
             </div>
           ) : (
           <div className="card p-5">
-            <h2 className="font-semibold">Your selection</h2>
+            <h2 className="font-semibold">{tr("Your selection")}</h2>
             {selected.length ? (
               <ul className="mt-3 space-y-1.5 text-sm">
                 {selected.map((id) => {
                   const s = seatById.get(id)!;
                   return (
                     <li key={id} className="flex items-center justify-between">
-                      <span>Seat <b>{s.label}</b> <span className="text-xs text-muted">({s.deck}, {s.kind})</span> {s.ladies && <Badge tone="red" className="ml-1">Ladies</Badge>}</span>
+                      <span>{tr("Seat {0} {1}", <b>{s.label}</b>, <span className="text-xs text-muted">({say(s.deck)}, {say(s.kind)})</span>)} {s.ladies && <Badge tone="red" className="ml-1">{tr("Ladies")}</Badge>}</span>
                       <Money paise={s.pricePaise} />
                     </li>
                   );
                 })}
-                <li className="flex justify-between border-t border-line pt-2 text-base font-semibold"><span>Base fare</span><Money paise={total} /></li>
+                <li className="flex justify-between border-t border-line pt-2 text-base font-semibold"><span>{tr("Base fare")}</span><Money paise={total} /></li>
               </ul>
             ) : (
-              <p className="mt-2 text-sm text-muted">No seats selected yet. Tap an available seat on the map.</p>
+              <p className="mt-2 text-sm text-muted">{tr("No seats selected yet. Tap an available seat on the map.")}</p>
             )}
             {msg && <Alert kind={msg.kind} className="mt-3">{msg.text}</Alert>}
             <Button block size="lg" className="mt-4" onClick={proceed} loading={busy} disabled={!data.bookingOpen || !selected.length} icon={<ArrowRight className="size-4" />}>
-              Continue to passenger details
+              {tr("Continue to passenger details")}
             </Button>
           </div>
           )}
@@ -286,8 +288,8 @@ export function BusSeatsPage() {
       {quota === "GN" && selected.length > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white p-3 shadow-[0_-4px_16px_rgba(16,24,40,0.08)] lg:hidden no-print">
           <div className="flex items-center justify-between gap-3">
-            <div className="text-sm"><b>{selected.length}</b> seat{selected.length > 1 ? "s" : ""} · <Money paise={total} className="font-semibold" /></div>
-            <Button onClick={proceed} loading={busy} disabled={!data.bookingOpen}>Continue</Button>
+            <div className="text-sm">{tr("{0} seat{1} ·", <b>{selected.length}</b>, selected.length > 1 ? "s" : "")}{" "}<Money paise={total} className="font-semibold" /></div>
+            <Button onClick={proceed} loading={busy} disabled={!data.bookingOpen}>{tr("Continue")}</Button>
           </div>
         </div>
       )}

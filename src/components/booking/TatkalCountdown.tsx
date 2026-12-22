@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { Timer } from "lucide-react";
 import { TATKAL_STATUS_TEXT, type TatkalStatus } from "@shared";
+import { dateLocale, say, tr, useLang } from "@/i18n";
 
 const ist = (epoch: number) =>
-  new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(epoch);
+  new Intl.DateTimeFormat(dateLocale(), { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(epoch);
 
 export function useNow(intervalMs = 1000): number {
   const [now, setNow] = useState(() => Date.now());
@@ -52,6 +53,7 @@ export function TatkalPanel(props: {
   onOpen?: () => void;
   className?: string;
 }) {
+  useLang();
   const now = useNow();
   const { status, opensAtEpoch, closesAtEpoch } = props;
   const waiting = status === "NOT_OPEN" && now < opensAtEpoch;
@@ -64,22 +66,22 @@ export function TatkalPanel(props: {
   return (
     <div className={clsx("rounded-xl border p-3 text-sm", STATUS_COLOR[status], props.className)} role="status" aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold">Tatkal · {opened ? "Opening…" : TATKAL_STATUS_TEXT[status]}</span>
+        <span className="font-semibold">{tr("Tatkal · {0}", opened ? tr("Opening…") : say(TATKAL_STATUS_TEXT[status]))}</span>
         {props.total !== undefined && (
           <span className="text-xs">
-            {props.free ?? 0} of {props.total} Tatkal {unit}s free
+            {unit === "berth" ? tr("{0} of {1} Tatkal berths free", props.free ?? 0, props.total) : tr("{0} of {1} Tatkal seats free", props.free ?? 0, props.total)}
           </span>
         )}
       </div>
       {waiting && (
-        <p className="mt-1 flex items-center gap-1.5 font-mono text-base font-bold" aria-label={`Tatkal opens in ${formatLeft(opensAtEpoch - now)}`}>
-          <Timer className="size-4" /> Opens in {formatLeft(opensAtEpoch - now)}
+        <p className="mt-1 flex items-center gap-1.5 font-mono text-base font-bold" aria-label={tr("Tatkal opens in {0}", formatLeft(opensAtEpoch - now))}>
+          <Timer className="size-4" />{" "}{tr("Opens in {0}", formatLeft(opensAtEpoch - now))}
         </p>
       )}
       <p className="mt-1 text-xs">
-        {waiting ? `Opens ${ist(opensAtEpoch)} IST` : closesAtEpoch && status !== "CLOSED" ? `Closes ${ist(closesAtEpoch)} IST (${formatLeft(closesAtEpoch - now)} left)` : status === "CLOSED" ? "Tatkal has closed; any unsold Tatkal " + unit + "s are now in General." : ""}
-        {` · ₹${(props.chargePaise / 100).toFixed(0)} Tatkal charge per ${unit === "berth" ? "passenger" : "seat"}`}
-        {props.maxPassengers ? ` · up to ${props.maxPassengers} ${unit === "berth" ? "passengers" : "seats"}` : ""}
+        {waiting ? tr("Opens {0} IST", ist(opensAtEpoch)) : closesAtEpoch && status !== "CLOSED" ? tr("Closes {0} IST ({1} left)", ist(closesAtEpoch), formatLeft(closesAtEpoch - now)) : status === "CLOSED" ? unit === "berth" ? tr("Tatkal has closed; any unsold Tatkal berths are now in General.") : tr("Tatkal has closed; any unsold Tatkal seats are now in General.") : ""}
+        {unit === "berth" ? tr(" · ₹{0} Tatkal charge per passenger", (props.chargePaise / 100).toFixed(0)) : tr(" · ₹{0} Tatkal charge per seat", (props.chargePaise / 100).toFixed(0))}
+        {props.maxPassengers ? unit === "berth" ? tr(" · up to {0} passengers", props.maxPassengers) : tr(" · up to {0} seats", props.maxPassengers) : ""}
       </p>
     </div>
   );

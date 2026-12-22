@@ -20,6 +20,9 @@ interface ChartRow {
   quota: Quota;
   from: string;
   to: string;
+  /** Station the customer changed to, when they don't board at `from`. */
+  boardAt?: string | null;
+  currentBooking?: boolean;
   journeyDate: string;
   contact: { email: string; phone: string };
   bookedAt: number | null;
@@ -40,9 +43,9 @@ const coachNo = (c?: string) => Number(c?.replace(/\D/g, "") ?? 0);
 const idText = (r: ChartRow) => (r.idProof ? `${ID_PROOF_LABELS[r.idProof.type]} ending ${r.idProof.last4}` : "");
 
 function csvOf(rows: ChartRow[]) {
-  const head = ["Status", "Coach", "Berth", "Type", "Booked as", "Passenger", "Age", "Gender", "Class", "Quota", "From", "To", "Reference", "Booking status", "Phone", "Email", "Photo ID"];
+  const head = ["Status", "Coach", "Berth", "Type", "Booked as", "Passenger", "Age", "Gender", "Class", "Quota", "From", "Boards at", "To", "Reference", "Booking status", "Phone", "Email", "Photo ID"];
   const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = rows.map((r) => [r.allocation?.label ?? "", r.allocation?.coach ?? "", r.allocation?.berth ?? "", r.allocation?.berthType ?? "", r.allocation?.bookingLabel ?? "", r.name, r.age, GENDER[r.gender] ?? r.gender, r.classCode, r.quota, r.from, r.to, r.reference, r.bookingStatus, r.contact.phone, r.contact.email, idText(r)].map(esc).join(","));
+  const lines = rows.map((r) => [r.allocation?.label ?? "", r.allocation?.coach ?? "", r.allocation?.berth ?? "", r.allocation?.berthType ?? "", r.allocation?.bookingLabel ?? "", r.name, r.age, GENDER[r.gender] ?? r.gender, r.classCode, r.quota, r.from, r.boardAt ?? r.from, r.to, r.reference, r.bookingStatus, r.contact.phone, r.contact.email, idText(r)].map(esc).join(","));
   return [head.join(","), ...lines].join("\n");
 }
 
@@ -154,7 +157,7 @@ export function AdminTrainChart() {
                   <td>{r.age}</td>
                   <td>{GENDER[r.gender] ?? r.gender}</td>
                   <td className="whitespace-nowrap">{r.classCode}{r.quota !== "GN" && <Badge tone="amber" className="ml-1">{QUOTA_NAMES[r.quota]}</Badge>}</td>
-                  <td className="whitespace-nowrap text-xs">{r.from} → {r.to}</td>
+                  <td className="whitespace-nowrap text-xs">{r.from} → {r.to}{r.boardAt && <div className="font-semibold text-amber-700">Boards at {r.boardAt}</div>}{r.currentBooking && <div className="text-muted">Current booking</div>}</td>
                   <td className="whitespace-nowrap text-xs">
                     <button className="font-mono font-semibold text-royal-700" onClick={() => setViewing(r.bookingId)}>{r.reference}</button>
                     <div className="mt-0.5"><StatusBadge status={r.bookingStatus} /></div>
