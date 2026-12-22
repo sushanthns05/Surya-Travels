@@ -1,7 +1,7 @@
 /**
  * Train Tatkal quota upkeep.
  *
- * - releaseDueTatkal: when Tatkal closes for a run (Admin → Tatkal, 6 hours before departure by default), the
+ * - releaseDueTatkal (also releases what the other quotas in Admin → Quotas have left): when Tatkal closes for a run (Admin → Tatkal, 6 hours before departure by default), the
  *   Tatkal berths nobody bought move to the General quota of the same class, and General RAC and waitlisted
  *   passengers move up into them in queue order (before the chart is prepared 4 hours before departure).
  * - migrateTatkalSplit: one-off, for runs that already had inventory before the Tatkal split existed. Where no
@@ -12,14 +12,14 @@ import { FieldValue, type DocumentReference } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { db } from "../lib/firebase";
 import { getSettings } from "../lib/settings";
-import { isTatkalClass, tatkalClosesAt, tatkalSplit, todayIST, type TrainClass } from "../shared";
-import { writeTrainInventory } from "../bookings/service";
-import { inventoryFromSnap, loadTrain, racQuota, runDepartureEpoch, sellableCapacity, takeBerth, tatkalRulesFor, trainInventoryId } from "./service";
+import { heldTotal, isTatkalClass, quotaCounts, tatkalClosesAt, tatkalSplit, todayIST, type TrainClass } from "../shared";
+import { handOverToGeneral, inventoryFromSnap, loadTrain, racQuota, runDepartureEpoch, tatkalRulesFor, trainInventoryId, writeTrainInventory } from "./service";
 import { touch } from "../realtime/tatkal";
 import { notifyMovements, promoteQueue, readQueue, writeQueue, type Movement } from "./waitlist";
 
 /** Moves unsold Tatkal berths of one run and class to General. Idempotent. Returns how many berths moved. */
 export async function releaseTatkalRun(trainId: string, startDate: string, cls: TrainClass, now = Date.now()): Promise<{ moved: number; promoted: Movement[] }> {
+  await getSettings();
   const gnRef = db().collection("trainInventory").doc(trainInventoryId(trainId, startDate, cls, "GN"));
   const tqRef = db().collection("trainInventory").doc(trainInventoryId(trainId, startDate, cls, "TQ"));
   return db().runTransaction(async (tx) => {
@@ -31,13 +31,12 @@ export async function releaseTatkalRun(trainId: string, startDate: string, cls: 
     const gn = inventoryFromSnap(gnSnap, train, startDate, cls, true, "GN", Math.min(now, before - 1));
     const tq = inventoryFromSnap(tqSnap, train, startDate, cls, true, "TQ", Math.min(now, before - 1));
     if (gn.tatkalReleased && tq.tatkalReleased) return { moved: 0, promoted: [] };
-    const unsold = tq.tatkalReleased ? 0 : Math.max(0, sellableCapacity(tq) - tq.booked);
-    for (let i = 0; i < unsold; i++) (gn.freeBerths ??= []).push(takeBerth(tq, cls));
-    gn.capacity += unsold;
-    tq.capacity -= unsold;
+    const unsold = tq.tatkalReleased ? 0 : handOverToGeneral(tq, gn, cls);
+    const kept = heldTotal(gn.quotaHeld);
+    gn.quotaHeld = quotaCounts();
     gn.tatkalReleased = true;
     tq.tatkalReleased = true;
-    const promoted = unsold ? promoteQueue(gn, cls, gn.racLimit ?? racQuota(cls, gn.capacity), queue, now) : [];
+    const promoted = unsold || kept || gn.segmentWise ? promoteQueue(gn, cls, gn.racLimit ?? racQuota(cls, gn.capacity), queue, now) : [];
     writeQueue(tx, queue, promoted);
     writeTrainInventory(tx, gnRef as DocumentReference, trainId, startDate, cls, gn, "GN");
     writeTrainInventory(tx, tqRef as DocumentReference, trainId, startDate, cls, tq, "TQ");

@@ -4,6 +4,8 @@
  */
 import { formatDateIST, formatDuration } from "./time";
 import { formatINR } from "./pricing";
+import { QUOTA_NAMES, type Quota } from "./tatkal";
+import { ID_PROOF_LABELS, type IdProofType } from "./schemas";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type JsPdfCtor = new (opts: { unit: "pt"; format: "a4"; orientation?: "portrait" | "landscape" }) => any;
@@ -28,6 +30,8 @@ export interface TicketPdfBooking {
   payment?: { provider: string } | null;
   chartPrepared?: boolean;
   bookedAtMs?: number | null;
+  /** Photo ID given at booking (type and last 4 characters) and the position of its passenger. */
+  idProof?: { type: string; last4: string; passenger: number } | null;
 }
 
 const GENDER: Record<string, string> = { M: "Male", F: "Female", O: "Other" };
@@ -60,6 +64,13 @@ function header(doc: any, W: number, right1: string, right2: string) {
   doc.text(right2, W - 40, 56, { align: "right" });
 }
 
+/** What passengers must carry, naming the photo ID given at booking when there is one. */
+export function idProofLine(b: Pick<TicketPdfBooking, "idProof" | "passengers">): string {
+  const p = b.idProof && b.passengers[b.idProof.passenger];
+  if (!b.idProof || !p) return "Carry a valid photo ID: staff check the original of one passenger on board.";
+  return `Photo ID to carry: the original ${ID_PROOF_LABELS[b.idProof.type as IdProofType] ?? "photo ID"} ending ${b.idProof.last4} of ${p.name}. Staff check it on board.`;
+}
+
 /** A4 e-ticket. The QR code carries only a non-sensitive verification URL. */
 export async function buildTicketPdf(b: TicketPdfBooking, support: { email: string; phone: string } | null, libs: PdfLibs): Promise<any> {
   const doc = new libs.jsPDF({ unit: "pt", format: "a4" });
@@ -87,7 +98,7 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
   doc.text(b.mode === "train" ? `${j.trainNumber}  ${j.trainName}` : `${j.operatorName}`, 40, y + 8);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
-  doc.text(b.mode === "train" ? `Class: ${j.classCode} (${j.className})${j.quota === "TQ" ? "  |  Quota: Tatkal" : ""}` : `${j.busName}  |  ${j.fleetNo}`, 40, y + 26);
+  doc.text(b.mode === "train" ? `Class: ${j.classCode} (${j.className})${j.quota && j.quota !== "GN" ? `  |  Quota: ${QUOTA_NAMES[j.quota as Quota] ?? j.quota}` : ""}` : `${j.busName}  |  ${j.fleetNo}`, 40, y + 26);
 
   const kv = (label: string, value: string, x: number, yy: number) => {
     doc.setFontSize(8);
@@ -137,7 +148,10 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
     doc.setDrawColor(228, 231, 236);
     doc.line(40, y + 6, W - 40, y + 6);
   });
-  y += 34;
+  y += 22;
+  doc.setFontSize(9);
+  doc.text(doc.splitTextToSize(idProofLine(b), W - 80), 40, y);
+  y += 24;
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
@@ -163,7 +177,7 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
   doc.text(
     doc.splitTextToSize(
       `Cancellation: refunds depend on time before departure as per the Surya Travels cancellation policy; convenience fee and GST are non-refundable. ` +
-        `Carry a valid photo ID. ${b.pnr ? `Check PNR ${b.pnr} at ${pnrStatusUrl(b.pnr)}` : `Verify this booking at ${verificationUrl(b.reference)}`}. ` +
+        `${b.pnr ? `Check PNR ${b.pnr} at ${pnrStatusUrl(b.pnr)}` : `Verify this booking at ${verificationUrl(b.reference)}`}. ` +
         `Support: ${support?.email ?? "see suryatravels.web.app/help"}${support?.phone ? ` | ${support.phone}` : ""}.`,
       W - 80,
     ),

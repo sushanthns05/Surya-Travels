@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { catalog, memo } from "../lib/catalogCache";
-import type { Transaction, DocumentSnapshot } from "firebase-admin/firestore";
+import { FieldValue, type DocumentReference, type DocumentSnapshot, type Transaction } from "firebase-admin/firestore";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { cachedSettings, getSettings } from "../lib/settings";
@@ -17,6 +17,19 @@ import {
   tatkalOpensAt,
   tatkalSplit,
   tatkalStatusOf,
+  heldTotal,
+  HELD_QUOTAS,
+  HELD_QUOTA_NAMES,
+  isHeldQuota,
+  premiumChargePaise,
+  premiumPct,
+  PUBLIC_HELD_QUOTAS,
+  quotaCounts,
+  quotaOffered,
+  quotaTargets,
+  stockOf,
+  type HeldQuota,
+  type QuotaCounts,
   trainTatkalRules,
   type TrainTatkalRules,
   TATKAL_WL_QUOTA,
@@ -35,7 +48,9 @@ import {
   type TrainStop,
   CHART_LEAD_MS,
   trainForJourney,
+  type BerthRule,
 } from "../shared";
+import { freeOnLeg, occupyBerth, pickForRule, quotaFree, vacateBerth, type Berth, type Leg, type PassengerAllocation, type TrainInventoryState } from "./berths";
 
 export const WL_QUOTA = 40;
 const RAC_CLASSES: TrainClass[] = ["SL", "3A", "3E", "2A"];
@@ -44,39 +59,20 @@ export function racQuota(cls: TrainClass, capacity: number): number {
   return RAC_CLASSES.includes(cls) ? Math.max(2, Math.round(capacity * 0.08)) : 0;
 }
 
-export interface TrainInventoryState {
-  booked: number;
-  rac: number;
-  wl: number;
-  nextBerthSeq: number;
-  capacity: number;
-  bookingOpen: boolean;
-  exists: boolean;
-  quota?: Quota;
-  racLimit?: number;
-  wlLimit?: number;
-  /** Berths given back by cancellations, reused before new berths are numbered. */
-  freeBerths?: Berth[];
-  /** Order in which RAC/WL passengers joined the queue (first come, first promoted). */
-  nextQueueSeq?: number;
-  /** Berths held back by Surya Travels (staff, emergency, counter quota): not sold online. */
-  blocked?: number;
-  /** Last berth number this quota may number new berths up to: General 1…limit, Tatkal after General's. */
-  berthLimit?: number;
-  /** When Tatkal closes for this run; unsold Tatkal berths then move to General. */
-  releaseAt?: number;
-  /** True once unsold Tatkal berths have moved to General for this run. */
-  tatkalReleased?: boolean;
-}
-
-/** Berths that can still be confirmed: capacity minus berths held back. */
-export const sellableCapacity = (inv: Pick<TrainInventoryState, "capacity" | "blocked">) => Math.max(0, inv.capacity - (inv.blocked ?? 0));
-
-export interface Berth {
-  coach: string;
-  berth: number;
-  berthType: string;
-}
+export {
+  COACH_PREFIX,
+  PER_COACH,
+  berthSeq,
+  freeOnLeg,
+  handOverToGeneral,
+  sellableCapacity,
+  simulatedBerth,
+  takeBerth,
+  type Berth,
+  type Leg,
+  type PassengerAllocation,
+  type TrainInventoryState,
+} from "./berths";
 
 export const trainInventoryId = (trainId: string, startDate: string, cls: TrainClass, quota: Quota = "GN") =>
   quota === "TQ" ? `${trainId}_${startDate}_${cls}_TQ` : `${trainId}_${startDate}_${cls}`;
@@ -102,6 +98,9 @@ export function simulatedBaseline(trainId: string, startDate: string, cls: Train
 /** Tatkal rules for a train (defaults from Admin → Tatkal, then the train's own changes). */
 export const tatkalRulesFor = (train: Train): TrainTatkalRules => trainTatkalRules(cachedSettings().tatkal.train, train);
 
+/** Berths each quota keeps back in a class on a run nobody has booked yet (Admin → Quotas). */
+export const plannedQuotas = (train: Train, cls: TrainClass, capacity: number): QuotaCounts => quotaTargets(cachedSettings().quotas, cls, capacity, isTatkalClass(cls, tatkalRulesFor(train)));
+
 /** Departure from the origin station for a run, as an epoch. */
 export const runDepartureEpoch = (train: Train, startDate: string) => istToEpoch(startDate, train.stops[0]?.departure ?? "00:00");
 
@@ -116,15 +115,18 @@ export function inventoryFromSnap(
   startDate: string,
   cls: TrainClass,
   scheduleOpen: boolean,
-  quota: Quota = "GN",
+  bookingQuota: Quota = "GN",
   now = Date.now(),
 ): TrainInventoryState {
+  const quota = stockOf(bookingQuota);
+  // Not stored: what is needed to compare journeys when berths are sold stretch by stretch.
+  const route = { stops: train.stops.map((x) => x.code), segmentWise: cachedSettings().booking.segmentWise };
   const classCapacity = train.classes[cls]?.capacity ?? 0;
   const rules = tatkalRulesFor(train);
   const releaseAt = tatkalClosesAt(runDepartureEpoch(train, startDate), rules);
   const released = now >= releaseAt;
   const split = tatkalSplit(classCapacity, isTatkalClass(cls, rules) ? rules.quotaPercent : 0);
-  const limits = quota === "TQ" ? { quota, racLimit: 0, wlLimit: rules.waitlistLimit } : { quota };
+  const limits = quota === "TQ" ? { ...route, quota, racLimit: 0, wlLimit: rules.waitlistLimit } : { ...route, quota };
   const d = snap?.exists ? (snap.data() as Partial<TrainInventoryState>) : undefined;
   if (d) {
     return {
@@ -134,6 +136,10 @@ export function inventoryFromSnap(
       wl: d.wl ?? 0,
       nextBerthSeq: d.nextBerthSeq ?? d.booked ?? 0,
       freeBerths: Array.isArray(d.freeBerths) ? d.freeBerths : [],
+      sold: Array.isArray(d.sold) ? d.sold : [],
+      ...(d.handedOver ? { handedOver: d.handedOver } : {}),
+      // Runs sold before these quotas were switched on keep no berths for them until an admin saves the quotas.
+      ...(quota === "GN" ? { quotaHeld: quotaCounts(d.tatkalReleased ? {} : d.quotaHeld), quotaSold: quotaCounts(d.quotaSold) } : {}),
       nextQueueSeq: d.nextQueueSeq ?? 0,
       blocked: d.blocked ?? 0,
       // Stored before the Tatkal split existed: General had the whole class, Tatkal 10% extra.
@@ -153,12 +159,19 @@ export function inventoryFromSnap(
   // Demo trains start with simulated occupancy; Surya services start empty and fill only with real bookings.
   const capacity = released ? classCapacity : split.general;
   const b = train.isDemo ? simulatedBaseline(train.id, startDate, cls, capacity, quota) : { booked: 0, rac: 0, wl: 0 };
-  return { ...limits, ...b, nextBerthSeq: b.booked, berthLimit: capacity, freeBerths: [], nextQueueSeq: 0, capacity, bookingOpen: scheduleOpen, exists: false, releaseAt, tatkalReleased: released };
+  const held = quotaCounts();
+  if (!released && !b.rac && !b.wl) {
+    let room = capacity - b.booked;
+    const plan = plannedQuotas(train, cls, capacity);
+    for (const q of HELD_QUOTAS) room -= held[q] = Math.min(room, plan[q]);
+  }
+  return { ...limits, ...b, quotaHeld: held, quotaSold: quotaCounts(), nextBerthSeq: b.booked, berthLimit: capacity, freeBerths: [], nextQueueSeq: 0, capacity, bookingOpen: scheduleOpen, exists: false, releaseAt, tatkalReleased: released };
 }
 
-export function availabilityOf(inv: TrainInventoryState, cls: TrainClass): { status: AvailabilityStatus; count: number } {
+/** Availability for a journey (the whole route when no journey is given). */
+export function availabilityOf(inv: TrainInventoryState, cls: TrainClass, leg?: Leg): { status: AvailabilityStatus; count: number } {
   if (!inv.bookingOpen) return { status: "BOOKING_CLOSED", count: 0 };
-  const free = sellableCapacity(inv) - inv.booked;
+  const free = freeOnLeg(inv, leg);
   if (free > 0) return { status: "AVAILABLE", count: free };
   if (inv.rac < racLimitOf(inv, cls)) return { status: "RAC", count: inv.rac + 1 };
   if (inv.wl < wlLimitOf(inv)) return { status: "WAITLIST", count: inv.wl + 1 };
@@ -256,7 +269,7 @@ export async function buildResults(
     const classes: ClassAvailability[] = TRAIN_CLASSES.filter((c) => m.train.classes[c]).map((cls) => {
       const inv = inventoryFromSnap(invMap.get(trainInventoryId(m.train.id, times.startDate, cls)), m.train, times.startDate, cls, open, "GN", now);
       const chartPrepared = !departed && times.departureEpoch - now <= CHART_LEAD_MS;
-      let av = availabilityOf(inv, cls);
+      let av = availabilityOf(inv, cls, m);
       if (chartPrepared && av.status === "WAITLIST") av = { status: "NOT_AVAILABLE", count: 0 };
       const bookedPct = inv.capacity > 0 ? Math.min(100, Math.round((inv.booked / inv.capacity) * 100)) : 0;
       const sf = smartTrainFare(m.train, cls, m.from, m.to, times.departureEpoch, now, rules);
@@ -268,11 +281,11 @@ export async function buildResults(
         const closesAtEpoch = tatkalClosesAt(runDepartureEpoch(m.train, times.startDate), tr);
         const charge = tatkalChargePaise(cls, farePaise, tr);
         const tinv = inventoryFromSnap(invMap.get(trainInventoryId(m.train.id, times.startDate, cls, "TQ")), m.train, times.startDate, cls, open, "TQ", now);
-        const free = Math.max(0, sellableCapacity(tinv) - tinv.booked);
+        const free = freeOnLeg(tinv, m);
         let tav: { status: ClassAvailability["status"]; count: number };
         if (!open || now >= closesAtEpoch || tinv.tatkalReleased) tav = { status: "BOOKING_CLOSED", count: 0 };
         else if (now < opensAtEpoch) tav = { status: "NOT_OPEN_YET", count: free };
-        else tav = availabilityOf(tinv, cls);
+        else tav = availabilityOf(tinv, cls, m);
         const tatkalStatus = tatkalStatusOf({ now, opensAtEpoch, closesAtEpoch, open: open && !tinv.tatkalReleased, free, total: tinv.capacity, waitlistOpen: tinv.wl < tr.waitlistLimit });
         const tatkal: TatkalAvailability = {
           ...tav,
@@ -288,6 +301,8 @@ export async function buildResults(
         };
         out.tatkal = tatkal;
       }
+      const quotas = quotaAvailability(m.train, cls, inv, { startDate: times.startDate, farePaise, open, now });
+      if (quotas) out.quotas = quotas;
       return out;
     });
     return {
@@ -368,57 +383,54 @@ async function searchTrainsNow(q: { from: string; to: string; date: string; clas
   return results.sort((a, b) => Number(b.featured === true) - Number(a.featured === true) || a.departureEpoch - b.departureEpoch);
 }
 
-/** Simulated coach/berth for confirmed demo passengers. */
-export const COACH_PREFIX: Record<TrainClass, string> = { "1A": "H", "2A": "A", "3A": "B", "3E": "M", SL: "S", CC: "C", EC: "E", "2S": "D" };
-export const PER_COACH: Record<TrainClass, number> = { "1A": 24, "2A": 46, "3A": 64, "3E": 80, SL: 72, CC: 78, EC: 56, "2S": 108 };
-const SLEEPER_BERTHS = ["LB", "MB", "UB", "LB", "MB", "UB", "SL", "SU"];
-
-export function simulatedBerth(cls: TrainClass, seq: number): { coach: string; berth: number; berthType: string } {
-  const per = PER_COACH[cls];
-  const coach = `${COACH_PREFIX[cls]}${Math.floor((seq - 1) / per) + 1}`;
-  const berth = ((seq - 1) % per) + 1;
-  const berthType = ["CC", "EC", "2S"].includes(cls)
-    ? berth % 5 === 1 || berth % 5 === 0 ? "WS" : "MS"
-    : cls === "1A" ? (berth % 2 ? "LB" : "UB") : cls === "2A" ? ["LB", "UB", "LB", "UB", "SL", "SU"][(berth - 1) % 6] : SLEEPER_BERTHS[(berth - 1) % 8];
-  return { coach, berth, berthType };
+/** What each quota customers can book has left in a class; undefined when none is offered. */
+function quotaAvailability(train: Train, cls: TrainClass, inv: TrainInventoryState, a: { startDate: string; farePaise: number; open: boolean; now: number }): ClassAvailability["quotas"] {
+  const s = cachedSettings().quotas;
+  const tr = tatkalRulesFor(train);
+  const out: NonNullable<ClassAvailability["quotas"]> = {};
+  const closed = !a.open || !inv.bookingOpen || !!inv.tatkalReleased || a.now >= tatkalClosesAt(runDepartureEpoch(train, a.startDate), tr);
+  for (const q of PUBLIC_HELD_QUOTAS) {
+    if (!quotaOffered(s, q, cls) || (q === "PT" && !isTatkalClass(cls, tr))) continue;
+    const count = quotaFree(inv, q);
+    const opensAtEpoch = q === "PT" ? tatkalOpensAt(a.startDate, cls, tr) : undefined;
+    const pct = q === "PT" ? premiumPctOf(inv) : 0;
+    out[q] = {
+      status: closed ? "BOOKING_CLOSED" : opensAtEpoch && a.now < opensAtEpoch ? "NOT_OPEN_YET" : count > 0 ? "AVAILABLE" : "NOT_AVAILABLE",
+      count: closed ? 0 : count,
+      farePaise: a.farePaise + premiumChargePaise(a.farePaise, pct),
+      maxPassengers: s.quotas[q].maxPassengers,
+      ...(opensAtEpoch ? { premiumPct: pct, opensAtEpoch } : {}),
+    };
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
-export interface PassengerAllocation {
-  status: "CNF" | "RAC" | "WL" | "CHILD_NO_BERTH";
-  label: string;
-  coach?: string;
-  berth?: number;
-  berthType?: string;
-  position?: number;
-  /** Order in the RAC/WL queue for this train, date, class and quota. */
-  queueSeq?: number;
-  /** Status when the ticket was booked (e.g. "WL 7"), kept after the passenger moves up. */
-  bookingLabel?: string;
-}
-
-/** Gives the next berth: a berth freed by a cancellation if any, otherwise a new one. */
-export function takeBerth(inv: TrainInventoryState, cls: TrainClass): Berth {
-  const freed = inv.freeBerths?.shift();
-  if (freed) return freed;
-  inv.nextBerthSeq++;
-  // General berths are 1…capacity; Tatkal berths follow, up to the class size (older Tatkal stock had no limit).
-  const berthCap = inv.berthLimit ?? (inv.quota === "TQ" ? Number.MAX_SAFE_INTEGER : inv.capacity);
-  return simulatedBerth(cls, Math.min(inv.nextBerthSeq, berthCap));
-}
+/** Percent the next Premium Tatkal booking on this run adds to the fare. */
+export const premiumPctOf = (inv: TrainInventoryState) => premiumPct(cachedSettings().quotas.premium, inv.quotaSold?.PT ?? 0, (inv.quotaSold?.PT ?? 0) + (inv.quotaHeld?.PT ?? 0));
 
 export const cnfLabel = (b: Berth) => `CNF / ${b.coach} / ${b.berth} / ${b.berthType}`;
 export const wlPrefixOf = (inv: Pick<TrainInventoryState, "quota">) => (inv.quota === "TQ" ? "TQWL" : "WL");
 
-/** Allocates passengers against the inventory state (mutates `inv`). Throws if the class is full. */
-export function allocatePassengers(inv: TrainInventoryState, cls: TrainClass, ages: number[], childFreeAge: number): PassengerAllocation[] {
+export interface AllocateOptions {
+  /** Stations the passengers travel between (the whole route when missing). */
+  leg?: Leg;
+  /** Berth preference of each passenger, in the same order as the ages. */
+  prefs?: (string | undefined)[];
+  rule?: BerthRule;
+}
+
+/** Allocates passengers against the inventory state (mutates `inv`). Throws if the class is full or `rule` can't be met. */
+export function allocatePassengers(inv: TrainInventoryState, cls: TrainClass, ages: number[], childFreeAge: number, opts: AllocateOptions = {}): PassengerAllocation[] {
   const rq = racLimitOf(inv, cls);
   const wlLimit = wlLimitOf(inv);
   const wlPrefix = wlPrefixOf(inv);
+  const needBerth = ages.map((_, i) => i).filter((i) => ages[i]! >= childFreeAge);
+  const berths = pickForRule(inv, cls, needBerth.map((i) => opts.prefs?.[i]), opts.leg ?? { from: "", to: "" }, opts.rule ?? "NONE");
   return ages.map((age) => {
     if (age < childFreeAge) return { status: "CHILD_NO_BERTH", label: "Child – no berth" };
-    if (inv.booked < sellableCapacity(inv)) {
-      inv.booked++;
-      const b = takeBerth(inv, cls);
+    const seq = berths.shift();
+    if (seq !== undefined) {
+      const b = occupyBerth(inv, cls, seq, opts.leg);
       const label = cnfLabel(b);
       return { status: "CNF", label, bookingLabel: label, ...b };
     }
@@ -438,13 +450,98 @@ export function allocatePassengers(inv: TrainInventoryState, cls: TrainClass, ag
   });
 }
 
-export function releaseAllocations(inv: TrainInventoryState, allocations: PassengerAllocation[]): void {
+/**
+ * Allocates passengers in the quota they booked. Quotas kept back within General sell confirmed berths only, from
+ * their own share. `late`: a payment that arrived after the hold expired may also use berths General has free.
+ */
+export function allocateInQuota(inv: TrainInventoryState, cls: TrainClass, quota: Quota, ages: number[], childFreeAge: number, opts: AllocateOptions = {}, late = false): PassengerAllocation[] {
+  if (!isHeldQuota(quota)) return allocatePassengers(inv, cls, ages, childFreeAge, opts);
+  const need = ages.filter((a) => a >= childFreeAge).length;
+  const free = quotaFree(inv, quota);
+  if (free < need && !late)
+    fail("resource-exhausted", free ? `Only ${free} ${HELD_QUOTA_NAMES[quota]} berth${free === 1 ? " is" : "s are"} left in ${cls}. Book fewer passengers, or choose General.` : `The ${HELD_QUOTA_NAMES[quota]} quota is full in ${cls}. Choose General or another class.`);
+  const held = inv.quotaHeld?.[quota] ?? 0;
+  const own = Math.min(need, held);
+  const before = inv.booked;
+  inv.quotaHeld = { ...quotaCounts(inv.quotaHeld), [quota]: held - own };
+  const out = allocatePassengers(inv, cls, ages, childFreeAge, {
+    ...opts,
+    prefs: quota === "SS" ? ages.map((_, i) => (opts.prefs?.[i] && opts.prefs[i] !== "NO_PREF" ? opts.prefs[i] : "LOWER")) : opts.prefs,
+    rule: opts.rule && opts.rule !== "NONE" ? opts.rule : "CONFIRMED",
+  });
+  // A passenger given a free stretch of a berth already in use doesn't use up one of the quota's own berths.
+  inv.quotaHeld[quota] = held - Math.min(own, inv.booked - before);
+  inv.quotaSold = { ...quotaCounts(inv.quotaSold), [quota]: (inv.quotaSold?.[quota] ?? 0) + need };
+  return out;
+}
+
+/** Gives back passengers' places; berths of a quota that is still open return to that quota. */
+export function releaseInQuota(inv: TrainInventoryState, quota: Quota, allocations: PassengerAllocation[], leg: Leg | undefined, now: number): void {
+  const before = inv.booked;
+  releaseAllocations(inv, allocations, leg);
+  if (!isHeldQuota(quota)) return;
+  const count = allocations.filter((a) => a.status === "CNF").length;
+  inv.quotaSold = { ...quotaCounts(inv.quotaSold), [quota]: Math.max(0, (inv.quotaSold?.[quota] ?? 0) - count) };
+  const open = !inv.tatkalReleased && now < (inv.releaseAt ?? 0) && cachedSettings().quotas.quotas[quota].enabled;
+  if (open) inv.quotaHeld = { ...quotaCounts(inv.quotaHeld), [quota]: (inv.quotaHeld?.[quota] ?? 0) + Math.max(0, before - inv.booked) };
+}
+
+/** Changes how many berths quotas keep on a run: never a berth already sold, and none while passengers are waiting. Returns whether any went back to General. */
+export function applyQuotaPlan(inv: TrainInventoryState, plan: QuotaCounts): { changed: boolean; freed: boolean } {
+  const held = quotaCounts(inv.quotaHeld);
+  const want = (q: HeldQuota) => Math.max(0, plan[q] - (inv.quotaSold?.[q] ?? 0));
+  const before = { ...held };
+  for (const q of HELD_QUOTAS) held[q] = Math.min(held[q], want(q));
+  let room = inv.rac || inv.wl ? 0 : Math.max(0, inv.capacity - (inv.blocked ?? 0) - inv.booked - heldTotal(held));
+  for (const q of HELD_QUOTAS) {
+    const add = Math.min(room, want(q) - held[q]);
+    held[q] += add;
+    room -= add;
+  }
+  inv.quotaHeld = held;
+  return { changed: HELD_QUOTAS.some((q) => held[q] !== before[q]), freed: HELD_QUOTAS.some((q) => held[q] < before[q]) };
+}
+
+/** Gives back the berths, RAC and waitlist places of passengers who travelled on `leg`. */
+export function releaseAllocations(inv: TrainInventoryState, allocations: PassengerAllocation[], leg?: Leg): void {
   for (const a of allocations) {
     if (a.status === "CNF") {
-      inv.booked = Math.max(0, inv.booked - 1);
-      if (a.coach && a.berth) (inv.freeBerths ??= []).push({ coach: a.coach, berth: a.berth, berthType: a.berthType ?? "" });
-    }
-    else if (a.status === "RAC") inv.rac = Math.max(0, inv.rac - 1);
+      if (a.coach && a.berth) vacateBerth(inv, { coach: a.coach, berth: a.berth, berthType: a.berthType ?? "" }, leg);
+      else inv.booked = Math.max(0, inv.booked - 1);
+    } else if (a.status === "RAC") inv.rac = Math.max(0, inv.rac - 1);
     else if (a.status === "WL") inv.wl = Math.max(0, inv.wl - 1);
   }
+}
+
+/** Stores the inventory of one class and quota (inside a transaction). */
+export function writeTrainInventory(tx: Transaction, ref: DocumentReference, trainId: string, startDate: string, cls: TrainClass, inv: TrainInventoryState, bookingQuota: Quota = "GN", extra: Record<string, unknown> = {}) {
+  const quota = stockOf(bookingQuota);
+  tx.set(
+    ref,
+    {
+      trainId,
+      startDate,
+      classCode: cls,
+      quota,
+      capacity: inv.capacity,
+      booked: inv.booked,
+      rac: inv.rac,
+      wl: inv.wl,
+      nextBerthSeq: inv.nextBerthSeq,
+      freeBerths: inv.freeBerths ?? [],
+      sold: inv.sold ?? [],
+      nextQueueSeq: inv.nextQueueSeq ?? 0,
+      blocked: inv.blocked ?? 0,
+      // Every count is written, because a merge would keep the ones left out.
+      ...(quota === "GN" ? { quotaHeld: quotaCounts(inv.quotaHeld), quotaSold: quotaCounts(inv.quotaSold) } : {}),
+      ...(inv.handedOver ? { handedOver: inv.handedOver } : {}),
+      ...(inv.berthLimit !== undefined ? { berthLimit: inv.berthLimit } : {}),
+      ...(inv.releaseAt !== undefined ? { releaseAt: inv.releaseAt } : {}),
+      tatkalReleased: inv.tatkalReleased ?? false,
+      simulated: true,
+      updatedAt: FieldValue.serverTimestamp(),
+      ...extra,
+    },
+    { merge: true },
+  );
 }

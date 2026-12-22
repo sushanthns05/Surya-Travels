@@ -118,6 +118,14 @@ export interface RefundQuote {
  * Refund on cancellation. Convenience fee and GST are non-refundable; refund is a percentage of
  * (base − discount) minus any flat per-passenger train cancellation charge.
  */
+/** Each passenger's part of an amount paid for the whole ticket. Under-5s travel free; the parts always add up exactly. */
+export function passengerShares(netPaise: number, ages: number[]): number[] {
+  const paying = chargeablePassengers(ages);
+  const each = paying ? Math.floor(netPaise / paying) : 0;
+  let extra = paying ? netPaise - each * paying : 0;
+  return ages.map((a) => (a < CHILD_FREE_AGE ? 0 : each + (extra-- > 0 ? 1 : 0)));
+}
+
 /** Clerkage per passenger when an RAC or waitlisted train ticket is cancelled or not confirmed at chart time. */
 export const WAITLIST_CLERKAGE_RUPEES = 60;
 /** Charts are prepared 4 hours before departure; after that RAC/WL no longer moves and no WL is sold. */
@@ -152,7 +160,7 @@ export function computeRefund(
   }
   if (args.tatkalConfirmed) {
     const refundable = Math.max(0, args.basePaise - args.discountPaise);
-    return { refundPaise: 0, refundPercent: 0, cancellationChargePaise: refundable, slab: null, hoursBeforeDeparture: hours, allowed: true, reason: "Confirmed Tatkal tickets are not refundable on cancellation." };
+    return { refundPaise: 0, refundPercent: 0, cancellationChargePaise: refundable, slab: null, hoursBeforeDeparture: hours, allowed: true, reason: "Confirmed Tatkal and Premium Tatkal tickets are not refundable on cancellation." };
   }
   const slabs = [...rules[args.mode]].sort((a, b) => b.hoursBefore - a.hoursBefore);
   const slab = slabs.find((s) => hours >= s.hoursBefore) ?? null;
@@ -172,4 +180,51 @@ export function computeRefund(
     hoursBeforeDeparture: hours,
     allowed: true,
   };
+}
+
+export type TicketStatus = "CNF" | "RAC" | "WL" | "CHILD_NO_BERTH" | "CAN";
+
+/**
+ * Refund for cancelling some or all passengers of a train ticket. Each passenger is charged by their own status:
+ * confirmed ones by the cancellation rules (nothing back on Tatkal), RAC and waitlisted ones only the clerkage.
+ */
+export function computeTrainRefund(
+  rules: CancellationRules,
+  args: {
+    basePaise: number;
+    discountPaise: number;
+    departureEpoch: number;
+    now: number;
+    classCode?: TrainClass;
+    tatkal: boolean;
+    passengers: { age: number; status?: TicketStatus }[];
+    /** Positions of the passengers being cancelled. */
+    selected: number[];
+  },
+): RefundQuote {
+  const shares = passengerShares(Math.max(0, args.basePaise - args.discountPaise), args.passengers.map((p) => p.age));
+  const paying = args.selected.filter((i) => (args.passengers[i]?.age ?? 0) >= CHILD_FREE_AGE && args.passengers[i]!.status !== "CAN");
+  const queued = paying.filter((i) => args.passengers[i]!.status === "RAC" || args.passengers[i]!.status === "WL");
+  const confirmed = paying.filter((i) => !queued.includes(i));
+  const quote = (who: number[], waitlisted: boolean) =>
+    computeRefund(rules, {
+      mode: "train",
+      basePaise: who.reduce((n, i) => n + shares[i]!, 0),
+      discountPaise: 0,
+      departureEpoch: args.departureEpoch,
+      now: args.now,
+      classCode: args.classCode,
+      chargeablePassengers: who.length,
+      waitlisted,
+      tatkalConfirmed: !waitlisted && args.tatkal && who.length > 0,
+    });
+  if (!queued.length) return quote(confirmed, false);
+  const q = quote(queued, true);
+  if (!confirmed.length) return q;
+  const c = quote(confirmed, false);
+  if (!c.allowed) return c;
+  // Both kinds: too late to refund the waiting passengers still lets the confirmed ones cancel.
+  const total = [...confirmed, ...queued].reduce((n, i) => n + shares[i]!, 0);
+  const refundPaise = c.refundPaise + q.refundPaise;
+  return { ...c, refundPaise, refundPercent: total ? Math.round((refundPaise / total) * 100) : 0, cancellationChargePaise: total - refundPaise, slab: null, reason: c.reason };
 }

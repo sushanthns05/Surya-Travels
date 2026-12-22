@@ -10,11 +10,14 @@
  * seats, keeping a group together. Unsold Tatkal seats become normal seats when Tatkal closes.
  */
 import { addDays, istToEpoch } from "./time";
+import { HELD_QUOTAS, HELD_QUOTA_NAMES, type HeldQuota } from "./quotas";
 import type { TrainClass } from "./types";
 
-export type Quota = "GN" | "TQ";
-export const QUOTAS: readonly Quota[] = ["GN", "TQ"] as const;
-export const QUOTA_NAMES: Record<Quota, string> = { GN: "General", TQ: "Tatkal" };
+export type Quota = "GN" | "TQ" | HeldQuota;
+export const QUOTAS = ["GN", "TQ", ...HELD_QUOTAS] as const;
+export const QUOTA_NAMES: Record<Quota, string> = { GN: "General", TQ: "Tatkal", ...HELD_QUOTA_NAMES };
+/** Which inventory a quota's berths belong to: only Tatkal has its own; the others are kept back within General. */
+export const stockOf = (q: Quota | undefined): "GN" | "TQ" => (q === "TQ" ? "TQ" : "GN");
 
 /** Classes that can offer Tatkal (First AC never does). */
 export const TATKAL_CLASSES: readonly TrainClass[] = ["2A", "3A", "3E", "SL", "CC", "EC", "2S"] as const;

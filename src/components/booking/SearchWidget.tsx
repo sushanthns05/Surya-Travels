@@ -14,7 +14,11 @@ import {
   todayIST,
   TRAIN_CLASSES,
   TRAIN_CLASS_NAMES,
+  HELD_QUOTA_HELP,
+  isHeldQuota,
+  type Quota,
 } from "@shared";
+import { useQuotaOptions } from "@/hooks/useQuotas";
 
 export type SearchMode = "train" | "bus";
 
@@ -41,11 +45,12 @@ export function validateSearch(mode: SearchMode, v: { from: string; to: string; 
   return errors;
 }
 
-export function SearchWidget({ initialMode = "train", compact = false, initial }: { initialMode?: SearchMode; compact?: boolean; initial?: Partial<{ from: string; to: string; date: string; cls: string; pax: number; quota: string }> }) {
+export function SearchWidget({ initialMode = "train", compact = false, initial }: { initialMode?: SearchMode; compact?: boolean; initial?: Partial<{ from: string; to: string; date: string; cls: string; pax: number; quota: Quota }> }) {
+  const quotas = useQuotaOptions();
   const navigate = useNavigate();
   const today = todayIST();
   const [mode, setMode] = useState<SearchMode>(initialMode);
-  const [train, setTrain] = useState({ from: initialMode === "train" ? (initial?.from ?? "") : "", to: initialMode === "train" ? (initial?.to ?? "") : "", date: initial?.date ?? addDays(today, 1), cls: initial?.cls ?? "", quota: initial?.quota ?? "GN" });
+  const [train, setTrain] = useState({ from: initialMode === "train" ? (initial?.from ?? "") : "", to: initialMode === "train" ? (initial?.to ?? "") : "", date: initial?.date ?? addDays(today, 1), cls: initial?.cls ?? "", quota: initial?.quota ?? ("GN" as Quota) });
   const [bus, setBus] = useState({ from: initialMode === "bus" ? (initial?.from ?? "") : "", to: initialMode === "bus" ? (initial?.to ?? "") : "", date: initial?.date ?? addDays(today, 1), pax: initial?.pax ?? 1 });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -63,7 +68,7 @@ export function SearchWidget({ initialMode = "train", compact = false, initial }
     if (mode === "train") {
       const p = new URLSearchParams({ from: train.from, to: train.to, date: train.date });
       if (train.cls) p.set("class", train.cls);
-      if (train.quota === "TQ") p.set("quota", "TQ");
+      if (train.quota !== "GN") p.set("quota", train.quota);
       navigate(`/trains/search?${p}`);
     } else {
       navigate(`/buses/search?${new URLSearchParams({ from: bus.from, to: bus.to, date: bus.date, pax: String(bus.pax) })}`);
@@ -165,13 +170,14 @@ export function SearchWidget({ initialMode = "train", compact = false, initial }
         {mode === "train" && (
           <fieldset className="flex flex-wrap items-center gap-2 md:col-span-3 xl:col-span-6">
             <legend className="sr-only">Booking quota</legend>
-            {([["GN", "General"], ["TQ", "Tatkal"]] as const).map(([value, label]) => (
+            {quotas.map(({ code: value, name: label }) => (
               <label key={value} className={clsx("inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium", train.quota === value ? "border-royal-600 bg-royal-50 text-royal-700" : "border-line text-muted hover:text-ink")}>
                 <input type="radio" name="quota" value={value} checked={train.quota === value} onChange={() => setTrain((t) => ({ ...t, quota: value }))} className="sr-only" />
                 {label}
               </label>
             ))}
             {train.quota === "TQ" && <span className="text-xs text-muted">Tatkal opens 1 day before the journey · 10:00 AC / 11:00 non-AC (IST)</span>}
+            {isHeldQuota(train.quota) && <span className="text-xs text-muted">{HELD_QUOTA_HELP[train.quota]}</span>}
           </fieldset>
         )}
       </form>

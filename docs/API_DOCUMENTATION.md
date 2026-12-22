@@ -25,7 +25,7 @@ Roles: **SUPER** = super_admin · **OPS** = super_admin, ops_admin · **ALL_ADMI
 | `findBuses` | `{q}` (fleet number or city) | matching buses |
 | `lookupBooking` | `{reference, contact}` (email or phone on the booking) | status summary without passenger details |
 | `lookupRailPnr` | `{pnr}` | `failed-precondition` until an authorised railway provider is configured |
-| `getConfig` | `{}` | payment mode, Razorpay key id, fees, hold minutes |
+| `getConfig` | `{}` | payment mode, Razorpay key id, fees, hold minutes, `booking.requireIdProof` |
 
 ## `customerApi` — signed in
 
@@ -36,9 +36,9 @@ Roles: **SUPER** = super_admin · **OPS** = super_admin, ops_admin · **ALL_ADMI
 | `releaseSeatHold` | `{holdId}` | Owner only |
 | `quoteBooking` | train `{mode:"train", trainId, date, from, to, classCode, quota?, passengers, couponCode?}` or bus `{mode:"bus", holdId, couponCode?}` | Server fare breakdown |
 | `validateCoupon` | `{code, mode, amountPaise}` | Eligibility only |
-| `createBooking` | quote input + `passengers`, `contact`, `idempotencyKey` | Creates `PENDING_PAYMENT`; re-prices; checks start date, Tatkal window, passenger limits |
-| `quoteCancellation` | `{bookingId}` | Refund quote from configured slabs (confirmed Tatkal = 0) |
-| `cancelBooking` | `{bookingId, reason}` | Releases inventory, creates a refund record, writes an audit entry |
+| `createBooking` | quote input + `passengers`, `contact`, `idempotencyKey`, `idProof {type, last4}`, `berthRule?` (train), `quotedTotalPaise` (required for quota `PT`) | Creates `PENDING_PAYMENT`; re-prices; checks start date, Tatkal window, passenger limits |
+| `quoteCancellation` | `{bookingId, passengers?}` | Refund quote from configured slabs, per passenger (confirmed Tatkal and Premium Tatkal = 0, RAC/WL = clerkage only) |
+| `cancelBooking` | `{bookingId, reason, passengers?}` | `passengers` (positions from 0) cancels part of a train ticket. Releases inventory, creates a refund record, writes an audit entry |
 | `checkRefundStatus` | `{refundId}` | Owner only |
 | `bootstrapSuperAdmin` | `{}` | Only while no Super Admin exists, only for a verified email in `BOOTSTRAP_ADMIN_EMAILS` |
 | `verifyAdminAccess` | `{}` | Returns the caller's role |
@@ -63,7 +63,10 @@ Roles: **SUPER** = super_admin · **OPS** = super_admin, ops_admin · **ALL_ADMI
 | `reportTrainDelay` | OPS | `{trainId, startDate, delayMinutes 0–1440, fromStation, note?}` → live status |
 | `reportBusDelay` | OPS | `{busId, date, delayMinutes, fromPointId, note?}` → live status |
 | `upsertCoupon`, `upsertAnnouncement`, `upsertFaq`, `updatePublicSettings` | OPS | Coupons and content |
-| `updateOperationsSettings` | SUPER | Fees, GST, holds, cancellation slabs |
+| `updateOperationsSettings` | SUPER | Fees, GST, holds, cancellation slabs, booking rules (photo ID, segment-wise berths) |
+| `getQuotaSettings` | ALL_ADMINS | Quotas (Premium Tatkal, Ladies, Senior Citizen, Disability, Duty Pass, Emergency), berths per class and fare range |
+| `updateQuotaSettings` | SUPER | Saves them and updates upcoming runs; returns `{settings, runs, confirmed, failed}` |
+| `checkBerthRecords` | SUPER | Trial run comparing berth records with the bookings; changes nothing |
 | `getOperationsSettings` | ALL_ADMINS | |
 | `adminQuoteCancellation` | ALL_ADMINS | Review |
 | `adminCancelBooking` | OPS | Cancel on behalf of a customer |

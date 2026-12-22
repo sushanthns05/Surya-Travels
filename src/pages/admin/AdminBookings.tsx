@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { canCancelSome, CancelPassengers, travelling } from "@/components/booking/CancelPassengers";
 import { collection, doc, getDoc, orderBy, query, where, type QueryConstraint } from "@/services/store";
 import { Download, Eye, Search } from "lucide-react";
 import { Alert, Button, DemoBadge, Modal, Money, PageHeader, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
@@ -6,7 +7,7 @@ import { db } from "@/services/store";
 import { adminApi, errorMessage } from "@/services/api";
 import type { Booking } from "@/services/bookings";
 import { bookingTitle, downloadText, GENDER_LABEL, toCsv } from "@/utils/bookingText";
-import { formatDateIST, formatDateTimeIST, formatINR } from "@shared";
+import { formatDateIST, formatDateTimeIST, formatINR, ID_PROOF_LABELS } from "@shared";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection, LoadMore, TableWrap, tsToMillis, usePagedQuery } from "./adminCommon";
 
@@ -145,6 +146,8 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
   const [b, setB] = useState<Booking | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [quote, setQuote] = useState<Quote | null>(null);
+  /** Passengers to cancel; null means everyone still travelling. */
+  const [picked, setPicked] = useState<number[] | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
@@ -156,17 +159,22 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); }, [id]);
 
+  const everyone = b ? travelling(b) : [];
+  const partial = picked !== null && picked.length < everyone.length;
+  const some = partial ? { passengers: picked } : {};
+
   const review = async () => {
     setError(null);
-    try { setQuote(await adminApi<Quote>("adminQuoteCancellation", { bookingId: id })); } catch (e) { setError(errorMessage(e)); }
+    try { setQuote(await adminApi<Quote>("adminQuoteCancellation", { bookingId: id, ...some })); } catch (e) { setError(errorMessage(e)); }
   };
   const cancel = async () => {
     setBusy(true);
     setError(null);
     try {
-      const r = await adminApi<{ refundPaise: number }>("adminCancelBooking", { bookingId: id, reason });
-      setDone(`Booking cancelled. Refund of ${formatINR(r.refundPaise)} recorded as PENDING — process it under Refunds.`);
+      const r = await adminApi<{ refundPaise: number }>("adminCancelBooking", { bookingId: id, reason, ...some });
+      setDone(`${partial ? "Passengers cancelled; the others are still booked" : "Booking cancelled"}. ${r.refundPaise > 0 ? `Refund of ${formatINR(r.refundPaise)} recorded as PENDING — process it under Refunds.` : "No refund is due."}`);
       setQuote(null);
+      setPicked(null);
       await load();
       onChanged();
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
@@ -183,6 +191,7 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
             <div><dt className="text-xs text-muted">Customer contact</dt><dd>{b.contact.email} · {b.contact.phone}</dd></div>
             <div><dt className="text-xs text-muted">Customer UID</dt><dd className="truncate font-mono text-xs">{b.uid}</dd></div>
             <div><dt className="text-xs text-muted">Provider reference</dt><dd className="font-mono text-xs">{b.providerRef ?? "—"}</dd></div>
+            <div><dt className="text-xs text-muted">Photo ID (checked on board)</dt><dd>{b.idProof ? `${ID_PROOF_LABELS[b.idProof.type]} ending ${b.idProof.last4} · ${b.passengers[b.idProof.passenger]?.name ?? ""}` : "—"}</dd></div>
             <div><dt className="text-xs text-muted">Payment</dt><dd>{b.payment ? `${b.payment.provider} · ${b.payment.paymentId}` : "—"}</dd></div>
           </dl>
           <table className="table-base">
@@ -195,17 +204,21 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
           {canEdit && <UpiReview b={b} onDone={async (text) => { setDone(text); await load(); onChanged(); }} />}
           {b.refund && <RefundControls b={b} canEdit={canEdit} onDone={async (text, ok) => { if (ok) { setError(null); setDone(text); } else { setDone(null); setError(text); } await load(); onChanged(); }} />}
           <ResendMessages b={b} onDone={async (text, ok) => { if (ok) { setError(null); setDone(text); } else { setDone(null); setError(text); } await load(); }} />
+          {b.partialCancellations?.map((c) => (
+            <Alert key={c.at} kind="info" title="Passengers cancelled">{formatDateTimeIST(c.at)} by {c.byRole ?? "system"}: {c.passengers.map((i) => b.passengers[i]?.name).join(", ")}. {c.reason}. Refund {formatINR(c.refundPaise)}.</Alert>
+          ))}
           {b.cancellation && <Alert kind="info" title="Cancellation">{formatDateTimeIST(b.cancellation.at)} by {b.cancellation.byRole}: {b.cancellation.reason}. Refund {formatINR(b.cancellation.refundPaise)} ({b.cancellation.refundPercent}%).</Alert>}
           {done && <Alert kind="success">{done}</Alert>}
           {error && <Alert kind="error">{error}</Alert>}
           {canEdit && (b.status === "CONFIRMED" || b.status === "PENDING_PAYMENT") && (
             <div className="rounded-lg border border-line p-3">
               <h3 className="font-semibold">Cancellation review</h3>
-              {!quote ? <Button className="mt-2" size="sm" variant="outline" onClick={review}>Review cancellation</Button> : (
+              {canCancelSome(b) && <div className="mt-2"><CancelPassengers booking={b} selected={picked ?? everyone} onChange={(x) => { setPicked(x); setQuote(null); }} disabled={busy} /></div>}
+              {!quote ? <Button className="mt-2" size="sm" variant="outline" disabled={picked?.length === 0} onClick={review}>Review cancellation</Button> : (
                 <div className="mt-2 space-y-2">
                   <p>{quote.allowed ? <>Refund per policy: <b>{formatINR(quote.refundPaise)}</b> ({quote.refundPercent}% of fare). Convenience fee and taxes are non-refundable.</> : <>Policy: {quote.reason}</>}</p>
                   <TextInput label="Reason (shared with customer and audited)" value={reason} onChange={(e) => setReason(e.target.value)} />
-                  <Button size="sm" variant="danger" loading={busy} disabled={reason.trim().length < 3} onClick={cancel}>Cancel booking</Button>
+                  <Button size="sm" variant="danger" loading={busy} disabled={reason.trim().length < 3} onClick={cancel}>{partial ? `Cancel ${picked!.length} passenger${picked!.length === 1 ? "" : "s"}` : "Cancel booking"}</Button>
                 </div>
               )}
             </div>
@@ -242,7 +255,7 @@ function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: b
       setBusy(null);
     }
   };
-  const labels: Record<string, string> = { ticket: "Ticket", chart: "Chart status", notConfirmed: "Not confirmed", cancellation: "Cancellation", refund: "Refund" };
+  const labels: Record<string, string> = { ticket: "Ticket", chart: "Chart status", notConfirmed: "Not confirmed", cancellation: "Cancellation", partialCancellation: "Passenger cancelled", refund: "Refund" };
   return (
     <div className="rounded-lg border border-line p-3 text-sm">
       <h3 className="font-semibold">Emails</h3>
@@ -260,6 +273,7 @@ function ResendMessages({ b, onDone }: { b: Booking; onDone: (msg: string, ok: b
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" variant="outline" loading={busy === "ticket"} onClick={() => send("ticket")}>Send ticket email</Button>
           {b.mode === "train" && <Button size="sm" variant="outline" loading={busy === "chart"} disabled={!b.chartPrepared} title={b.chartPrepared ? undefined : "Available once the chart is prepared (4 hours before departure)"} onClick={() => send("chart")}>Send chart email</Button>}
+          {!!b.partialCancellations?.length && <Button size="sm" variant="outline" loading={busy === "cancellation"} onClick={() => send("cancellation")}>Send passenger cancellation email</Button>}
         </div>
       )}
       {b.status === "CANCELLED" && (

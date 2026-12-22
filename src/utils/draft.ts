@@ -1,4 +1,5 @@
-import type { BusPoint, PassengerInput, Quota, TrainClass } from "@shared";
+import type { BerthRule, BusPoint, PassengerInput, Quota, TrainClass } from "@shared";
+import type { IdProofInput } from "@/components/booking/IdProofFields";
 
 export interface ContactInput {
   phone: string;
@@ -20,6 +21,8 @@ export interface TrainDraft {
   durationMin: number;
   farePerAdultPaise: number;
   availabilityLabel: string;
+  berthRule?: BerthRule;
+  idProof?: IdProofInput;
   passengers: PassengerInput[];
   contact: ContactInput;
   idempotencyKey: string;
@@ -46,6 +49,7 @@ export interface BusDraft {
   boarding: BusPoint;
   dropping: BusPoint;
   passengers: (PassengerInput & { seatId: string })[];
+  idProof?: IdProofInput;
   contact: ContactInput;
   idempotencyKey: string;
   isDemo: boolean;

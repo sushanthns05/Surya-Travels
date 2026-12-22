@@ -3,9 +3,9 @@ import { Database, Plus, Trash2 } from "lucide-react";
 import { Alert, Button, PageHeader, Spinner, TextInput } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { adminApi, errorMessage } from "@/services/api";
-import { DEFAULT_SMART_FARE_RULES, TATKAL_CHARGE_RUPEES, TRAIN_CLASSES, type CancellationRules, type CancellationSlab, type FeeSettings, type SmartFareRules } from "@shared";
+import { DEFAULT_SMART_FARE_RULES, TATKAL_CHARGE_RUPEES, TRAIN_CLASSES, DEFAULT_BOOKING_SETTINGS, type BookingSettings, type CancellationRules, type CancellationSlab, type FeeSettings, type SmartFareRules } from "@shared";
 
-interface Ops { fees: FeeSettings; cancellation: CancellationRules; smartFare?: SmartFareRules }
+interface Ops { fees: FeeSettings; cancellation: CancellationRules; smartFare?: SmartFareRules; booking?: BookingSettings }
 
 const FEE_FIELDS: [keyof FeeSettings, string][] = [
   ["convenienceFeeFlatRupees", "Convenience fee — flat per booking (₹)"],
@@ -32,8 +32,9 @@ export function AdminSettings() {
     if (!s) return;
     setBusy(true); setMsg(null);
     try {
-      await adminApi("updateOperationsSettings", s);
-      setMsg({ kind: "success", text: "Operational settings saved. They apply to new quotes and bookings within a minute." });
+      const r = await adminApi<{ confirmedFromWaitlist?: number }>("updateOperationsSettings", s);
+      const moved = r.confirmedFromWaitlist;
+      setMsg({ kind: "success", text: `Operational settings saved. They apply to new quotes and bookings within a minute.${moved === undefined ? "" : ` Segment-wise booking is on: ${moved} waiting passenger${moved === 1 ? "" : "s"} got a confirmed berth.`}` });
     } catch (e) { setMsg({ kind: "error", text: errorMessage(e) }); } finally { setBusy(false); }
   };
 
@@ -83,12 +84,51 @@ export function AdminSettings() {
               </div>
             </div>
           </section>
+          <BookingRules value={s.booking ?? DEFAULT_BOOKING_SETTINGS} disabled={!isSuper} onChange={(booking) => setS({ ...s, booking })} />
           <SmartFareEditor value={s.smartFare ?? DEFAULT_SMART_FARE_RULES} disabled={!isSuper} onChange={(smartFare) => setS({ ...s, smartFare })} />
           {isSuper && <Button loading={busy} onClick={save}>Save settings</Button>}
         </>
       )}
       {isSuper && <DemoCatalog />}
     </div>
+  );
+}
+
+interface BerthCheck { runs: number; outOfDate: number; berths: number; conflicts: { startDate: string; classCode: string; coach: string; berth: number; references: string[] }[] }
+
+/** How berths are sold and what every booking must include. */
+function BookingRules({ value, disabled, onChange }: { value: BookingSettings; disabled: boolean; onChange: (v: BookingSettings) => void }) {
+  const [check, setCheck] = useState<BerthCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true); setError(null); setCheck(null);
+    try { setCheck(await adminApi<BerthCheck>("checkBerthRecords")); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  };
+  return (
+    <section className="card space-y-4 p-4 text-sm">
+      <h3 className="font-semibold">Booking rules</h3>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-0.5" disabled={disabled} checked={value.requireIdProof} onChange={(e) => onChange({ ...value, requireIdProof: e.target.checked })} />
+        <span><b>Photo ID is compulsory.</b> <span className="text-muted">Every booking needs the ID type and last 4 characters for one passenger aged 12 or over. Staff check the original on board. Full ID numbers are never collected.</span></span>
+      </label>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-0.5" disabled={disabled} checked={value.segmentWise} onChange={(e) => onChange({ ...value, segmentWise: e.target.checked })} />
+        <span><b>Segment-wise berths (trains).</b> <span className="text-muted">When a passenger gets off, the same berth can be sold for the rest of the route. Berth records are checked against the bookings before it is switched on, and waiting passengers get the newly free berths first. Run the check below before you switch it on.</span></span>
+      </label>
+      {!disabled && <Button size="sm" variant="outline" loading={busy} onClick={run}>Check berth records</Button>}
+      {error && <Alert kind="error">{error}</Alert>}
+      {check && (
+        <Alert kind={check.conflicts.length ? "warning" : "success"} title="Berth check (nothing was changed)">
+          Train runs and classes checked: {check.runs}. Berths held: {check.berths}. {check.outOfDate ? `Records to bring up to date: ${check.outOfDate}. This is done when you switch segment-wise berths on.` : "All records are up to date."}
+          {check.conflicts.length > 0 && (
+            <ul className="mt-2 list-disc pl-5">
+              {check.conflicts.slice(0, 20).map((c) => <li key={`${c.startDate}${c.coach}${c.berth}${c.references.join()}`}>{c.startDate} · {c.classCode} · {c.coach} berth {c.berth}: held twice ({c.references.join(", ")}). Move one passenger in Passenger charts.</li>)}
+            </ul>
+          )}
+        </Alert>
+      )}
+    </section>
   );
 }
 

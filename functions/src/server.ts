@@ -10,6 +10,8 @@ import { adminOps, customerOps, paymentOps, publicOps } from "./api";
 import { expireStaleBookings } from "./bookings/service";
 import { backfillChartTimes, prepareDueCharts } from "./trains/waitlist";
 import { assignMissingPnrs } from "./bookings/pnr";
+import { getSettings } from "./lib/settings";
+import { syncBerthRecords } from "./trains/berthRecords";
 import { handleRazorpayWebhook } from "./payments/service";
 import { ADMIN_ROLES, type AdminRole } from "./shared";
 import { handleTrackingRequest } from "./tracking/routes";
@@ -312,6 +314,11 @@ backfillChartTimes()
   .then((n) => n && console.log(`Gave ${n} confirmed train bookings a chart time`))
   .catch((e) => console.error("Chart-time backfill failed", e instanceof Error ? e.message : String(e)));
 
+// While berths are sold stretch by stretch, make sure the berth records match the bookings (e.g. after a rollback).
+getSettings()
+  .then((s) => (s.booking.segmentWise ? syncBerthRecords({ apply: true }) : null))
+  .then((r) => r?.outOfDate && console.log("Berth records brought up to date", r.outOfDate))
+  .catch((e) => console.error("Berth record check failed", e instanceof Error ? e.message : String(e)));
 assignMissingPnrs()
   .then((n) => n && console.log(`Gave ${n} train bookings a PNR`))
   .catch((e) => console.error("PNR backfill failed", e instanceof Error ? e.message : String(e)));

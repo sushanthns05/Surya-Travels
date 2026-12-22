@@ -66,6 +66,22 @@
 - Admin delay form: On time / Delayed switch with required reason.
 - Three dedicated SMVT Bengaluru coastal trains via Mysuru (to Karwar 93901/02, Honnavar 94001/02, Murdeshwar 94101/02); new stations Ramanagaram (RMGM) and Channapatna (CPT).
 
+## 2026-12-22 — Booking features, phase 1
+
+- Berth preferences are honoured, groups are kept in one coach, and customers can set a "book only if" condition.
+- Segment-wise berths: a berth can be sold again where the first passenger gets off. Off by default (Admin → Settings → Booking rules), with a trial check of the berth records first.
+- Some passengers on a train ticket can be cancelled while the others travel. Refunds follow each passenger's own status, so one confirmed passenger no longer makes waiting ones pay full charges.
+- Photo ID is compulsory (type and last 4 characters only). Full Aadhaar numbers are never collected.
+- Fixed: Tatkal berths cancelled after Tatkal closed were never sold again; they now go to General.
+- A booking can have several refunds; together they can't exceed what was paid.
+
+## 2026-12-22 — Booking features, phase 2: quotas
+
+- New quotas: Premium Tatkal, Ladies, Senior Citizen, Disability (customers), Duty Pass and Emergency (admins only). All off until switched on in Admin → Quotas, with berths per class.
+- Unsold quota berths go to General when Tatkal closes, waiting passengers first.
+- Premium Tatkal fares rise as berths sell, up to an admin limit, and are never charged above the total the customer saw. No refund once confirmed.
+- No data migration: berths are kept back inside the General inventory, so existing bookings are untouched.
+
 ## Known limitations
 
 - Train GPS needs a crew phone on board running /driver/tracking (Train tab); otherwise live status = timetable + reported delays.

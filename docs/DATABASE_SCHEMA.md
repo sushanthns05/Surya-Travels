@@ -13,12 +13,12 @@ dates are `YYYY-MM-DD` in IST; amounts are integer **paise**.
 | `operators/{id}` | `st-op-*` | Surya service lines (Premium, Sleeper Line, Express, CityLink, Coastal) | public read |
 | `routes/{id}` | `st-route-*` | train corridors and bus routes: stops, distance, duration | public read |
 | `schedules/{id}` | `<entity>_<date>` | per-date status (open/closed/cancelled), capacity or fare overrides | admin read |
-| `trainInventory/{id}` | `<trainId>_<startDate>_<class>[_TQ]` | quota, capacity, confirmed/RAC/WL counters, allocated berths | admin read |
+| `trainInventory/{id}` | `<trainId>_<startDate>_<class>[_TQ]` | quota, capacity, confirmed/RAC/WL counters, free berths, `sold` (berth and stations of each confirmed passenger), `quotaHeld` / `quotaSold` (berths kept for and sold in other quotas) | admin read |
 | `busInventory/{id}` | `<busId>_<date>` | booked and held seat maps | admin read |
 | `seatHolds/{id}` | auto | uid, bus, date, seats, expiresAt, status | owner read |
 | `trainRunStatus/{id}` | `<trainId>_<startDate>` | delayMinutes, fromStation, note, cancelled, reportedBy/At | admin read |
 | `busRunStatus/{id}` | `<busId>_<date>` | delayMinutes, fromPointId, note, reportedBy/At | admin read |
-| `bookings/{id}` | auto | uid, reference (ST…), mode, journey (incl. quota, Tatkal charge), passengers + allocation, contact, fare breakdown, status, paymentStatus, payment, cancellation, refund, idempotencyKey, paymentMode | owner read |
+| `bookings/{id}` | auto | uid, reference (ST…), mode, journey (incl. quota, Tatkal charge), passengers + allocation, contact, fare breakdown, status, paymentStatus, payment, cancellation, partialCancellations, refund, idProof (type and last 4 characters only), berthRule, idempotencyKey, paymentMode | owner read |
 | `payments/{id}` | provider payment id | uid, bookingId, provider, orderId, amount, status, verifiedAt | owner read; ops admin |
 | `refunds/{id}` | auto | bookingId, uid, amount, status (PENDING / PROCESSING / SUCCESSFUL / FAILED), provider ref, history | owner read |
 | `coupons/{code}` | code | type (flat/percent), value, max discount, min amount, validity, usage limits, active | admin read |
@@ -27,7 +27,8 @@ dates are `YYYY-MM-DD` in IST; amounts are integer **paise**.
 | `supportTickets/{id}` | auto | uid, subject, message, status, replies | owner create/read |
 | `announcements/{id}`, `faqs/{id}` | auto | CMS content | public read |
 | `appSettings/public` | — | contact, support, policies, banner | public read |
-| `appSettings/operations` | — | fees, GST, hold minutes, cancellation slabs, booking window | admin read |
+| `appSettings/operations` | — | fees, GST, hold minutes, cancellation slabs, booking window, booking rules | admin read |
+| `appSettings/quotas` | — | quotas on or off, berths per class, Premium Tatkal fare range | server only |
 | `adminAuditLogs/{id}` | auto | actor uid/role, action, entity, before/after, at | ops admin read; never writable |
 | `rateLimits/{id}` | key | window counters (server only) | none |
 

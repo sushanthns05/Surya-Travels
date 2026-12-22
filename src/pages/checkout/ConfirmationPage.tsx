@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 import { CheckCircle2, Download, Home, Printer, Ticket, XCircle, Clock, Undo2 } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, Modal, Money, Spinner, StatusBadge } from "@/components/common/ui";
 import { FareSummary } from "@/components/booking/FareSummary";
+import { canCancelSome, CancelPassengers, travelling } from "@/components/booking/CancelPassengers";
 import { LogoMark } from "@/components/common/Logo";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useAsync } from "@/hooks/useAsync";
@@ -12,9 +13,9 @@ import { customerApi, errorMessage } from "@/services/api";
 import { watchBooking, type Booking } from "@/services/bookings";
 import { getPublicSettings } from "@/services/content";
 import { downloadTicketPdf } from "@/utils/ticketPdf";
-import { formatPnr, ticketCheckUrl } from "@shared/ticketPdf";
+import { formatPnr, idProofLine, ticketCheckUrl } from "@shared/ticketPdf";
 import { GENDER_LABEL } from "@/utils/bookingText";
-import { formatDateIST, formatDateTimeIST, formatDuration, formatINR } from "@shared";
+import { formatDateIST, formatDateTimeIST, formatDuration, formatINR, QUOTA_NAMES, type Quota } from "@shared";
 
 export function ConfirmationPage() {
   const { bookingId = "" } = useParams();
@@ -69,6 +70,12 @@ export function ConfirmationPage() {
         ) : (
           <Alert kind="error" title={`Booking ${b.status.toLowerCase()}`} className="mb-4">{b.failureReason ?? "This booking was not completed."}</Alert>
         )}
+        {confirmed && !!b.partialCancellations?.length && (
+          <Alert kind="info" title="Some passengers were cancelled" className="mb-4">
+            {b.partialCancellations.flatMap((c) => c.passengers.map((i) => b.passengers[i]?.name)).filter(Boolean).join(", ")} can no longer travel on this ticket. The other passengers are still booked.
+            {b.refund && <> Latest refund of <b>{formatINR(b.refund.amountPaise)}</b>: <b>{b.refund.status.toLowerCase()}</b>.</>}
+          </Alert>
+        )}
         <div className="mb-4 flex flex-wrap gap-2">
           {confirmed && <Button onClick={pdf} loading={pdfBusy} icon={<Download className="size-4" />}>Download PDF</Button>}
           {confirmed && <Button variant="outline" onClick={() => window.print()} icon={<Printer className="size-4" />}>Print ticket</Button>}
@@ -104,7 +111,7 @@ export function ConfirmationPage() {
             </div>
             <div>
               <h1 className="text-lg font-bold">{b.mode === "train" ? `${j.trainNumber} · ${j.trainName}` : j.operatorName}</h1>
-              <p className="text-sm text-muted">{b.mode === "train" ? `${j.classCode} — ${j.className}${j.quota === "TQ" ? " · Tatkal quota" : ""}` : `${j.busName} · ${j.fleetNo}`}</p>
+              <p className="text-sm text-muted">{b.mode === "train" ? `${j.classCode} — ${j.className}${j.quota && j.quota !== "GN" ? ` · ${QUOTA_NAMES[j.quota as Quota] ?? j.quota} quota` : ""}` : `${j.busName} · ${j.fleetNo}`}</p>
               {b.mode === "train" && <Link to={`/trains/${j.trainId}/running?date=${j.startDate}`} className="mt-1 inline-flex text-sm font-semibold text-royal-700 hover:underline print:hidden">Track live running status →</Link>}
               {b.mode === "bus" && <Link to={`/buses/${j.busId}/running?date=${j.journeyDate}`} className="mt-1 inline-flex text-sm font-semibold text-royal-700 hover:underline print:hidden">Track your bus live →</Link>}
             </div>
@@ -132,7 +139,7 @@ export function ConfirmationPage() {
             <thead><tr><th>#</th><th>Passenger</th><th>Age</th><th>Gender</th>{b.mode === "train" && <th>Booking status</th>}<th>{b.mode === "train" ? "Current status / coach / berth" : "Seat"}</th></tr></thead>
             <tbody>
               {b.passengers.map((p, i) => (
-                <tr key={i}>
+                <tr key={i} className={clsx(p.allocation?.status === "CAN" && "text-muted line-through")}>
                   <td>{i + 1}</td>
                   <td className="font-medium">{p.name}</td>
                   <td>{p.age}</td>
@@ -143,6 +150,7 @@ export function ConfirmationPage() {
               ))}
             </tbody>
           </table>
+          {confirmed && <p className="mt-3 text-xs text-muted">{idProofLine(b)}</p>}
           {b.mode === "train" && b.passengers.some((p) => p.allocation?.status === "RAC" || p.allocation?.status === "WL") && (
             <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
               {b.chartPrepared || b.status !== "CONFIRMED"
@@ -177,6 +185,7 @@ interface CancelQuote {
   refundPercent?: number;
   cancellationChargePaise?: number;
   nonRefundablePaise?: number;
+  totalPaidPaise?: number;
   hoursBeforeDeparture?: number;
 }
 
@@ -185,22 +194,40 @@ export function CancelDialog({ open, onClose, booking }: { open: boolean; onClos
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ refundPaise: number } | null>(null);
+  const [done, setDone] = useState<{ refundPaise: number; whole: boolean } | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const everyone = travelling(booking);
+  const whole = selected.length === everyone.length;
+  const choose = canCancelSome(booking);
   useEffect(() => {
     if (!open) return;
-    setQuote(null);
     setDone(null);
-    setError(null);
-    customerApi<CancelQuote>("quoteCancellation", { bookingId: booking.id }).then(setQuote).catch((e) => setError(errorMessage(e)));
+    setSelected(everyone);
+    // Start from everyone each time the dialog opens; later changes come from the tick boxes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, booking.id]);
+  const picked = selected.join(",");
+  useEffect(() => {
+    if (!open || done) return;
+    setQuote(null);
+    setError(null);
+    if (!picked) return;
+    let stale = false;
+    customerApi<CancelQuote>("quoteCancellation", { bookingId: booking.id, ...(whole ? {} : { passengers: picked.split(",").map(Number) }) })
+      .then((r) => !stale && setQuote(r))
+      .catch((e) => !stale && setError(errorMessage(e)));
+    return () => {
+      stale = true;
+    };
+  }, [open, done, booking.id, picked, whole]);
 
   const confirm = async () => {
     if (reason.trim().length < 3) return setError("Please tell us briefly why you are cancelling.");
     setBusy(true);
     setError(null);
     try {
-      const r = await customerApi<{ refundPaise: number }>("cancelBooking", { bookingId: booking.id, reason: reason.trim() });
-      setDone(r);
+      const r = await customerApi<{ refundPaise: number }>("cancelBooking", { bookingId: booking.id, reason: reason.trim(), ...(whole ? {} : { passengers: selected }) });
+      setDone({ refundPaise: r.refundPaise, whole });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -212,26 +239,29 @@ export function CancelDialog({ open, onClose, booking }: { open: boolean; onClos
     <Modal
       open={open}
       onClose={onClose}
-      title={done ? "Booking cancelled" : `Cancel booking ${booking.reference}?`}
-      footer={done ? <Button onClick={onClose}>Close</Button> : <><Button variant="outline" onClick={onClose}>Keep booking</Button><Button variant="danger" onClick={confirm} loading={busy} disabled={!quote?.allowed} icon={<Undo2 className="size-4" />}>Confirm cancellation</Button></>}
+      title={done ? (done.whole ? "Booking cancelled" : "Passengers cancelled") : `Cancel booking ${booking.reference}?`}
+      footer={done ? <Button onClick={onClose}>Close</Button> : <><Button variant="outline" onClick={onClose}>Keep booking</Button><Button variant="danger" onClick={confirm} loading={busy} disabled={!quote?.allowed} icon={<Undo2 className="size-4" />}>{whole ? "Confirm cancellation" : `Cancel ${selected.length || ""} passenger${selected.length === 1 ? "" : "s"}`}</Button></>}
     >
       {done ? (
         <div className="text-center">
           <CheckCircle2 className="mx-auto size-10 text-green-600" />
-          <p className="mt-2 text-sm">Your booking has been cancelled{done.refundPaise > 0 ? <> and a refund of <b>{formatINR(done.refundPaise)}</b> is <b>pending</b>. You'll be notified when it has been sent.</> : ". No refund is applicable."}</p>
+          <p className="mt-2 text-sm">{done.whole ? "Your booking has been cancelled" : "The selected passengers have been cancelled (the others are still booked)"}{done.refundPaise > 0 ? <> and a refund of <b>{formatINR(done.refundPaise)}</b> is <b>pending</b>. You'll be notified when it has been sent.</> : ". No refund is applicable."}</p>
           {booking.isDemo && <p className="mt-2 text-xs text-muted">Demo booking: the refund workflow is simulated and no real money is involved.</p>}
         </div>
-      ) : !quote ? (
-        error ? <Alert kind="error">{error}</Alert> : <Spinner label="Calculating refund" />
-      ) : !quote.allowed ? (
-        <Alert kind="warning">{quote.reason}</Alert>
       ) : (
         <div className="space-y-4 text-sm">
+          {choose && <CancelPassengers booking={booking} selected={selected} onChange={setSelected} disabled={busy} />}
+          {!selected.length ? <p className="text-muted">Select at least one passenger to cancel.</p> : !quote ? (
+            error ? <Alert kind="error">{error}</Alert> : <Spinner label="Calculating refund" />
+          ) : !quote.allowed ? (
+            <Alert kind="warning">{quote.reason}</Alert>
+          ) : (
+            <>
           <p>Departure is in about <b>{Math.floor(quote.hoursBeforeDeparture ?? 0)} hours</b>, so <b>{quote.refundPercent}%</b> of the fare is refundable under the cancellation policy.</p>
           <dl className="space-y-1.5 rounded-lg bg-canvas p-3">
-            <div className="flex justify-between"><dt>Total paid</dt><dd><Money paise={booking.fare.totalPaise} /></dd></div>
+            <div className="flex justify-between"><dt>{whole ? "Total paid" : "Paid for these passengers"}</dt><dd><Money paise={quote.totalPaidPaise ?? booking.fare.totalPaise} /></dd></div>
             <div className="flex justify-between text-muted"><dt>Cancellation charges</dt><dd>− <Money paise={quote.cancellationChargePaise ?? 0} /></dd></div>
-            <div className="flex justify-between text-muted"><dt>Non-refundable fee & GST</dt><dd>− <Money paise={quote.nonRefundablePaise ?? 0} /></dd></div>
+            {whole && <div className="flex justify-between text-muted"><dt>Non-refundable fee & GST</dt><dd>− <Money paise={quote.nonRefundablePaise ?? 0} /></dd></div>}
             <div className="flex justify-between border-t border-line pt-1.5 font-semibold"><dt>Estimated refund</dt><dd><Money paise={quote.refundPaise} /></dd></div>
           </dl>
           <div>
@@ -240,6 +270,8 @@ export function CancelDialog({ open, onClose, booking }: { open: boolean; onClos
           </div>
           <p className="text-xs text-muted">This cannot be undone. Cancelled seats are released to other travellers immediately.</p>
           {error && <Alert kind="error">{error}</Alert>}
+            </>
+          )}
         </div>
       )}
     </Modal>

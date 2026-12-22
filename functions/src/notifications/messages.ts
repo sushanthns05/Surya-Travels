@@ -8,7 +8,7 @@ import { logger } from "firebase-functions";
 import { jsPDF } from "jspdf";
 import QR from "qrcode";
 import { db } from "../lib/firebase";
-import { formatDateIST, formatINR } from "../shared";
+import { formatDateIST, formatINR, QUOTA_NAMES, type Quota } from "../shared";
 import { SURYA_CONTACT } from "../shared/defaultContent";
 import { buildChartPdf, buildTicketPdf, formatPnr, ticketCheckUrl, type ChartPdfRow, type TicketPdfBooking } from "../shared/ticketPdf";
 import { sendEmail, type DeliveryStatus } from "./delivery";
@@ -39,7 +39,7 @@ async function support(): Promise<{ email: string; phone: string }> {
 function journeyLine(b: BookingData): string {
   const j = b.journey;
   return b.mode === "train"
-    ? `${j.trainNumber} ${j.trainName}, ${j.fromName} (${j.from}) to ${j.toName} (${j.to}), ${formatDateIST(j.journeyDate)}, departs ${j.departure}, class ${j.classCode}${j.quota === "TQ" ? " (Tatkal)" : ""}`
+    ? `${j.trainNumber} ${j.trainName}, ${j.fromName} (${j.from}) to ${j.toName} (${j.to}), ${formatDateIST(j.journeyDate)}, departs ${j.departure}, class ${j.classCode}${j.quota && j.quota !== "GN" ? ` (${QUOTA_NAMES[j.quota as Quota] ?? j.quota} quota)` : ""}`
     : `${j.operatorName}, ${j.fromCity} to ${j.toCity}, ${formatDateIST(j.journeyDate)}, departs ${j.departure}`;
 }
 
@@ -172,6 +172,34 @@ export async function deliverNotConfirmed(bookingId: string, refundPaise: number
   }
 }
 
+/** Some passengers cancelled, the others still travel: who was cancelled, the refund, and the updated e-ticket. */
+export async function deliverPartialCancellation(bookingId: string): Promise<Outcome> {
+  try {
+    const b = (await load(bookingId)) as (BookingData & { partialCancellations?: { passengers: number[]; refundPaise: number; byRole?: string | null }[]; payment?: { provider?: string } | null }) | null;
+    const last = b?.partialCancellations?.at(-1);
+    if (!b || !last) return { skipped: "No passenger has been cancelled on this booking." };
+    if (b.status !== "CONFIRMED") return { skipped: "The whole booking has been cancelled." };
+    const sup = await support();
+    const names = last.passengers.map((i) => b.passengers[i]?.name).filter(Boolean).join(", ");
+    const intro = `${last.byRole && last.byRole !== "customer" ? "Surya Travels has cancelled" : "As you asked, we have cancelled"} ${names} on this ticket. ${last.passengers.length === 1 ? "This passenger" : "These passengers"} cannot travel on it; the others are still booked. Your updated e-ticket is attached.`;
+    const refundText =
+      last.refundPaise > 0
+        ? `A refund of ${formatINR(last.refundPaise)} has been started. It will be returned ${PROVIDER_WAY[b.payment?.provider ?? ""] ?? "to your original payment method"}, and we will email you again as soon as the money has been sent.`
+        : "Under the cancellation policy no refund is due for this cancellation.";
+    const email = await sendEmail({
+      to: b.contact.email,
+      subject: `Passenger cancelled: ${b.reference} · ${last.refundPaise > 0 ? `refund ${formatINR(last.refundPaise)}` : "no refund due"}`,
+      text: `${intro}\n\nBooking ${b.reference}\n${journeyLine(b)}\n\n${passengerLines(b).join("\n")}\n\n${refundText}\n\nHelp: ${sup.email} | ${sup.phone}`,
+      html: html("Passenger cancelled", intro, b, `<p style="margin:14px 0 0">${esc(refundText)}</p>`, sup),
+      attachments: [await ticketAttachment(b, sup)],
+    });
+    return await record(bookingId, "partialCancellation", email, attemptsOf(b, "partialCancellation"));
+  } catch (e) {
+    logger.warn("Passenger cancellation email failed", { bookingId, err: (e as Error).message });
+    return { email: "FAILED", error: (e as Error).message };
+  }
+}
+
 interface RefundData {
   bookingId: string;
   reference: string;
@@ -196,12 +224,14 @@ const moneyTable = (rows: [string, string][]) =>
 /** Booking cancelled: what was paid, the cancellation charge and the refund due (or that none is due). */
 export async function deliverCancellation(bookingId: string): Promise<Outcome> {
   try {
-    const b = (await load(bookingId)) as (BookingData & { status: string; fare: { totalPaise: number }; payment?: { provider?: string } | null; cancellation?: { refundPaise?: number; refundPercent?: number; at?: number; byRole?: string } | null; refund?: { amountPaise?: number } | null }) | null;
+    const b = (await load(bookingId)) as (BookingData & { status: string; fare: { totalPaise: number }; payment?: { provider?: string } | null; cancellation?: { refundPaise?: number; refundPercent?: number; at?: number; byRole?: string } | null; refund?: { amountPaise?: number } | null; partialCancellations?: { refundPaise: number }[] }) | null;
     if (!b) return { skipped: "Booking not found" };
     if (b.status !== "CANCELLED") return { skipped: "The booking is not cancelled." };
     const sup = await support();
     const paid = b.payment ? b.fare.totalPaise : 0;
-    const refund = Number(b.refund?.amountPaise ?? b.cancellation?.refundPaise ?? 0);
+    // Passengers cancelled earlier had their own refunds, which this email only mentions.
+    const partial = b.partialCancellations?.length ? b.partialCancellations.reduce((n, p) => n + p.refundPaise, 0) : null;
+    const refund = Number((partial === null ? b.refund?.amountPaise : null) ?? b.cancellation?.refundPaise ?? 0);
     const way = PROVIDER_WAY[b.payment?.provider ?? ""] ?? "to your original payment method";
     const byUs = b.cancellation?.byRole && b.cancellation.byRole !== "customer";
     const intro = byUs ? "Surya Travels has cancelled this booking. You cannot travel on it." : "Your booking has been cancelled as you asked. You cannot travel on it.";
@@ -210,7 +240,7 @@ export async function deliverCancellation(bookingId: string): Promise<Outcome> {
       : refund > 0
         ? `A refund of ${formatINR(refund)} has been started. It will be returned ${way}, and we will email you again as soon as the money has been sent.`
         : "Under the cancellation policy no refund is due for this cancellation.";
-    const rows: [string, string][] = paid ? [["Amount paid", formatINR(paid)], ["Cancellation charge", formatINR(Math.max(0, paid - refund))], ["Refund", formatINR(refund)]] : [];
+    const rows: [string, string][] = paid ? [["Amount paid", formatINR(paid)], ...(partial ? ([["Refunded for passengers cancelled earlier", formatINR(partial)]] as [string, string][]) : []), ["Cancellation charge", formatINR(Math.max(0, paid - (partial ?? 0) - refund))], ["Refund", formatINR(refund)]] : [];
     const email = await sendEmail({
       to: b.contact.email,
       subject: `Cancelled: ${b.reference} · ${refund > 0 ? `refund ${formatINR(refund)}` : "no refund due"}`,
@@ -301,7 +331,7 @@ export async function deliverRunChart(trainId: string, startDate: string, now = 
       if (b.status !== "CONFIRMED" && !dropped) continue;
       for (const p of b.passengers) {
         const a = p.allocation as { status?: string; coach?: string; berth?: number; berthType?: string; label?: string } | null | undefined;
-        if (!a) continue;
+        if (!a || a.status === "CAN") continue;
         rows.push({
           classCode: String(b.journey.classCode),
           coach: a.coach ?? "-",
@@ -391,6 +421,11 @@ export async function retryFailedEmails(now = Date.now()): Promise<{ retried: nu
         }
         if (b.status === "CANCELLED" && due("cancellation")) {
           await deliverCancellation(d.id);
+          retried++;
+          continue;
+        }
+        if (b.status === "CONFIRMED" && due("partialCancellation")) {
+          await deliverPartialCancellation(d.id);
           retried++;
           continue;
         }

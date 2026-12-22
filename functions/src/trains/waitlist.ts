@@ -11,25 +11,23 @@ import { deliverChartStatus, deliverNotConfirmed, deliverRunChart } from "../not
 import { FieldValue, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import { db } from "../lib/firebase";
 import { logger } from "firebase-functions";
-import { CHART_LEAD_MS, WAITLIST_CLERKAGE_RUPEES, formatINR, rupeesToPaise, type Quota, type TrainClass } from "../shared";
+import { CHART_LEAD_MS, WAITLIST_CLERKAGE_RUPEES, formatINR, passengerShares, rupeesToPaise, type Quota, type TrainClass } from "../shared";
 import { createNotification } from "../notifications/service";
 import { waitlistMoved } from "../realtime/tatkal";
 import {
   cnfLabel,
   inventoryFromSnap,
   loadTrain,
-  sellableCapacity,
-  takeBerth,
   trainInventoryId,
   wlPrefixOf,
-  type PassengerAllocation,
-  type TrainInventoryState,
 } from "./service";
+import { occupyBerth, pickBerths, type Leg, type PassengerAllocation, type TrainInventoryState } from "./berths";
 
 export { CHART_LEAD_MS };
 
 interface QueuedPassenger {
   allocation?: PassengerAllocation;
+  berthPreference?: string;
   [k: string]: unknown;
 }
 export interface QueueBooking {
@@ -41,6 +39,8 @@ export interface QueueBooking {
   createdAtMs: number;
   passengers: QueuedPassenger[];
   departureEpoch: number;
+  /** Stations the passengers travel between. */
+  leg?: Leg;
 }
 export interface Movement {
   bookingId: string;
@@ -49,7 +49,7 @@ export interface Movement {
   changes: string[];
 }
 
-const isQueued = (a?: PassengerAllocation) => a?.status === "RAC" || a?.status === "WL";
+export const isQueued = (a?: PassengerAllocation) => a?.status === "RAC" || a?.status === "WL";
 
 /** Reads the bookings waiting in the RAC/WL queue of one inventory (inside a transaction, before any write). */
 export async function readQueue(tx: Transaction, invId: string, excludeBookingId?: string): Promise<QueueBooking[]> {
@@ -67,6 +67,7 @@ export async function readQueue(tx: Transaction, invId: string, excludeBookingId
         createdAtMs: typeof b.createdAt?.toMillis === "function" ? b.createdAt.toMillis() : 0,
         passengers: (b.passengers ?? []) as QueuedPassenger[],
         departureEpoch: b.journey?.departureEpoch ?? 0,
+        leg: { from: String(b.journey?.from ?? ""), to: String(b.journey?.to ?? "") },
       };
     })
     .filter((b) => b.status === "CONFIRMED" || b.status === "PENDING_PAYMENT");
@@ -74,7 +75,9 @@ export async function readQueue(tx: Transaction, invId: string, excludeBookingId
 
 /**
  * Moves the queue up as far as the inventory allows (mutates `inv` and the queue's passengers), then renumbers
- * every RAC and WL position. Returns what changed per booking. Pure apart from the mutation, so it is unit-tested.
+ * every RAC and WL position. A freed berth goes to the first passenger in the queue whose whole journey fits it, so
+ * with segment-wise booking someone travelling a short stretch can be confirmed before a long-distance passenger
+ * the berth was no use to. Returns what changed per booking. Pure apart from the mutation, so it is unit-tested.
  */
 export function promoteQueue(inv: TrainInventoryState, cls: TrainClass, racLimit: number, queue: QueueBooking[], now = Date.now()): Movement[] {
   const entries = queue.flatMap((b) =>
@@ -93,12 +96,17 @@ export function promoteQueue(inv: TrainInventoryState, cls: TrainClass, racLimit
     e.p.allocation = { ...a, queueSeq: prev.queueSeq, bookingLabel: prev.bookingLabel ?? prev.label };
   };
 
+  const confirm = (e: (typeof entries)[number]) => {
+    const coaches = e.b.passengers.flatMap((p) => (p.allocation?.status === "CNF" && p.allocation.coach ? [p.allocation.coach] : []));
+    const [seq] = pickBerths(inv, cls, [e.p.berthPreference], e.b.leg, coaches);
+    return seq === undefined ? null : occupyBerth(inv, cls, seq, e.b.leg);
+  };
+
   // 1. RAC passengers get freed berths, in queue order.
   for (const e of entries) {
-    if (inv.booked >= sellableCapacity(inv)) break;
     if (e.p.allocation!.status !== "RAC") continue;
-    const b = takeBerth(inv, cls);
-    inv.booked++;
+    const b = confirm(e);
+    if (!b) continue;
     inv.rac = Math.max(0, inv.rac - 1);
     setAlloc(e, { status: "CNF", label: cnfLabel(b), ...b });
     note(e.b, e.i, `confirmed, ${b.coach} berth ${b.berth} (${b.berthType})`);
@@ -106,9 +114,8 @@ export function promoteQueue(inv: TrainInventoryState, cls: TrainClass, racLimit
   // 2. Waitlisted passengers take any berth still free, then RAC places.
   for (const e of entries) {
     if (e.p.allocation!.status !== "WL") continue;
-    if (inv.booked < sellableCapacity(inv)) {
-      const b = takeBerth(inv, cls);
-      inv.booked++;
+    const b = confirm(e);
+    if (b) {
       inv.wl = Math.max(0, inv.wl - 1);
       setAlloc(e, { status: "CNF", label: cnfLabel(b), ...b });
       note(e.b, e.i, `confirmed, ${b.coach} berth ${b.berth} (${b.berthType})`);
@@ -117,7 +124,7 @@ export function promoteQueue(inv: TrainInventoryState, cls: TrainClass, racLimit
       inv.wl = Math.max(0, inv.wl - 1);
       setAlloc(e, { status: "RAC", label: "RAC", position: 0 });
       note(e.b, e.i, "moved up to RAC");
-    } else break;
+    }
   }
   // 3. Renumber the queue.
   let rac = 0;
@@ -188,7 +195,7 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
         const b = snap.data();
         if (!b || b.chartAt == null || b.chartAt > now) return null;
         const passengers = (b.passengers ?? []) as QueuedPassenger[];
-        const chargeable = passengers.filter((p) => p.allocation && p.allocation.status !== "CHILD_NO_BERTH");
+        const chargeable = passengers.filter((p) => p.allocation && p.allocation.status !== "CHILD_NO_BERTH" && p.allocation.status !== "CAN");
         const allWaitlisted = b.status === "CONFIRMED" && chargeable.length > 0 && chargeable.every((p) => p.allocation!.status === "WL");
         if (!allWaitlisted) {
           tx.update(d.ref, { waitKey: null, chartAt: null, chartPrepared: b.status === "CONFIRMED", updatedAt: FieldValue.serverTimestamp() });
@@ -198,7 +205,9 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
         const train = await loadTrain(j.trainId, tx);
         const invRef = db().collection("trainInventory").doc(trainInventoryId(j.trainId, j.startDate, j.classCode, j.quota ?? "GN"));
         const inv = inventoryFromSnap(await tx.get(invRef), train, j.startDate, j.classCode, true, j.quota ?? "GN");
-        const refundable = Math.max(0, (b.fare?.basePaise ?? 0) - (b.fare?.discountPaise ?? 0));
+        // Only the passengers still on the ticket: anyone cancelled earlier has had their own refund.
+        const shares = passengerShares(Math.max(0, (b.fare?.basePaise ?? 0) - (b.fare?.discountPaise ?? 0)), passengers.map((p) => Number(p.age ?? 30)));
+        const refundable = passengers.reduce((n, p, i) => n + (chargeable.includes(p) ? shares[i]! : 0), 0);
         const refundPaise = Math.max(0, refundable - rupeesToPaise(WAITLIST_CLERKAGE_RUPEES) * chargeable.length);
         inv.wl = Math.max(0, inv.wl - chargeable.length);
         tx.set(invRef, { wl: inv.wl, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
@@ -228,7 +237,7 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
           chartAt: null,
           chartPrepared: true,
           cancellation: { at: now, byUid: null, byRole: "system", reason: "Waitlisted when the chart was prepared", refundPaise, refundPercent: null, hoursBeforeDeparture: 4 },
-          refund: refundId ? { refundId, amountPaise: refundPaise, status: "PENDING" } : null,
+          refund: refundId ? { refundId, amountPaise: refundPaise, status: "PENDING" } : (b.refund ?? null),
           updatedAt: FieldValue.serverTimestamp(),
         });
         return { kind: "dropped" as const, b, refundPaise };

@@ -17,6 +17,8 @@ import {
   dateSchema,
   trainBookingInputSchema,
   trainClassSchema,
+  trainQuotaSchema,
+  PUBLIC_HELD_QUOTAS,
   bookingInputSchema,
   couponCodeSchema,
   nameSchema,
@@ -41,14 +43,24 @@ import { writeAuditAsync } from "./lib/audit";
 import { getLiveActivity } from "./stats/activity";
 import { catalogChanged, invalidateCaches } from "./lib/catalogCache";
 import * as data from "./data/service";
-import { deliverCancellation, deliverChartStatus, deliverRefundUpdate, deliverRunChart, deliverTicket, deliverySetup } from "./notifications/messages";
+import { deliverCancellation, deliverPartialCancellation, deliverChartStatus, deliverRefundUpdate, deliverRunChart, deliverTicket, deliverySetup } from "./notifications/messages";
 import { findTrainByNumber, getTrainChart, updateTrainPassenger } from "./trains/chart";
 import { setBlockedBerths } from "./trains/blocking";
+import { syncBerthRecords } from "./trains/berthRecords";
+import { getQuotaSettings, updateQuotaSettings } from "./trains/quotas";
 import { deleteStation, listAllStations, listCustomStations, stationInputSchema, upsertStation } from "./stations/service";
 
 const stationCode = z.string().trim().toUpperCase().refine((c) => !!getStation(c), "Unknown station");
 const cityId = z.string().trim().refine((c) => !!getCity(c), "Unknown city");
 const docId = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/);
+
+const cancellationEmail = async (bookingId: string) => {
+  const r = await deliverCancellation(bookingId);
+  return "skipped" in r ? deliverPartialCancellation(bookingId) : r;
+};
+
+/** Positions (from 0) of the passengers to cancel; missing means the whole booking. */
+const passengerPositions = z.array(z.number().int().min(0).max(9)).min(1).max(10).optional();
 
 const ALL_ADMINS: AdminRole[] = ["super_admin", "ops_admin", "support"];
 const OPS: AdminRole[] = ["super_admin", "ops_admin"];
@@ -177,7 +189,7 @@ export const publicOps: OpMap = {
     schema: z.object({}),
     access: "public",
     handler: async () => {
-      const { fees, cancellation } = await getSettings();
+      const { fees, cancellation, booking, quotas } = await getSettings();
       return {
         paymentMode: paymentMode(),
         demoPayments: demoPaymentsEnabled(),
@@ -185,6 +197,8 @@ export const publicOps: OpMap = {
         busProvider: getBusProvider().id,
         fees,
         cancellation,
+        booking: { requireIdProof: booking.requireIdProof },
+        quotas: PUBLIC_HELD_QUOTAS.filter((q) => quotas.quotas[q].enabled).map((q) => ({ code: q, maxPassengers: quotas.quotas[q].maxPassengers })),
         layouts: listLayouts().map((l) => ({ key: l.key, name: l.name })),
       };
     },
@@ -216,7 +230,7 @@ export const customerOps: OpMap = {
   }),
   quoteBooking: op({
     schema: z.discriminatedUnion("mode", [
-      z.object({ mode: z.literal("train"), trainId: docId, classCode: trainClassSchema, quota: z.enum(["GN", "TQ"]).optional(), date: dateSchema.optional(), from: stationCode, to: stationCode, passengers: z.array(z.object({ age: z.coerce.number().int().min(1).max(120) })).min(1).max(6), couponCode: couponCodeSchema.optional().nullable() }),
+      z.object({ mode: z.literal("train"), trainId: docId, classCode: trainClassSchema, quota: trainQuotaSchema.optional(), date: dateSchema.optional(), from: stationCode, to: stationCode, passengers: z.array(z.object({ age: z.coerce.number().int().min(1).max(120) })).min(1).max(6), couponCode: couponCodeSchema.optional().nullable() }),
       z.object({ mode: z.literal("bus"), busId: docId, seatIds: z.array(z.string().min(1).max(8)).min(1).max(10), quota: z.enum(["GN", "TQ"]).optional(), boardingPointId: z.string().min(1).max(40).optional(), droppingPointId: z.string().min(1).max(40).optional(), couponCode: couponCodeSchema.optional().nullable() }),
     ]),
     access: "user",
@@ -224,7 +238,7 @@ export const customerOps: OpMap = {
     handler: (ctx, q) => quoteBooking(ctx, q),
   }),
   validateCoupon: op({
-    schema: z.object({ code: couponCodeSchema, mode: z.enum(["train", "bus"]), trainId: docId.optional(), classCode: trainClassSchema.optional(), quota: z.enum(["GN", "TQ"]).optional(), date: dateSchema.optional(), from: stationCode.optional(), to: stationCode.optional(), passengers: z.array(z.object({ age: z.number() })).optional(), busId: docId.optional(), seatIds: z.array(z.string()).optional() }),
+    schema: z.object({ code: couponCodeSchema, mode: z.enum(["train", "bus"]), trainId: docId.optional(), classCode: trainClassSchema.optional(), quota: trainQuotaSchema.optional(), date: dateSchema.optional(), from: stationCode.optional(), to: stationCode.optional(), passengers: z.array(z.object({ age: z.number() })).optional(), busId: docId.optional(), seatIds: z.array(z.string()).optional() }),
     access: "user",
     rate: { limit: 20, windowSec: 60 },
     handler: async (ctx, q) => {
@@ -267,15 +281,15 @@ export const customerOps: OpMap = {
     },
   }),
   quoteCancellation: op({
-    schema: z.object({ bookingId: docId }),
+    schema: z.object({ bookingId: docId, passengers: passengerPositions }),
     access: "user",
-    handler: (ctx, q) => quoteCancellation(ctx, q.bookingId),
+    handler: (ctx, q) => quoteCancellation(ctx, q.bookingId, false, q.passengers),
   }),
   cancelBooking: op({
-    schema: z.object({ bookingId: docId, reason: z.string().trim().min(3, "Please give a reason").max(300) }),
+    schema: z.object({ bookingId: docId, reason: z.string().trim().min(3, "Please give a reason").max(300), passengers: passengerPositions }),
     access: "user",
     rate: { limit: 10, windowSec: 60 },
-    handler: (ctx, q) => cancelBooking(ctx, q.bookingId, q.reason),
+    handler: (ctx, q) => cancelBooking(ctx, q.bookingId, q.reason, false, { passengers: q.passengers }),
   }),
   checkRefundStatus: op({
     schema: z.object({ refundId: docId }),
@@ -401,9 +415,11 @@ export const adminOps: OpMap = {
     rate: { limit: 6, windowSec: 300 },
     handler: (ctx, i) => import("./trains/retime").then((m) => m.setExpressRetime(ctx, i)),
   }),
-  updateOperationsSettings: op({ schema: S.operationsSettingsSchema, access: SUPER, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "operations", i) }),
+  updateOperationsSettings: op({ schema: S.operationsSettingsSchema, access: SUPER, handler: (ctx, i) => admin.updateOperationsSettings(ctx, i) }),
   getTatkalSettings: op({ schema: z.object({}).optional(), access: ALL_ADMINS, handler: () => tatkal.getTatkalSettings() }),
   updateTatkalSettings: op({ schema: S.tatkalSettingsSchema, access: SUPER, rate: { limit: 20, windowSec: 300 }, handler: (ctx, i) => tatkal.updateTatkalSettings(ctx, i) }),
+  getQuotaSettings: op({ schema: z.object({}).optional(), access: ALL_ADMINS, handler: () => getQuotaSettings() }),
+  updateQuotaSettings: op({ schema: S.quotaSettingsSchema, access: SUPER, rate: { limit: 20, windowSec: 300 }, handler: (ctx, i) => updateQuotaSettings(ctx, i) }),
   setTatkalOverride: op({ schema: S.tatkalOverrideSchema, access: OPS, rate: { limit: 60, windowSec: 300 }, handler: (ctx, i) => tatkal.setTatkalOverride(ctx, i) }),
   setTatkalRunQuota: op({
     schema: z.object({ trainId: docId, startDate: dateSchema, classCode: trainClassSchema, tatkal: z.number().int().min(0).max(2000), reason: z.string().trim().min(3).max(200) }),
@@ -414,9 +430,12 @@ export const adminOps: OpMap = {
   tatkalMonitor: op({ schema: z.object({ from: dateSchema, to: dateSchema, mode: z.enum(["train", "bus"]).optional() }), access: ALL_ADMINS, rate: { limit: 60, windowSec: 60 }, handler: (_ctx, q) => tatkal.tatkalMonitor(q) }),
   tatkalAnalytics: op({ schema: z.object({ from: dateSchema, to: dateSchema }), access: ALL_ADMINS, rate: { limit: 60, windowSec: 60 }, handler: (_ctx, q) => tatkal.tatkalAnalytics(q) }),
   tatkalInventory: op({ schema: z.object({ mode: z.enum(["train", "bus"]), id: docId, date: dateSchema }), access: ALL_ADMINS, rate: { limit: 120, windowSec: 60 }, handler: (ctx, q) => tatkal.tatkalInventory(q, ctx.now) }),
+  // Trial run: compares the berth records with the bookings and changes nothing.
+  checkBerthRecords: op({ schema: z.object({}).optional(), access: SUPER, rate: { limit: 10, windowSec: 300 }, handler: () => syncBerthRecords({ apply: false }) }),
   getOperationsSettings: op({ schema: z.object({}), access: ALL_ADMINS, handler: () => getSettings() }),
 
   deliverySetup: op({ schema: z.object({}).optional(), access: ALL_ADMINS, handler: async () => deliverySetup() }),
+  // For a ticket that is still valid for others, this is the email about the passengers cancelled last.
   resendBookingMessage: op({
     schema: z.object({ bookingId: docId, kind: z.enum(["ticket", "chart", "cancellation", "refund"]) }),
     access: ALL_ADMINS,
@@ -426,7 +445,7 @@ export const adminOps: OpMap = {
       const r =
         q.kind === "ticket" ? await deliverTicket(q.bookingId)
         : q.kind === "chart" ? await deliverChartStatus(q.bookingId)
-        : q.kind === "cancellation" ? await deliverCancellation(q.bookingId)
+        : q.kind === "cancellation" ? await cancellationEmail(q.bookingId)
         : await deliverRefundUpdate(await refundId(), { force: true });
       await writeAuditAsync(ctx, { action: `booking.message.${q.kind}`, entityType: "booking", entityId: q.bookingId, after: r as unknown as Record<string, unknown> });
       return r;
@@ -478,7 +497,7 @@ export const adminOps: OpMap = {
     handler: (ctx, q) => setBlockedBerths(ctx, q),
   }),
   counterQuote: op({
-    schema: z.object({ trainId: docId, classCode: trainClassSchema, quota: z.enum(["GN", "TQ"]).default("GN"), from: stationCode, to: stationCode, date: dateSchema, passengers: z.array(z.object({ age: z.number().int().min(1).max(120) })).min(1).max(6) }),
+    schema: z.object({ trainId: docId, classCode: trainClassSchema, quota: trainQuotaSchema.default("GN"), from: stationCode, to: stationCode, date: dateSchema, passengers: z.array(z.object({ age: z.number().int().min(1).max(120) })).min(1).max(6) }),
     access: OPS,
     handler: (ctx, q) => quoteBooking(ctx, { mode: "train", ...q } as never, { counter: true }),
   }),
@@ -506,11 +525,11 @@ export const adminOps: OpMap = {
     handler: (ctx, q) => updateTrainPassenger(ctx, q),
   }),
   adminCancelBooking: op({
-    schema: z.object({ bookingId: docId, reason: z.string().trim().min(3).max(300) }),
+    schema: z.object({ bookingId: docId, reason: z.string().trim().min(3).max(300), passengers: passengerPositions }),
     access: OPS,
-    handler: (ctx, q) => cancelBooking(ctx, q.bookingId, q.reason, true),
+    handler: (ctx, q) => cancelBooking(ctx, q.bookingId, q.reason, true, { passengers: q.passengers }),
   }),
-  adminQuoteCancellation: op({ schema: z.object({ bookingId: docId }), access: ALL_ADMINS, handler: (ctx, q) => quoteCancellation(ctx, q.bookingId, true) }),
+  adminQuoteCancellation: op({ schema: z.object({ bookingId: docId, passengers: passengerPositions }), access: ALL_ADMINS, handler: (ctx, q) => quoteCancellation(ctx, q.bookingId, true, q.passengers) }),
   updateRefund: op({
     schema: z.object({ refundId: docId, action: z.enum(["initiate", "sync", "mark_processing", "mark_successful", "mark_failed", "set_amount"]), note: z.string().max(300).optional(), amountPaise: z.number().int().min(0).max(100_000_000).optional() }),
     access: OPS,

@@ -6,6 +6,8 @@ import { Alert, Button, DemoBadge, EmptyState, Money, Spinner } from "@/componen
 import { PassengerForm, blankPassenger, validatePassengers, type PassengerRow } from "@/components/booking/PassengerForm";
 import { availabilityColor, availabilityText, DemandHint, isBookableStatus, quotaView } from "@/components/trains/TrainCard";
 import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
+import { quotaFromUrl } from "@/hooks/useQuotas";
+import { QuotaPicker } from "@/components/booking/QuotaPicker";
 import { useTatkalLive } from "@/services/tatkalLive";
 import { TatkalPanel } from "@/components/booking/TatkalCountdown";
 import { useAuth } from "@/contexts/AuthContext";
@@ -18,10 +20,15 @@ import {
   formatDateIST,
   formatDuration,
   getStation,
+  HELD_QUOTA_HELP,
+  isHeldQuota,
+  QUOTA_NAMES,
+  quotaPassengerError,
   runningDaysLabel,
   todayIST,
   TATKAL_MAX_PASSENGERS,
   TRAIN_CLASS_NAMES,
+  type PublicHeldQuota,
   type Quota,
   type TrainClass,
   type TrainSearchResult,
@@ -53,8 +60,8 @@ export function TrainDetailsPage() {
   const to = params.get("to") ?? "";
   const date = params.get("date") ?? addDays(todayIST(), 1);
   const [cls, setCls] = useState<TrainClass | "">((params.get("class") as TrainClass) ?? "");
-  const quota: Quota = params.get("quota") === "TQ" ? "TQ" : "GN";
-  const setQuota = (q: Quota) => setParams((p) => { if (q === "TQ") p.set("quota", "TQ"); else p.delete("quota"); return p; }, { replace: true });
+  const quota = quotaFromUrl(params.get("quota"));
+  const setQuota = (q: Quota) => setParams((p) => { if (q === "GN") p.delete("quota"); else p.set("quota", q); return p; }, { replace: true });
 
   const { data, loading, error, refresh } = useAsync(() => publicApi<TrainDetails>("getTrainDetails", { trainId, from: from || undefined, to: to || undefined, date }), [trainId, from, to, date]);
   useLiveRefresh(refresh, 60_000, !loading && !error && !!data);
@@ -80,14 +87,16 @@ export function TrainDetailsPage() {
 
   const selectedClass = journey?.classes.find((c) => c.classCode === cls);
   const tatkalMax = selectedClass?.tatkal?.maxPassengers ?? TATKAL_MAX_PASSENGERS;
-  const maxPassengers = quota === "TQ" ? tatkalMax : MAX_PASSENGERS;
+  const special = isHeldQuota(quota) ? selectedClass?.quotas?.[quota as PublicHeldQuota] : undefined;
+  const maxPassengers = quota === "TQ" ? tatkalMax : (special?.maxPassengers ?? MAX_PASSENGERS);
   // Tatkal availability changes by the second when it opens: follow it live (Socket.IO) while on Tatkal.
-  useTatkalLive(journey ? [{ mode: "train", id: trainId, date: journey.startDate }] : [], (e) => { if (e !== "booking:updated") void refresh(); }, quota === "TQ" && !!journey);
+  useTatkalLive(journey ? [{ mode: "train", id: trainId, date: journey.startDate }] : [], (e) => { if (e !== "booking:updated") void refresh(); }, (quota === "TQ" || quota === "PT") && !!journey);
   const view = selectedClass ? quotaView(selectedClass, quota) : null;
   const selected = selectedClass && view ? { classCode: selectedClass.classCode, ...view } : undefined;
   const chargeable = rows.filter((r) => Number(r.age) >= CHILD_FREE_AGE).length;
   const estimate = selected ? selected.farePaise * chargeable : 0;
-  const tooMany = quota === "TQ" && rows.length > tatkalMax;
+  const tooMany = rows.length > maxPassengers;
+  const [quotaError, setQuotaError] = useState<string | null>(null);
   const bookable = !!selected && isBookableStatus(selected.status) && !tooMany;
 
   const segment = useMemo(() => {
@@ -103,6 +112,9 @@ export function TrainDetailsPage() {
       document.querySelector<HTMLElement>("[aria-invalid='true']")?.focus();
       return;
     }
+    const wrong = quotaPassengerError(quota, rows.map((r) => ({ age: Number(r.age), gender: r.gender })), maxPassengers);
+    setQuotaError(wrong);
+    if (wrong) return;
     const draft: TrainDraft = {
       mode: "train",
       trainId,
@@ -117,9 +129,11 @@ export function TrainDetailsPage() {
       arrival: journey.arrival,
       durationMin: journey.durationMin,
       farePerAdultPaise: selected.farePaise,
-      availabilityLabel: (quota === "TQ" ? "Tatkal · " : "") + availabilityText(selected, quota),
+      availabilityLabel: availabilityText(selected, quota),
       passengers: rows.map((r) => ({ ...r, age: Number(r.age) })),
       contact,
+      berthRule: resume?.berthRule,
+      idProof: resume?.idProof,
       idempotencyKey: resume?.idempotencyKey && resume.classCode === selected.classCode && (resume.quota ?? "GN") === quota ? resume.idempotencyKey : newIdempotencyKey(),
       isDemo: journey.isDemo,
     };
@@ -140,7 +154,7 @@ export function TrainDetailsPage() {
     <div className="container-page py-6">
       <button onClick={() => navigate(-1)} className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-ink"><ArrowLeft className="size-4" /> Back to results</button>
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <section className="card p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -171,15 +185,9 @@ export function TrainDetailsPage() {
             <section className="card p-5" aria-labelledby="classes-h">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 id="classes-h" className="font-semibold">Choose a class</h2>
-                <div className="flex items-center gap-1 rounded-lg border border-line p-1" role="radiogroup" aria-label="Quota">
-                  {(["GN", "TQ"] as const).map((qv) => (
-                    <button key={qv} role="radio" aria-checked={quota === qv} onClick={() => setQuota(qv)} className={clsx("rounded-md px-3 py-1 text-sm font-semibold", quota === qv ? "bg-navy-900 text-white" : "text-muted hover:text-ink")}>
-                      {qv === "GN" ? "General" : "Tatkal"}
-                    </button>
-                  ))}
-                </div>
+                <QuotaPicker value={quota} onChange={setQuota} />
               </div>
-              <p className="mt-1 text-xs text-muted">Fare per adult passenger, including reservation charge, Smart Fare{quota === "TQ" ? " and the ₹75 Tatkal charge" : ""}. Smart Fare rises as the travel date gets closer and on longer and weekend journeys.{journey.isDemo ? " Availability is simulated." : ""}</p>
+              <p className="mt-1 text-xs text-muted">Fare per adult passenger, including reservation charge, Smart Fare{quota === "TQ" ? " and the ₹75 Tatkal charge" : quota === "PT" ? " and the Premium Tatkal increase" : ""}. Smart Fare rises as the travel date gets closer and on longer and weekend journeys.{journey.isDemo ? " Availability is simulated." : ""}</p>
               <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="radiogroup" aria-label="Travel class">
                 {journey.classes.map((c) => {
                   const v = quotaView(c, quota);
@@ -188,7 +196,7 @@ export function TrainDetailsPage() {
                       <div key={c.classCode} className="rounded-xl border border-dashed border-line p-3 text-muted">
                         <span className="font-bold">{c.classCode}</span>
                         <p className="text-xs">{TRAIN_CLASS_NAMES[c.classCode]}</p>
-                        <p className="mt-1 text-xs">No Tatkal quota in this class</p>
+                        <p className="mt-1 text-xs">No {QUOTA_NAMES[quota]} quota in this class</p>
                       </div>
                     );
                   const disabled = !isBookableStatus(v.status);
@@ -227,7 +235,13 @@ export function TrainDetailsPage() {
                   </p>
                 </>
               )}
-              {tooMany && <Alert kind="error" className="mt-4">Tatkal bookings allow at most {tatkalMax} passengers. Remove a passenger to continue.</Alert>}
+              {isHeldQuota(quota) && (
+                <Alert kind="info" className="mt-4" title={`${QUOTA_NAMES[quota]} quota`}>
+                  {HELD_QUOTA_HELP[quota]} At most {maxPassengers} passengers per booking, confirmed berths only.
+                  {special?.premiumPct !== undefined && <> Right now the fare is <b>{special.premiumPct}%</b> above the normal fare. If it rises before you book, we show you the new fare first.</>}
+                </Alert>
+              )}
+              {tooMany && <Alert kind="error" className="mt-4">{QUOTA_NAMES[quota]} bookings allow at most {maxPassengers} passengers. Remove a passenger to continue.</Alert>}
               {selected && (selected.status === "RAC" || selected.status === "WAITLIST") && (
                 <Alert kind="warning" className="mt-4">{selected.status === "RAC" ? (
                     <>All berths in this class are booked, so you will get <b>RAC</b> (Reservation Against Cancellation): you can travel sharing a side-lower berth, and you move up to a full confirmed berth automatically as soon as someone cancels.</>
@@ -241,7 +255,8 @@ export function TrainDetailsPage() {
           {journey && bookable && (
             <section className="card p-5" aria-labelledby="pax-h">
               <h2 id="pax-h" className="mb-4 font-semibold">Passenger details</h2>
-              <PassengerForm rows={rows} onChange={setRows} contact={contact} onContactChange={setContact} errors={errors} mode="train" max={maxPassengers} />
+              <PassengerForm rows={rows} onChange={setRows} contact={contact} onContactChange={setContact} errors={errors} mode="train" max={maxPassengers} cls={selected?.classCode} />
+              {quotaError && <Alert kind="error" className="mt-4">{quotaError}</Alert>}
             </section>
           )}
 
@@ -280,7 +295,7 @@ export function TrainDetailsPage() {
               <>
                 <dl className="mt-3 space-y-2 text-sm">
                   <div className="flex justify-between"><dt className="text-muted">Class</dt><dd className="font-medium">{selected.classCode} · {TRAIN_CLASS_NAMES[selected.classCode]}</dd></div>
-                  <div className="flex justify-between"><dt className="text-muted">Quota</dt><dd className="font-medium">{quota === "TQ" ? "Tatkal" : "General"}</dd></div>
+                  <div className="flex justify-between"><dt className="text-muted">Quota</dt><dd className="font-medium">{QUOTA_NAMES[quota]}</dd></div>
                   <div className="flex justify-between"><dt className="text-muted">Fare per adult</dt><dd><Money paise={selected.farePaise} /></dd></div>
                   {selectedClass?.smartFare && (
                     <div className="rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-900">

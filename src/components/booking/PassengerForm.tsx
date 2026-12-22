@@ -4,7 +4,7 @@ import { clsx } from "clsx";
 import { Button } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { listSavedPassengers, type SavedPassenger } from "@/services/savedPassengers";
-import { BERTH_PREFERENCES, contactSchema, passengerSchema, zodFieldErrors, type PassengerInput } from "@shared";
+import { BERTH_PREFERENCES, berthPreferencesFor, contactSchema, passengerSchema, zodFieldErrors, type BerthPreference, type PassengerInput, type TrainClass } from "@shared";
 import type { ContactInput } from "@/utils/draft";
 
 export const BERTH_LABELS: Record<string, string> = {
@@ -46,6 +46,7 @@ export function PassengerForm({
   max,
   ladiesSeats = [],
   fixedCount = false,
+  cls,
 }: {
   rows: PassengerRow[];
   onChange: (rows: PassengerRow[]) => void;
@@ -56,6 +57,8 @@ export function PassengerForm({
   max: number;
   ladiesSeats?: string[];
   fixedCount?: boolean;
+  /** Train class: only the berth or seat types it has are offered. */
+  cls?: TrainClass;
 }) {
   const { user } = useAuth();
   const [saved, setSaved] = useState<SavedPassenger[]>([]);
@@ -64,6 +67,7 @@ export function PassengerForm({
   }, [user]);
 
   const update = (i: number, patch: Partial<PassengerRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const preferences: readonly BerthPreference[] = cls ? berthPreferencesFor(cls) : BERTH_PREFERENCES;
   const err = (i: number, f: string) => errors[`${i}.${f}`];
 
   return (
@@ -111,9 +115,9 @@ export function PassengerForm({
             {mode === "train" && (
               <>
                 <div>
-                  <label htmlFor={`p${i}-berth`} className="label">Berth preference</label>
-                  <select id={`p${i}-berth`} className="input" value={r.berthPreference ?? "NO_PREF"} onChange={(e) => update(i, { berthPreference: e.target.value })}>
-                    {BERTH_PREFERENCES.map((b) => <option key={b} value={b}>{BERTH_LABELS[b]}</option>)}
+                  <label htmlFor={`p${i}-berth`} className="label">{preferences.includes("LOWER") ? "Berth preference" : "Seat preference"}</label>
+                  <select id={`p${i}-berth`} className="input" value={preferences.includes(r.berthPreference as BerthPreference) ? r.berthPreference : "NO_PREF"} onChange={(e) => update(i, { berthPreference: e.target.value })}>
+                    {preferences.map((b) => <option key={b} value={b}>{BERTH_LABELS[b]}</option>)}
                   </select>
                 </div>
                 <Input id={`p${i}-nat`} label="Nationality" value={r.nationality ?? "Indian"} onChange={(v) => update(i, { nationality: v })} error={err(i, "nationality")} />

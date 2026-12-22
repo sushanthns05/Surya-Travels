@@ -11,10 +11,9 @@ import { catalogChanged } from "../lib/catalogCache";
 import { cachedSettings, clearSettingsCache, getSettings } from "../lib/settings";
 import { getBusProvider, getTrainProvider } from "../providers/registry";
 import { isTatkalClass, mergeTatkalSettings, tatkalClosesAt, tatkalOpensAt, tatkalStatusOf, TRAIN_CLASSES, type Bus, type TatkalOverride, type TatkalSettings, type Train, type TrainClass } from "../shared";
-import { writeTrainInventory } from "../bookings/service";
 import { busInventoryId, busTimes, layoutOf, loadBus, readInventory } from "../buses/service";
 import { busTatkalInfo, busTatkalRulesFor } from "../buses/tatkal";
-import { inventoryFromSnap, loadTrain, runDepartureEpoch, sellableCapacity, takeBerth, tatkalRulesFor, trainInventoryId, scheduleId } from "../trains/service";
+import { inventoryFromSnap, loadTrain, runDepartureEpoch, sellableCapacity, takeBerth, tatkalRulesFor, trainInventoryId, scheduleId, writeTrainInventory } from "../trains/service";
 
 // ───────────── customers ─────────────
 
@@ -140,12 +139,12 @@ export async function setTatkalRunQuota(ctx: CallContext, input: { trainId: stri
       const freeGn = sellableCapacity(gn) - gn.booked;
       if (gn.rac || gn.wl) fail("failed-precondition", "General has RAC or waitlisted passengers; free berths go to them first.");
       if (freeGn < delta) fail("failed-precondition", `Only ${Math.max(0, freeGn)} General berths are free to move to Tatkal.`);
-      for (let i = 0; i < delta; i++) (tq.freeBerths ??= []).push(takeBerth(gn, input.classCode));
+      for (let i = 0; i < delta; i++) (tq.freeBerths ??= []).push(takeBerth(gn, input.classCode) ?? fail("failed-precondition", "Not enough free General berths to move."));
     } else if (delta < 0) {
       const freeTq = sellableCapacity(tq) - tq.booked;
       if (tq.wl) fail("failed-precondition", "Tatkal has waitlisted passengers; free berths go to them first.");
       if (freeTq < -delta) fail("failed-precondition", `Only ${Math.max(0, freeTq)} Tatkal berths are free to move to General.`);
-      for (let i = 0; i < -delta; i++) (gn.freeBerths ??= []).push(takeBerth(tq, input.classCode));
+      for (let i = 0; i < -delta; i++) (gn.freeBerths ??= []).push(takeBerth(tq, input.classCode) ?? fail("failed-precondition", "Not enough free Tatkal berths to move."));
     }
     gn.capacity -= delta;
     tq.capacity += delta;
@@ -227,7 +226,7 @@ export async function tatkalAnalytics(q: { from: string; to: string }) {
   const m = await tatkalMonitor(q);
   const inv = (await db().collection("trainInventory").where("quota", "==", "TQ").get()).docs.map((d) => d.data()).filter((v) => v.startDate >= q.from && v.startDate <= q.to);
   const trainQuota = inv.reduce((s, v) => s + (v.capacity ?? 0), 0);
-  const trainBooked = inv.reduce((s, v) => s + (v.booked ?? 0), 0);
+  const trainBooked = inv.reduce((s, v) => s + (v.booked ?? 0) + (v.handedOver ?? 0), 0);
   const created = m.bookings.length;
   const confirmed = m.bookings.filter((b) => b.status === "CONFIRMED");
   const seatsSold = confirmed.reduce((s, b) => s + b.passengers - b.waitlisted, 0);

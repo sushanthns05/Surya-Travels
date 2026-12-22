@@ -29,7 +29,14 @@ const key = () => `test-key-${Date.now()}-${keySeq++}`;
 function ctx(uid: string | null, role: AdminRole | null = null, extra: Partial<CallContext> = {}): CallContext {
   return { uid, email: uid ? `${uid}@example.com` : null, emailVerified: true, role, ip: "127.0.0.1", now: Date.now(), ...extra };
 }
-const call = <T = any>(ops: typeof publicOps, c: CallContext, op: string, data: unknown) => dispatch(ops, c, { op, data }) as Promise<T>;
+/** Bookings need a photo ID (tested in segments.integration.test.ts); the tests here add one unless they give their own. */
+const withId = (op: string, data: unknown) => {
+  const id = { idProof: { type: "PAN", last4: "234F" } };
+  if (op === "createBooking") return { ...id, ...(data as object) };
+  if (op === "createCounterBooking") return { ...(data as object), booking: { ...id, ...(data as { booking: object }).booking } };
+  return data;
+};
+const call = <T = any>(ops: typeof publicOps, c: CallContext, op: string, data: unknown) => dispatch(ops, c, { op, data: withId(op, data) }) as Promise<T>;
 const contact = { phone: "9876543210", email: "traveller@example.com" };
 
 async function expectCode(p: Promise<unknown>, code: string) {

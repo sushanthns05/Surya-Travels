@@ -4,15 +4,17 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";
 import { writeAudit, writeAuditAsync } from "../lib/audit";
-import { clearSettingsCache } from "../lib/settings";
+import { clearSettingsCache, getSettings } from "../lib/settings";
 import { todayIST, addDays, getCity, getStation, isTatkalClass, tatkalClosesAt, tatkalSplit, type Train, type TrainClass } from "../shared";
-import { runDepartureEpoch, scheduleId, tatkalRulesFor } from "../trains/service";
+import { plannedQuotas, runDepartureEpoch, scheduleId, tatkalRulesFor } from "../trains/service";
+import { confirmWaitingPassengers, syncBerthRecords } from "../trains/berthRecords";
 import { busInventoryId } from "../buses/service";
 import type {
   announcementSchema,
   busSchema,
   couponSchema,
   faqSchema,
+  operationsSettingsSchema,
   operatorSchema,
   routeSchema,
   scheduleSchema,
@@ -134,6 +136,7 @@ export async function upsertRoute(ctx: CallContext, input: z.infer<typeof routeS
 
 export async function updateSchedule(ctx: CallContext, input: z.infer<typeof scheduleSchema>) {
   const coll = input.mode === "train" ? "trains" : "buses";
+  await getSettings();
   const entity = await db().collection(coll).doc(input.entityId).get();
   if (!entity.exists) fail("not-found", `${input.mode === "train" ? "Train" : "Bus"} not found.`);
   const id = scheduleId(input.mode, input.entityId, input.date);
@@ -160,7 +163,7 @@ export async function updateSchedule(ctx: CallContext, input: z.infer<typeof sch
         fail("failed-precondition", `General capacity for ${cls} can be at most ${limit}; the rest of the class is the Tatkal quota. Change the Tatkal quota for this run in Admin → Tatkal instead.`);
       // This is the General quota's capacity; the Tatkal quota is set in Admin → Tatkal.
       const releaseAt = trainEntity ? tatkalClosesAt(runDepartureEpoch(trainEntity, input.date), tatkalRulesFor(trainEntity)) : null;
-      tx.set(r, { trainId: input.entityId, startDate: input.date, classCode: cls, quota: "GN", capacity, ...(cur ? {} : { booked: 0, rac: 0, wl: 0, nextBerthSeq: 0, berthLimit: capacity, releaseAt, tatkalReleased: false }), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      tx.set(r, { trainId: input.entityId, startDate: input.date, classCode: cls, quota: "GN", capacity, ...(cur ? {} : { booked: 0, rac: 0, wl: 0, nextBerthSeq: 0, berthLimit: capacity, releaseAt, tatkalReleased: false, ...(trainEntity ? { quotaHeld: plannedQuotas(trainEntity, cls as TrainClass, capacity) } : {}) }), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     });
     if (input.mode === "bus") {
       tx.set(db().collection("busInventory").doc(busInventoryId(input.entityId, input.date)), { busId: input.entityId, date: input.date, bookingOpen: input.bookingOpen && !input.cancelled }, { merge: true });
@@ -201,6 +204,27 @@ export async function updateSettingsDoc(ctx: CallContext, docId: "public" | "ope
   await auditedUpsert(ctx, "appSettings", docId, data, "settings");
   if (docId === "operations" || docId === "tatkal") clearSettingsCache();
   return { ok: true };
+}
+
+/**
+ * Saves the operational settings. Switching segment-wise booking on first brings the berth records in line with the
+ * bookings, and is refused while two passengers hold the same berth over the same stretch. Waiting passengers then
+ * get the newly usable berths before new customers do.
+ */
+export async function updateOperationsSettings(ctx: CallContext, data: z.infer<typeof operationsSettingsSchema>) {
+  const current = (await getSettings()).booking;
+  const booking = data.booking ?? current;
+  const turningOn = booking.segmentWise && !current.segmentWise;
+  if (turningOn) {
+    const { conflicts } = await syncBerthRecords({ apply: true, now: ctx.now });
+    if (conflicts.length) {
+      const c = conflicts[0]!;
+      fail("failed-precondition", `Segment-wise booking was not switched on: ${conflicts.length} berth(s) are held by two passengers at once (for example ${c.coach} berth ${c.berth} on the run of ${c.startDate}: ${c.references.join(", ")}). Move one of them in Passenger charts, then try again.`);
+    }
+  }
+  await updateSettingsDoc(ctx, "operations", { ...data, booking });
+  const waiting = turningOn ? await confirmWaitingPassengers(ctx.now) : null;
+  return { ok: true, ...(waiting ? { confirmedFromWaitlist: waiting.confirmed } : {}) };
 }
 
 export async function updateSupportTicket(ctx: CallContext, input: z.infer<typeof supportTicketUpdateSchema>) {

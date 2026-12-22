@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { clsx } from "clsx";
 import { ArrowRight } from "lucide-react";
-import { formatDuration, formatINR, getStation, runningDaysLabel, TRAIN_CLASS_NAMES, type ClassAvailability, type Quota, type TrainSearchResult } from "@shared";
+import { formatDuration, formatINR, getStation, isHeldQuota, QUOTA_NAMES, runningDaysLabel, TRAIN_CLASS_NAMES, type PublicHeldQuota, type ClassAvailability, type Quota, type TrainSearchResult } from "@shared";
 
 const opensLabel = (epoch: number) =>
   new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(epoch);
@@ -28,9 +28,13 @@ export function availabilityColor(status: ClassAvailability["status"]): string {
   return status === "AVAILABLE" ? "text-green-700" : status === "RAC" || status === "WAITLIST" ? "text-amber-700" : status === "NOT_OPEN_YET" ? "text-royal-700" : "text-red-700";
 }
 
-/** The availability a class shows for the chosen quota; null when the class has no Tatkal quota. */
+/** The availability a class shows for the chosen quota; null when the class doesn't have that quota. */
 export function quotaView(c: ClassAvailability, quota: Quota) {
   if (quota === "GN") return { status: c.status, count: c.count, farePaise: c.farePaise, opensAtEpoch: undefined as number | undefined };
+  if (isHeldQuota(quota)) {
+    const q = c.quotas?.[quota as PublicHeldQuota];
+    return q ? { status: q.status, count: q.count, farePaise: q.farePaise, opensAtEpoch: q.opensAtEpoch } : null;
+  }
   return c.tatkal ? { status: c.tatkal.status, count: c.tatkal.count, farePaise: c.tatkal.farePaise, opensAtEpoch: c.tatkal.opensAtEpoch } : null;
 }
 
@@ -49,7 +53,7 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
   const q = (cls?: string) => {
     const p = new URLSearchParams({ from: t.from, to: t.to, date: t.journeyDate });
     if (cls) p.set("class", cls);
-    if (quota === "TQ") p.set("quota", "TQ");
+    if (quota !== "GN") p.set("quota", quota);
     return `/trains/${t.trainId}?${p}`;
   };
   return (
@@ -87,7 +91,7 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
               return (
                 <div key={c.classCode} className="min-w-[8.5rem] shrink-0 rounded-lg border border-dashed border-line px-3 py-2 text-muted">
                   <span className="text-sm font-bold">{c.classCode}</span>
-                  <p className="mt-0.5 text-xs">No Tatkal quota</p>
+                  <p className="mt-0.5 text-xs">No {QUOTA_NAMES[quota]} quota</p>
                 </div>
               );
             return (
@@ -98,7 +102,7 @@ export function TrainCard({ t, preferredClass, quota = "GN" }: { t: TrainSearchR
                   "min-w-[8.5rem] shrink-0 rounded-lg border px-3 py-2 transition-colors hover:border-royal-600/50 hover:bg-royal-50/40",
                   preferredClass === c.classCode ? "border-royal-600 bg-royal-50/50" : "border-line",
                 )}
-                aria-label={`${TRAIN_CLASS_NAMES[c.classCode]}${quota === "TQ" ? " Tatkal" : ""}: ${availabilityText(v, quota)}, ${formatINR(v.farePaise)}`}
+                aria-label={`${TRAIN_CLASS_NAMES[c.classCode]}${quota !== "GN" ? ` ${QUOTA_NAMES[quota]}` : ""}: ${availabilityText(v, quota)}, ${formatINR(v.farePaise)}`}
               >
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-sm font-bold">{c.classCode}</span>

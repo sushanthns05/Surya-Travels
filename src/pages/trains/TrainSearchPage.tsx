@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { clsx } from "clsx";
 import { Train, TriangleAlert } from "lucide-react";
 import { SearchWidget } from "@/components/booking/SearchWidget";
+import { QuotaPicker } from "@/components/booking/QuotaPicker";
+import { quotaFromUrl } from "@/hooks/useQuotas";
 import { TrainCard } from "@/components/trains/TrainCard";
 import { Alert, EmptyState, Skeleton } from "@/components/common/ui";
 import { Chip, FilterGroup, FilterPanel, SortBar } from "@/components/common/FilterPanel";
@@ -11,11 +12,11 @@ import { useTatkalLive } from "@/services/tatkalLive";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicApi } from "@/services/api";
 import { emptyTrainFilters, filterTrains, TIME_BUCKETS, toggle, type TrainSort } from "@/utils/filters";
-import { formatDateIST, getStation, isValidDateString, TRAIN_CLASSES, type Quota, type TrainClass, type TrainSearchResult } from "@shared";
+import { formatDateIST, getStation, HELD_QUOTA_HELP, isHeldQuota, isValidDateString, QUOTA_NAMES, TRAIN_CLASSES, type TrainClass, type TrainSearchResult } from "@shared";
 
 export function TrainSearchPage() {
   const [params, setParams] = useSearchParams();
-  const quota: Quota = params.get("quota") === "TQ" ? "TQ" : "GN";
+  const quota = quotaFromUrl(params.get("quota"));
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
   const date = params.get("date") ?? "";
@@ -36,7 +37,7 @@ export function TrainSearchPage() {
     if (e === "booking:updated" || Date.now() - sinceLive.current < 3000) return;
     sinceLive.current = Date.now();
     void refresh();
-  }, quota === "TQ" && liveRuns.length > 0);
+  }, (quota === "TQ" || quota === "PT") && liveRuns.length > 0);
   const [filters, setFilters] = useState(() => ({ ...emptyTrainFilters(), classes: cls ? [cls] : [] }));
   const [sort, setSort] = useState<TrainSort>("departure");
   const results = useMemo(() => filterTrains(data?.results ?? [], filters, sort), [data, filters, sort]);
@@ -74,19 +75,13 @@ export function TrainSearchPage() {
               Only show confirmed availability
             </label>
           </FilterPanel>
-          <section aria-live="polite">
+          <section aria-live="polite" className="min-w-0">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-lg font-bold">{getStation(from)?.city} → {getStation(to)?.city}</h1>
                 <p className="text-sm text-muted">{formatDateIST(date)} · {loading ? "Searching…" : `${results.length} of ${data?.results.length ?? 0} trains`}</p>
               </div>
-              <div className="flex items-center gap-1 rounded-lg border border-line bg-white p-1" role="radiogroup" aria-label="Quota">
-                {(["GN", "TQ"] as const).map((qv) => (
-                  <button key={qv} role="radio" aria-checked={quota === qv} onClick={() => setParams((p) => { if (qv === "TQ") p.set("quota", "TQ"); else p.delete("quota"); return p; })} className={clsx("rounded-md px-3 py-1 text-sm font-semibold", quota === qv ? "bg-navy-900 text-white" : "text-muted hover:text-ink")}>
-                    {qv === "GN" ? "General" : "Tatkal"}
-                  </button>
-                ))}
-              </div>
+              <QuotaPicker value={quota} onChange={(qv) => setParams((p) => { if (qv === "GN") p.delete("quota"); else p.set("quota", qv); return p; })} />
               <SortBar value={sort} onChange={setSort} options={[{ value: "departure", label: "Departure time" }, { value: "arrival", label: "Arrival time" }, { value: "fare", label: "Lowest fare" }, { value: "duration", label: "Shortest duration" }]} />
             </div>
             {quota === "TQ" && (
@@ -94,6 +89,7 @@ export function TrainSearchPage() {
                 About a quarter of each class is kept for Tatkal. Tatkal opens the day before the train leaves its starting station (each class shows its opening time), and closes some hours before departure, when unsold Tatkal berths go to General. Fares include the Tatkal charge. Availability on this page updates live. Confirmed Tatkal tickets are not refundable.
               </Alert>
             )}
+            {isHeldQuota(quota) && <Alert kind="info" className="mb-4" title={`${QUOTA_NAMES[quota]} quota`}>{HELD_QUOTA_HELP[quota]} Only confirmed berths are sold in this quota; when it is full, choose General.</Alert>}
             {loading ? (
               <div className="space-y-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-48 w-full rounded-xl" />)}</div>
             ) : error ? (
@@ -109,7 +105,7 @@ export function TrainSearchPage() {
                       <Link
                         key={`${n.from}-${n.to}`}
                         className="block font-semibold text-royal-700 hover:underline"
-                        to={`/trains/search?${new URLSearchParams({ from: n.from, to: n.to, date, ...(cls ? { class: cls } : {}), ...(quota === "TQ" ? { quota } : {}) }).toString()}`}
+                        to={`/trains/search?${new URLSearchParams({ from: n.from, to: n.to, date, ...(cls ? { class: cls } : {}), ...(quota !== "GN" ? { quota } : {}) }).toString()}`}
                       >
                         {getStation(n.from)?.name} ({n.from}) → {getStation(n.to)?.name} ({n.to}) · {n.trains} train{n.trains === 1 ? "" : "s"}
                       </Link>

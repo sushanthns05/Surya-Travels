@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, Mail, Pencil, Search, XCircle } from "lucide-react";
 import { Alert, Badge, Button, EmptyState, Modal, PageHeader, SelectInput, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { adminApi, errorMessage } from "@/services/api";
-import { addDays, formatDateTimeIST, todayIST, TRAIN_CLASS_NAMES, type TrainClass } from "@shared";
+import { addDays, formatDateTimeIST, HELD_QUOTAS, heldTotal, ID_PROOF_LABELS, QUOTA_NAMES, stockOf, todayIST, TRAIN_CLASS_NAMES, type IdProofType, type Quota, type QuotaCounts, type TrainClass } from "@shared";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection, TableWrap } from "./adminCommon";
 import { BookingDetails } from "./AdminBookings";
 
-interface Allocation { status: "CNF" | "RAC" | "WL" | "CHILD_NO_BERTH"; label: string; bookingLabel?: string; coach?: string; berth?: number; berthType?: string; position?: number }
+interface Allocation { status: "CNF" | "RAC" | "WL" | "CHILD_NO_BERTH" | "CAN"; label: string; bookingLabel?: string; coach?: string; berth?: number; berthType?: string; position?: number }
 interface Berth { coach: string; berth: number; berthType: string }
 interface ChartRow {
   bookingId: string;
@@ -17,7 +17,7 @@ interface ChartRow {
   paymentStatus: string;
   chartPrepared: boolean;
   classCode: TrainClass;
-  quota: "GN" | "TQ";
+  quota: Quota;
   from: string;
   to: string;
   journeyDate: string;
@@ -27,18 +27,22 @@ interface ChartRow {
   age: number;
   gender: "M" | "F" | "O";
   allocation: Allocation | null;
+  /** Photo ID to check on board, on the row of the passenger it belongs to. */
+  idProof?: { type: IdProofType; last4: string } | null;
 }
-interface Inventory { classCode: TrainClass; quota: "GN" | "TQ"; capacity: number; booked: number; rac: number; wl: number; blocked: number; blockedReason: string | null; freeBerths: Berth[] }
+interface Inventory { classCode: TrainClass; quota: "GN" | "TQ"; capacity: number; booked: number; rac: number; wl: number; blocked: number; blockedReason: string | null; freeBerths: Berth[]; quotaHeld?: QuotaCounts; quotaSold?: QuotaCounts }
 interface Chart { train: { id: string; number: string; name: string }; startDate: string; inventory: Inventory[]; passengers: ChartRow[] }
 interface TrainInfo { id: string; number: string; name: string; classes: { classCode: TrainClass; capacity: number }[] }
 
 const GENDER: Record<string, string> = { M: "Male", F: "Female", O: "Other" };
 const coachNo = (c?: string) => Number(c?.replace(/\D/g, "") ?? 0);
 
+const idText = (r: ChartRow) => (r.idProof ? `${ID_PROOF_LABELS[r.idProof.type]} ending ${r.idProof.last4}` : "");
+
 function csvOf(rows: ChartRow[]) {
-  const head = ["Status", "Coach", "Berth", "Type", "Booked as", "Passenger", "Age", "Gender", "Class", "Quota", "From", "To", "Reference", "Booking status", "Phone", "Email"];
+  const head = ["Status", "Coach", "Berth", "Type", "Booked as", "Passenger", "Age", "Gender", "Class", "Quota", "From", "To", "Reference", "Booking status", "Phone", "Email", "Photo ID"];
   const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = rows.map((r) => [r.allocation?.label ?? "", r.allocation?.coach ?? "", r.allocation?.berth ?? "", r.allocation?.berthType ?? "", r.allocation?.bookingLabel ?? "", r.name, r.age, GENDER[r.gender] ?? r.gender, r.classCode, r.quota, r.from, r.to, r.reference, r.bookingStatus, r.contact.phone, r.contact.email].map(esc).join(","));
+  const lines = rows.map((r) => [r.allocation?.label ?? "", r.allocation?.coach ?? "", r.allocation?.berth ?? "", r.allocation?.berthType ?? "", r.allocation?.bookingLabel ?? "", r.name, r.age, GENDER[r.gender] ?? r.gender, r.classCode, r.quota, r.from, r.to, r.reference, r.bookingStatus, r.contact.phone, r.contact.email, idText(r)].map(esc).join(","));
   return [head.join(","), ...lines].join("\n");
 }
 
@@ -146,10 +150,10 @@ export function AdminTrainChart() {
                     {r.allocation?.status === "CNF" ? `${r.allocation.coach} / ${r.allocation.berth} ${r.allocation.berthType ?? ""}` : r.allocation?.label ?? "—"}
                   </td>
                   <td className="whitespace-nowrap text-xs text-muted">{r.allocation?.bookingLabel && r.allocation.bookingLabel !== r.allocation.label ? r.allocation.bookingLabel.replace(/^CNF \/ /, "CNF ") : "same"}</td>
-                  <td className="font-medium">{r.name}</td>
+                  <td className="font-medium">{r.name}{r.idProof && <div className="text-xs font-normal text-muted">{idText(r)}</div>}</td>
                   <td>{r.age}</td>
                   <td>{GENDER[r.gender] ?? r.gender}</td>
-                  <td className="whitespace-nowrap">{r.classCode}{r.quota === "TQ" && <Badge tone="amber" className="ml-1">Tatkal</Badge>}</td>
+                  <td className="whitespace-nowrap">{r.classCode}{r.quota !== "GN" && <Badge tone="amber" className="ml-1">{QUOTA_NAMES[r.quota]}</Badge>}</td>
                   <td className="whitespace-nowrap text-xs">{r.from} → {r.to}</td>
                   <td className="whitespace-nowrap text-xs">
                     <button className="font-mono font-semibold text-royal-700" onClick={() => setViewing(r.bookingId)}>{r.reference}</button>
@@ -162,7 +166,7 @@ export function AdminTrainChart() {
                   {canEdit && (
                     <td className="whitespace-nowrap text-right">
                       <Button size="sm" variant="outline" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(r)}>Edit</Button>
-                      <Button size="sm" variant="ghost" icon={<XCircle className="size-3.5" />} onClick={() => cancelBooking(r)}>Cancel</Button>
+                      <Button size="sm" variant="ghost" icon={<XCircle className="size-3.5" />} onClick={() => cancelBooking(r)}>Cancel ticket</Button>
                     </td>
                   )}
                 </tr>
@@ -220,8 +224,11 @@ export function AdminTrainChart() {
                     <b className="text-ink">{i.booked}</b>/{i.capacity} confirmed · <b className="text-ink">{i.rac}</b> RAC · <b className="text-ink">{i.wl}</b> WL
                   </p>
                   {i.blocked > 0 && <p className="mt-1 text-xs text-amber-800"><b>{i.blocked}</b> blocked{i.blockedReason ? ` · ${i.blockedReason}` : ""}</p>}
-                  {i.quota === "GN" && <p className="mt-1 text-xs text-muted">{Math.max(0, i.capacity - i.blocked - i.booked)} for sale online</p>}
-                  {i.freeBerths.length > 0 && <p className="mt-1 text-xs text-muted">{i.freeBerths.length} berth{i.freeBerths.length > 1 ? "s" : ""} freed by cancellations</p>}
+                  {i.quota === "GN" && <p className="mt-1 text-xs text-muted">{Math.max(0, i.capacity - i.blocked - i.booked - heldTotal(i.quotaHeld))} for sale online{i.quotaHeld ? " in General" : ""}</p>}
+                  {i.quota === "GN" && HELD_QUOTAS.some((q) => i.quotaHeld?.[q] || i.quotaSold?.[q]) && (
+                    <p className="mt-1 text-xs text-muted">{HELD_QUOTAS.filter((q) => i.quotaHeld?.[q] || i.quotaSold?.[q]).map((q) => `${QUOTA_NAMES[q]}: ${i.quotaSold?.[q] ?? 0} sold, ${i.quotaHeld?.[q] ?? 0} left`).join(" · ")}</p>
+                  )}
+                  {i.freeBerths.length > 0 && <p className="mt-1 text-xs text-muted">{i.freeBerths.length} free berth{i.freeBerths.length > 1 ? "s" : ""} among those already sold</p>}
                 </div>
               ))}
             </div>
@@ -242,7 +249,7 @@ export function AdminTrainChart() {
       {editing && chart && (
         <EditPassenger
           row={editing}
-          free={chart.inventory.find((i) => i.classCode === editing.classCode && i.quota === editing.quota)?.freeBerths ?? []}
+          free={chart.inventory.find((i) => i.classCode === editing.classCode && i.quota === stockOf(editing.quota))?.freeBerths ?? []}
           others={chart.passengers.filter((p) => p.classCode === editing.classCode && p.allocation?.status === "CNF" && !(p.bookingId === editing.bookingId && p.index === editing.index))}
           onClose={() => setEditing(null)}
           onSaved={async (text) => {
@@ -286,7 +293,7 @@ function EditPassenger({ row, free, others, onClose, onSaved }: { row: ChartRow;
     ...free.map((b) => ({ value: `${b.coach}|${b.berth}`, label: `${b.coach} / ${b.berth} ${b.berthType} · free` })),
     ...others
       .sort((a, b) => coachNo(a.allocation?.coach) - coachNo(b.allocation?.coach) || (a.allocation?.berth ?? 0) - (b.allocation?.berth ?? 0))
-      .map((o) => ({ value: `${o.allocation!.coach}|${o.allocation!.berth}`, label: `${o.allocation!.coach} / ${o.allocation!.berth} ${o.allocation!.berthType ?? ""} · swap with ${o.name}` })),
+      .map((o) => ({ value: `${o.allocation!.coach}|${o.allocation!.berth}`, label: `${o.allocation!.coach} / ${o.allocation!.berth} ${o.allocation!.berthType ?? ""} · held by ${o.name}, ${o.from} → ${o.to}` })),
   ];
 
   const save = async () => {
@@ -336,7 +343,10 @@ function EditPassenger({ row, free, others, onClose, onSaved }: { row: ChartRow;
           <SelectInput label="Gender" value={gender} onChange={(e) => setGender(e.target.value as ChartRow["gender"])} options={[{ value: "M", label: "Male" }, { value: "F", label: "Female" }, { value: "O", label: "Other" }]} />
         </div>
         {isCnf ? (
-          <SelectInput label="Berth" value={berth} onChange={(e) => setBerth(e.target.value)} options={berthOptions} />
+          <>
+            <SelectInput label="Berth" value={berth} onChange={(e) => setBerth(e.target.value)} options={berthOptions} />
+            <p className="text-xs text-muted">Choosing a berth held by someone travelling at the same time swaps the two passengers.</p>
+          </>
         ) : (
           <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-muted">RAC and waitlisted passengers move up automatically, in booking order, when berths are freed.</p>
         )}

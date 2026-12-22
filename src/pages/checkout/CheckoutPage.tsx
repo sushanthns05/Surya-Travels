@@ -4,6 +4,7 @@ import { ArrowRight, Bus, Clock, Tag, Train } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState } from "@/components/common/ui";
 import { PassengerForm, validatePassengers, type PassengerRow } from "@/components/booking/PassengerForm";
 import { FareSummary } from "@/components/booking/FareSummary";
+import { blankIdProof, idProofPayload, IdProofFields, validateIdProof } from "@/components/booking/IdProofFields";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useCountdown, formatCountdown } from "@/hooks/useCountdown";
 import { useAsync } from "@/hooks/useAsync";
@@ -12,7 +13,7 @@ import { doc, getDoc } from "@/services/store";
 import { db } from "@/services/store";
 import { useAuth } from "@/contexts/AuthContext";
 import { clearDraft, loadDraft, saveDraft, type BusDraft, type Draft, type TrainDraft } from "@/utils/draft";
-import { formatDateIST, formatDuration, getCity, getStation, TRAIN_CLASS_NAMES, type CancellationSlab, type FareBreakdown } from "@shared";
+import { BERTH_RULE_LABELS, berthRulesFor, formatDateIST, formatDuration, getCity, getStation, isHeldQuota, QUOTA_NAMES, quotaPassengerError, TRAIN_CLASS_NAMES, type BerthRule, type CancellationSlab, type FareBreakdown, type Quota } from "@shared";
 
 interface QuoteResponse {
   fare: FareBreakdown;
@@ -39,7 +40,7 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
   const [accepted, setAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const { data: config } = useAsync(() => publicApi<{ cancellation: Record<"train" | "bus", CancellationSlab[]>; paymentMode: string }>("getConfig"), []);
+  const { data: config } = useAsync(() => publicApi<{ cancellation: Record<"train" | "bus", CancellationSlab[]>; paymentMode: string; booking?: { requireIdProof: boolean }; quotas?: { code: Quota; maxPassengers: number }[] }>("getConfig"), []);
 
   const holdLeft = useCountdown(draft?.mode === "bus" ? draft.holdExpiresAt : null);
   const holdExpired = draft?.mode === "bus" && holdLeft === 0;
@@ -120,14 +121,29 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
     }
   };
 
+  const idRequired = config?.booking?.requireIdProof ?? true;
+  const idProof = draft.idProof ?? blankIdProof();
+  const lead = draft.passengers.find((p) => Number(p.age) >= 12);
+  const quota: Quota = draft.quota ?? "GN";
+  const noRefund = draft.mode === "train" && (quota === "TQ" || quota === "PT");
+  const maxPassengers = config?.quotas?.find((q) => q.code === quota)?.maxPassengers ?? 6;
+  // These quotas sell confirmed berths only, so "book anyway" doesn't apply.
+  const rules = draft.mode === "train" ? berthRulesFor(draft.classCode).filter((r) => r !== "NONE" || !isHeldQuota(quota)) : [];
+  const berthRule: BerthRule = draft.mode === "train" && draft.berthRule && rules.includes(draft.berthRule) ? draft.berthRule : (rules[0] ?? "NONE");
+
   const submit = async () => {
     setSubmitError(null);
-    const errs = validatePassengers(draft.passengers as PassengerRow[], draft.contact, { ladiesSeats: draft.mode === "bus" ? draft.seats.filter((s) => s.ladies).map((s) => s.id) : [] });
+    const paxErrs = validatePassengers(draft.passengers as PassengerRow[], draft.contact, { ladiesSeats: draft.mode === "bus" ? draft.seats.filter((s) => s.ladies).map((s) => s.id) : [] });
+    const errs = { ...paxErrs, ...validateIdProof(idProof, idRequired) };
     setErrors(errs);
     if (Object.keys(errs).length) {
-      document.querySelector<HTMLElement>("[aria-invalid='true']")?.focus();
+      // The error marks appear with the next render.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>("[aria-invalid='true']")?.focus());
       return;
     }
+    const wrong = quotaPassengerError(quota, draft.passengers.map((p) => ({ age: Number(p.age), gender: p.gender })), maxPassengers);
+    if (wrong) return setSubmitError(wrong);
+    if (quota === "PT" && !quote) return setSubmitError("Wait for the current fare to load, then try again.");
     if (!accepted) {
       setSubmitError("Please accept the terms and cancellation policy to continue.");
       return;
@@ -136,13 +152,15 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
     try {
       const payload =
         draft.mode === "train"
-          ? { mode: "train", trainId: draft.trainId, date: draft.date, from: draft.from, to: draft.to, classCode: draft.classCode, quota: draft.quota ?? "GN", passengers: draft.passengers.map((p) => ({ ...p, age: Number(p.age) })), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey }
-          : { mode: "bus", holdId: draft.holdId, quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id, passengers: draft.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender, seatId: p.seatId })), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey };
+          ? { mode: "train", trainId: draft.trainId, date: draft.date, from: draft.from, to: draft.to, classCode: draft.classCode, quota: draft.quota ?? "GN", passengers: draft.passengers.map((p) => ({ ...p, age: Number(p.age) })), berthRule, ...(quote ? { quotedTotalPaise: quote.totalPaise } : {}), idProof: idProofPayload(idProof), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey }
+          : { mode: "bus", holdId: draft.holdId, quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id, passengers: draft.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender, seatId: p.seatId })), idProof: idProofPayload(idProof), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey };
       const res = await customerApi<{ bookingId: string }>("createBooking", payload);
       clearDraft(draft.mode);
       navigate(`/payment/${res.bookingId}`, { replace: true });
     } catch (e) {
       setSubmitError(errorMessage(e));
+      // A Premium Tatkal fare may have gone up since it was shown: load the new one.
+      if (quota === "PT") void runQuote(coupon).catch(() => undefined);
       if (e instanceof ApiError && Object.keys(e.fields).length) setErrors(e.fields);
     } finally {
       setSubmitting(false);
@@ -176,7 +194,7 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
           <section className="card p-5">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="font-semibold">Passengers</h2>
-              {draft.mode === "train" && <Link to={`/trains/${draft.trainId}?from=${draft.from}&to=${draft.to}&date=${draft.date}&class=${draft.classCode}${draft.quota === "TQ" ? "&quota=TQ" : ""}`} className="text-sm font-semibold text-royal-700 hover:underline">Change class</Link>}
+              {draft.mode === "train" && <Link to={`/trains/${draft.trainId}?from=${draft.from}&to=${draft.to}&date=${draft.date}&class=${draft.classCode}${quota !== "GN" ? `&quota=${quota}` : ""}`} className="text-sm font-semibold text-royal-700 hover:underline">Change class</Link>}
             </div>
             <PassengerForm
               rows={draft.passengers as PassengerRow[]}
@@ -185,22 +203,41 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
               onContactChange={(c) => update({ contact: c })}
               errors={errors}
               mode={draft.mode}
-              max={6}
+              max={maxPassengers}
               fixedCount={draft.mode === "bus"}
+              cls={draft.mode === "train" ? draft.classCode : undefined}
               ladiesSeats={draft.mode === "bus" ? draft.seats.filter((s) => s.ladies).map((s) => s.id) : []}
             />
+            <div className="mt-4">
+              <IdProofFields value={idProof} onChange={(v) => update({ idProof: v })} errors={errors} required={idRequired} holder={lead?.name?.trim() || "one passenger aged 12 or over"} />
+            </div>
           </section>
+          {draft.mode === "train" && (
+            <section className="card p-5">
+              <h2 className="font-semibold">Booking condition</h2>
+              <p className="mt-1 text-sm text-muted">We try to meet every preference and keep you in one coach. If you must have something, choose it here: when it can't be met, nothing is booked and you pay nothing.</p>
+              <div className="mt-3 grid gap-2" role="radiogroup" aria-label="Booking condition">
+                {rules.map((r) => (
+                  <label key={r} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-line px-3 py-2 text-sm has-[:checked]:border-royal-600 has-[:checked]:bg-royal-50/50">
+                    <input type="radio" name="berth-rule" className="size-4 accent-royal-600" checked={berthRule === r} onChange={() => update({ berthRule: r } as Partial<TrainDraft>)} />
+                    {BERTH_RULE_LABELS[r]}
+                  </label>
+                ))}
+              </div>
+            </section>
+          )}
           <section className="card p-5">
             <h2 className="font-semibold">Cancellation policy</h2>
-            <p className="mt-1 text-sm text-muted">Refunds are calculated on the base fare (after discounts). Convenience fee and GST are non-refundable.{draft.mode === "train" ? " A per-passenger class charge also applies." : ""}</p>
-            <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+            {!noRefund && <p className="mt-1 text-sm text-muted">Refunds are calculated on the base fare (after discounts). Convenience fee and GST are non-refundable.{draft.mode === "train" ? " A per-passenger class charge also applies." : ""}</p>}
+            {noRefund && <Alert kind="warning" className="mt-3">Confirmed {QUOTA_NAMES[quota]} tickets are not refundable.</Alert>}
+            {!noRefund && <ul className="mt-3 grid gap-2 sm:grid-cols-2">
               {[...slabs].sort((a, b) => b.hoursBefore - a.hoursBefore).map((s, i, arr) => (
                 <li key={s.hoursBefore} className="rounded-lg bg-canvas px-3 py-2 text-sm">
                   <span className="font-medium">{s.hoursBefore === 0 ? `Less than ${arr[i - 1]?.hoursBefore ?? 0}h` : i === 0 ? `${s.hoursBefore}h or more` : `${s.hoursBefore}–${arr[i - 1].hoursBefore}h`} before departure</span>
                   <span className="float-right font-semibold">{s.refundPercent}% refund</span>
                 </li>
               ))}
-            </ul>
+            </ul>}
           </section>
         </div>
         <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
@@ -245,7 +282,7 @@ function JourneySummary({ draft }: { draft: Draft }) {
         <div className="mt-3 grid gap-1 text-sm">
           <p className="font-semibold">{draft.trainNumber} · {draft.trainName}</p>
           <p>{getStation(draft.from)?.name} ({draft.from}) <b>{draft.departure}</b> → {getStation(draft.to)?.name} ({draft.to}) <b>{draft.arrival}</b></p>
-          <p className="text-muted">{formatDateIST(draft.date)} · {formatDuration(draft.durationMin)} · {draft.classCode} ({TRAIN_CLASS_NAMES[draft.classCode]}) · {draft.quota === "TQ" ? "Tatkal quota" : "General quota"} · {draft.availabilityLabel}</p>
+          <p className="text-muted">{formatDateIST(draft.date)} · {formatDuration(draft.durationMin)} · {draft.classCode} ({TRAIN_CLASS_NAMES[draft.classCode]}) · {QUOTA_NAMES[draft.quota ?? "GN"]} quota · {draft.availabilityLabel}</p>
         </div>
       ) : (
         <div className="mt-3 grid gap-1 text-sm">

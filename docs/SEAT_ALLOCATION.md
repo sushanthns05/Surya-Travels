@@ -1,27 +1,85 @@
 # Seat and berth allocation
 
-## Trains (`functions/src/trains/service.ts`, `bookings/service.ts`)
+## Trains (`functions/src/trains/berths.ts`, `trains/service.ts`, `bookings/service.ts`)
 
 Each run of a class has two inventory documents:
 
 - `trainInventory/{trainId}_{startDate}_{class}` (General)
 - `trainInventory/{trainId}_{startDate}_{class}_TQ` (Tatkal)
 
-Each holds `capacity`, `booked`, `rac`, `wl`, `nextBerthSeq`, `freeBerths`, `berthLimit`, `blocked`,
+Each holds `capacity`, `booked`, `rac`, `wl`, `nextBerthSeq`, `freeBerths`, `sold`, `berthLimit`, `blocked`,
 `releaseAt`, `tatkalReleased` and the RAC/WL queue counters.
 
 - Berths are numbered across the class (coach S1 berths 1–72, S2 1–72, …). General takes sequence numbers
   `0 … general-1` and Tatkal `general … capacity-1`, so the two never overlap.
-- `takeBerth` first reuses a freed berth (`freeBerths`, from cancellations), then the next sequence number. It
-  refuses to go past `berthLimit`.
+- Berths nobody holds are the ones in `freeBerths` plus the numbers after `nextBerthSeq` up to `berthLimit`.
+  `booked` counts berths at least one passenger holds.
+- `pickBerths` chooses among the free berths: everyone in one coach when a coach has room, each passenger's berth
+  preference where possible, then berths close together.
+- "Book only if" (`berthRule`): everyone confirmed, everyone in the same coach, or at least one lower berth. When it
+  can't be met the booking is refused and nothing changes.
 - A booking runs `createBooking` → one Firestore transaction that reads the inventory, allocates a berth per
   passenger (or RAC/WL places), writes the inventory and the booking, and stores the idempotency key. Two
   requests for the last berth cannot both succeed: the second transaction sees the first one's write and gets
   RAC/WL or is refused.
-- A group is given berths together in sequence where they are free, so the berths are consecutive in the same coach.
 - Cancellation or expiry frees the berth and promotes the queue: RAC1 takes the berth, WL1 takes RAC, and so on,
   with an email to each passenger who moved.
 - Tatkal close (`releaseTatkalRun`) moves unsold Tatkal berths into General's `freeBerths` and promotes General's queue.
+  A Tatkal berth cancelled after that goes to waiting Tatkal passengers first, then to General.
+
+### Segment-wise berths (Admin → Settings → Booking rules, off by default)
+
+`sold` lists each confirmed passenger's berth (`s`) with the stations they travel between (`f`, `t`). It is kept
+whether or not the switch is on.
+
+- Switch off: a held berth is taken for the whole route.
+- Switch on: a berth can be sold again on any stretch where nobody holds it. Getting off where the next passenger
+  boards is fine. Availability is shown for the journey searched.
+- A held berth without a record in `sold` always counts as taken for the whole route, so it can't be sold twice.
+- A freed stretch goes to the first passenger in the queue whose whole journey fits it.
+- RAC and waiting-list places are counted for the whole route, as before.
+- Once Tatkal has closed and nobody is waiting for it, General also looks after the sold Tatkal berths
+  (`handedOver` counts them), so their free stretches can be sold.
+
+`trains/berthRecords.ts` rebuilds `sold` from the bookings. **Check berth records** in Settings is a trial run that
+changes nothing. Switching the feature on applies it first, and is refused while two passengers hold one berth over
+the same stretch. Waiting passengers are then confirmed where they fit. With the switch on, the server repeats the
+check each time it starts.
+
+**Do not deploy a version from before this feature while the switch is on.** The old code doesn't know about shared
+berths and could sell one twice. Switch it off first, and note that berths already shared stay shared until those
+journeys are over.
+
+### Other quotas (Admin → Quotas, all off by default)
+
+Rules: `shared/quotas.ts`; inventory: `trains/service.ts`; settings: `trains/quotas.ts`.
+
+| Quota | Who | Booked by |
+| --- | --- | --- |
+| `PT` Premium Tatkal | Anyone; opens and closes with Tatkal; no refund once confirmed | Customer |
+| `LD` Ladies | Women, and children under 12 with them | Customer |
+| `SS` Senior Citizen | Everyone 60 or over; lower berths first; not in seated classes | Customer |
+| `HP` Disability | Passenger with a certificate (entered first) and one companion | Customer |
+| `DP` Duty Pass, `EQ` Emergency | Approved by Surya Travels; normal fare | Admin, in Counter booking |
+
+- Only Tatkal has its own inventory. These quotas are berths kept back inside General: `quotaHeld` counts what each
+  one has left and `quotaSold` the passengers booked through it. General sells capacity − blocked − held. Together
+  they never keep more than half of a class.
+- They sell confirmed berths only. When one is full the customer books General, so there is no extra waiting list.
+- While Senior Citizen berths are unsold, that many lower berths are left out of what other passengers can be given.
+- A cancelled or unpaid booking gives its berth back to its quota. When Tatkal closes for the run, everything left
+  goes to General, RAC and waitlisted passengers first.
+- Saving the settings also updates upcoming runs that have bookings. A quota only takes free berths, and none while
+  passengers are waiting; berths it no longer needs go to waiting passengers first.
+- Premium Tatkal fare = normal fare + a percentage that rises evenly from the start value to the maximum as its
+  berths sell. The website sends the total the customer saw (`quotedTotalPaise`); if the fare is now higher, nothing
+  is booked and the new fare is shown.
+
+### Cancelling some passengers
+
+`cancelBooking` with `passengers` (positions from 0) cancels part of a confirmed train ticket. Those passengers
+stay on the booking with status `CAN`, their berths go to the queue, and their refund is worked out from their own
+share of the fare and their own status. Someone aged 12 or over must stay on the ticket.
 
 ## Buses (`functions/src/buses/service.ts`, `buses/tatkal.ts`)
 

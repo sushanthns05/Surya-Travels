@@ -1,5 +1,5 @@
 import { FieldValue, type Transaction, type DocumentReference } from "firebase-admin/firestore";
-import { deliverCancellation } from "../notifications/messages";
+import { deliverCancellation, deliverPartialCancellation } from "../notifications/messages";
 import { logger } from "firebase-functions";
 import { db } from "../lib/firebase";
 import { fail, AppError } from "../lib/errors";
@@ -8,14 +8,18 @@ import { newPnr } from "./pnr";
 import { getSettings } from "../lib/settings";
 import { getRetimeFrom } from "../lib/timetable";
 import { recordBookingActivity } from "../stats/activity";
-import { CHART_LEAD_MS, notifyMovements, promoteQueue, queueFields, readQueue, writeQueue, type Movement } from "../trains/waitlist";
+import { CHART_LEAD_MS, isQueued, notifyMovements, promoteQueue, queueFields, readQueue, writeQueue, type Movement, type QueueBooking } from "../trains/waitlist";
 import type { CallContext } from "../lib/context";
 import { writeAudit } from "../lib/audit";
 import {
   addDays,
   CHILD_FREE_AGE,
   chargeablePassengers,
+  passengerShares,
+  type BerthRule,
+  type IdProof,
   computeRefund,
+  computeTrainRefund,
   computeTotals,
   evaluateCoupon,
   getCity,
@@ -23,6 +27,13 @@ import {
   isTatkalClass,
   runsOn,
   QUOTA_NAMES,
+  HELD_QUOTA_NAMES,
+  isHeldQuota,
+  isStaffQuota,
+  premiumChargePaise,
+  quotaOffered,
+  quotaPassengerError,
+  stockOf,
   tatkalChargePaise,
   type SmartFareRules,
   tatkalOpensAt,
@@ -47,7 +58,9 @@ import {
   busPointEpoch,
 } from "../shared";
 import {
-  allocatePassengers,
+  allocateInQuota,
+  premiumPctOf,
+  releaseInQuota,
   inventoryFromSnap,
   journeyTimes,
   smartTrainFare,
@@ -59,9 +72,10 @@ import {
   scheduleId,
   segment,
   trainInventoryId,
+  writeTrainInventory,
   type PassengerAllocation,
-  type TrainInventoryState,
 } from "../trains/service";
+import { berthSeq, handOverToGeneral, holdsBerth, type Leg } from "../trains/berths";
 import { busInventoryId, busJourney, isActiveHold, layoutOf, loadBus, readInventory, seatPricePaise } from "../buses/service";
 import { busTatkalRulesFor } from "../buses/tatkal";
 import { createNotification, sendBookingConfirmation } from "../notifications/service";
@@ -69,6 +83,17 @@ import { getBusProvider, getTrainProvider } from "../providers/registry";
 import { bookingChanged } from "../realtime/tatkal";
 
 const MIN_LEAD_ADULT_AGE = 12;
+
+export interface PartialCancellation {
+  at: number;
+  /** Positions of the passengers cancelled. */
+  passengers: number[];
+  reason: string;
+  byUid: string | null;
+  byRole: string | null;
+  refundPaise: number;
+  refundId: string | null;
+}
 
 export interface BookingDoc {
   reference: string;
@@ -84,6 +109,12 @@ export interface BookingDoc {
   /** When the chart is prepared for a queued booking (epoch ms). */
   chartAt?: number | null;
   chartPrepared?: boolean;
+  /** "Book only if…" chosen by the customer (train). */
+  berthRule?: BerthRule;
+  /** Photo ID to be checked on board: type and last 4 characters only, with the position of the passenger it belongs to. */
+  idProof?: (IdProof & { passenger: number }) | null;
+  /** Passengers cancelled while the others still travel, one entry per request. */
+  partialCancellations?: PartialCancellation[];
   provider: string;
   journey: Record<string, unknown> & { departureEpoch: number; arrivalEpoch: number; journeyDate: string };
   passengers: (Record<string, unknown> & { name: string; age: number; gender: string; allocation?: PassengerAllocation; seatId?: string })[];
@@ -138,6 +169,8 @@ interface TrainPricing {
   tatkalChargePaise: number;
   smartFarePct: number;
   chargeable: number;
+  /** Premium Tatkal: percent added to the fare. */
+  premiumPct: number;
   label: string;
 }
 
@@ -149,17 +182,18 @@ function priceTrain(
   train: Awaited<ReturnType<typeof loadTrain>>,
   input: Pick<TrainBookingInput, "classCode" | "from" | "to"> & { quota?: Quota; passengers: { age: number }[] },
   smart: { departureEpoch: number; now: number; rules: SmartFareRules } | null,
+  premiumPct = 0,
 ): TrainPricing {
   const sf = smart
     ? smartTrainFare(train, input.classCode, input.from, input.to, smart.departureEpoch, smart.now, smart.rules)
     : { farePaise: trainSegmentFarePaise(train, input.classCode, input.from, input.to), pct: 0, reasons: [] as string[] };
   const fare = sf.farePaise;
-  const tatkal = input.quota === "TQ" ? tatkalChargePaise(input.classCode, fare, tatkalRulesFor(train)) : 0;
+  const tatkal = input.quota === "TQ" ? tatkalChargePaise(input.classCode, fare, tatkalRulesFor(train)) : input.quota === "PT" ? premiumChargePaise(fare, premiumPct) : 0;
   const per = fare + tatkal;
   const chargeable = chargeablePassengers(input.passengers.map((p) => p.age));
-  const parts = [sf.pct ? `Smart Fare +${sf.pct}%` : null, tatkal ? `Tatkal ${formatINR(tatkal)}` : null].filter(Boolean);
+  const parts = [sf.pct ? `Smart Fare +${sf.pct}%` : null, input.quota === "PT" ? `Premium Tatkal +${premiumPct}%` : tatkal ? `Tatkal ${formatINR(tatkal)}` : null].filter(Boolean);
   const label = `Base fare${parts.length ? ` incl. ${parts.join(" and ")}` : ""} (${chargeable} × ${formatINR(per)})`;
-  return { basePaise: per * chargeable, perPassengerPaise: per, tatkalChargePaise: tatkal, smartFarePct: sf.pct, chargeable, label };
+  return { basePaise: per * chargeable, perPassengerPaise: per, tatkalChargePaise: tatkal, smartFarePct: sf.pct, chargeable, premiumPct, label };
 }
 
 /** Server-side Tatkal rules: eligible class, passenger limit, opening and closing time (IST). */
@@ -172,6 +206,21 @@ function assertTatkal(train: Train, cls: TrainClass, passengers: number, startDa
   const closes = tatkalClosesAt(runDepartureEpoch(train, startDate), rules);
   if (now >= closes) fail("failed-precondition", "Tatkal booking has closed for this train. Unsold Tatkal berths are now in the General quota.");
   return rules;
+}
+
+/**
+ * Whether a quota other than General and Tatkal can be booked now by this customer. Duty Pass and Emergency are
+ * issued by admins only. All of them close with Tatkal, when their unsold berths go to General.
+ */
+async function assertHeldQuota(train: Train, cls: TrainClass, quota: Quota, startDate: string, now: number, counter: boolean): Promise<void> {
+  if (!isHeldQuota(quota)) return;
+  const name = HELD_QUOTA_NAMES[quota];
+  if (isStaffQuota(quota) && !counter) fail("permission-denied", `${name} tickets are issued by Surya Travels staff only.`);
+  const rules = tatkalRulesFor(train);
+  if (!quotaOffered((await getSettings()).quotas, quota, cls) || (quota === "PT" && !isTatkalClass(cls, rules))) fail("invalid-argument", `The ${name} quota is not available in ${cls} on this train.`);
+  const opens = quota === "PT" ? tatkalOpensAt(startDate, cls, rules) : 0;
+  if (now < opens) fail("failed-precondition", `Premium Tatkal booking for ${cls} opens on ${formatDateIST(todayIST(opens))} at ${AC_CLASSES.includes(cls) ? rules.acOpenTime : rules.nonAcOpenTime} IST.`);
+  if (now >= tatkalClosesAt(runDepartureEpoch(train, startDate), rules)) fail("failed-precondition", `${name} booking has closed for this train. Its unsold berths are now in the General quota.`);
 }
 
 export interface QuoteInput {
@@ -203,8 +252,16 @@ export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { 
     const seg = segment(train, input.from!, input.to!);
     if (!seg) return fail("invalid-argument", "Invalid journey for this train.");
     if (input.quota === "TQ" && !isTatkalClass(input.classCode!, tatkalRulesFor(train))) fail("invalid-argument", `Tatkal quota is not available in ${input.classCode}.`);
-    const smart = input.date ? { departureEpoch: journeyTimes(train, seg.a, seg.b, input.date).departureEpoch, now: ctx.now, rules: smartRules } : null;
-    const p = priceTrain(train, { classCode: input.classCode!, quota: input.quota, from: input.from!, to: input.to!, passengers: input.passengers ?? [] }, smart);
+    const quota: Quota = input.quota ?? "GN";
+    const times = input.date ? journeyTimes(train, seg.a, seg.b, input.date) : null;
+    const smart = times ? { departureEpoch: times.departureEpoch, now: ctx.now, rules: smartRules } : null;
+    let premium = 0;
+    if (isHeldQuota(quota)) {
+      if (!times) return fail("invalid-argument", "Choose the journey date to see the fare in this quota.");
+      await assertHeldQuota(train, input.classCode!, quota, times.startDate, ctx.now, !!opts.counter);
+      if (quota === "PT") premium = premiumPctOf(inventoryFromSnap(await db().collection("trainInventory").doc(trainInventoryId(train.id, times.startDate, input.classCode!)).get(), train, times.startDate, input.classCode!, true, "GN", ctx.now));
+    }
+    const p = priceTrain(train, { classCode: input.classCode!, quota: input.quota, from: input.from!, to: input.to!, passengers: input.passengers ?? [] }, smart, premium);
     basePaise = p.basePaise;
     label = p.label;
   } else {
@@ -247,7 +304,7 @@ export async function createBooking(
   const { fees, tatkal: tatkalRules } = await getSettings();
   const paymentMode = process.env.PAYMENT_MODE === "razorpay" ? "razorpay" : "upi";
   // Tatkal bookings must be paid within the (shorter) Tatkal hold, after which the berths or seats are released.
-  const payMinutes = input.quota === "TQ" ? (input.mode === "train" ? tatkalRules.train.holdMinutes : tatkalRules.bus.holdMinutes) : fees.paymentWindowMinutes;
+  const payMinutes = input.quota === "TQ" || input.quota === "PT" ? (input.mode === "train" ? tatkalRules.train.holdMinutes : tatkalRules.bus.holdMinutes) : fees.paymentWindowMinutes;
 
   if (!input.passengers.some((p) => p.age >= MIN_LEAD_ADULT_AGE))
     fail("invalid-argument", `At least one passenger must be ${MIN_LEAD_ADULT_AGE} years or older.`);
@@ -382,6 +439,19 @@ type BuiltBooking = Omit<
   "reference" | "uid" | "mode" | "status" | "paymentStatus" | "contact" | "paymentMode" | "expiresAt" | "idempotencyKey"
 >;
 
+/**
+ * The photo ID kept with a booking: that of the first passenger old enough to lead it. Required unless an admin
+ * has switched it off (Admin → Settings).
+ */
+async function idProofOf(input: { idProof?: IdProof | null; passengers: { age: number }[] }): Promise<BookingDoc["idProof"]> {
+  if (!input.idProof) {
+    if ((await getSettings()).booking.requireIdProof)
+      fail("invalid-argument", "Add a photo ID for one passenger: choose the type and enter its last 4 characters.", { fields: { "idProof.last4": "Enter the last 4 characters of the photo ID" } });
+    return null;
+  }
+  return { type: input.idProof.type, last4: input.idProof.last4, passenger: Math.max(0, input.passengers.findIndex((p) => p.age >= MIN_LEAD_ADULT_AGE)) };
+}
+
 /** counter: sold by Surya staff (no convenience fee); useBlocked: confirm from berths held back for the counter. */
 async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: TrainBookingInput, opts: { counter?: boolean; useBlocked?: boolean } = {}): Promise<BuiltBooking> {
   const { fees, smartFare: smartRules } = await getSettings();
@@ -406,6 +476,11 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     fail("failed-precondition", `Bookings open ${fees.bookingWindowDays} days in advance.`);
 
   const quota: Quota = input.quota ?? "GN";
+  await assertHeldQuota(train, input.classCode, quota, times.startDate, ctx.now, !!opts.counter);
+  if (isHeldQuota(quota)) {
+    const wrong = quotaPassengerError(quota, input.passengers, (await getSettings()).quotas.quotas[quota].maxPassengers);
+    if (wrong) fail("invalid-argument", wrong);
+  }
   if (quota === "TQ") assertTatkal(train, input.classCode, input.passengers.length, times.startDate, ctx.now);
   const invRef = db().collection("trainInventory").doc(trainInventoryId(train.id, times.startDate, input.classCode, quota));
   const schedRef = db().collection("schedules").doc(scheduleId("train", train.id, times.startDate));
@@ -417,7 +492,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
   const inv = inventoryFromSnap(invSnap, train, times.startDate, input.classCode, open, quota, ctx.now);
   if (!inv.bookingOpen) fail("failed-precondition", "Bookings are closed for this train on the selected date.");
 
-  const pricing = priceTrain(train, input, { departureEpoch: times.departureEpoch, now: ctx.now, rules: smartRules });
+  const pricing = priceTrain(train, input, { departureEpoch: times.departureEpoch, now: ctx.now, rules: smartRules }, quota === "PT" ? premiumPctOf(inv) : 0);
   let discount = 0;
   if (coupon) {
     const ev = evaluateCoupon(coupon.coupon, { mode: "train", basePaise: pricing.basePaise, now: ctx.now, userRedemptions: coupon.userCount });
@@ -428,7 +503,25 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     const need = input.passengers.filter((p) => p.age >= CHILD_FREE_AGE).length;
     inv.blocked = Math.max(0, (inv.blocked ?? 0) - Math.min(inv.blocked ?? 0, need));
   }
-  const allocations = allocatePassengers(inv, input.classCode, input.passengers.map((p) => p.age), CHILD_FREE_AGE);
+  const berthRule: BerthRule = input.berthRule ?? "NONE";
+  const idProof = await idProofOf(input);
+  const fare = computeTotals(
+    pricing.basePaise,
+    opts.counter ? { ...fees, convenienceFeeFlatRupees: 0, convenienceFeePercent: 0 } : fees,
+    discount,
+    coupon && discount > 0 ? coupon.coupon!.code : null,
+    pricing.label,
+  );
+  // Premium Tatkal fares move as berths sell: never charge more than the customer has seen.
+  if (quota === "PT") {
+    if (input.quotedTotalPaise === undefined) fail("invalid-argument", "Check the current Premium Tatkal fare before booking.");
+    if (fare.totalPaise > input.quotedTotalPaise!) fail("aborted", `The Premium Tatkal fare has gone up to ${formatINR(fare.totalPaise)}. Nothing was booked. Check the new fare and continue if you still want it.`);
+  }
+  const allocations = allocateInQuota(inv, input.classCode, quota, input.passengers.map((p) => p.age), CHILD_FREE_AGE, {
+    leg: { from: input.from, to: input.to },
+    prefs: input.passengers.map((p) => p.berthPreference),
+    rule: berthRule,
+  });
   if (times.departureEpoch - ctx.now <= CHART_LEAD_MS && allocations.some((a) => a.status === "WL"))
     fail("resource-exhausted", "The chart for this train has been prepared, so waitlisted tickets can no longer be booked.");
 
@@ -460,48 +553,19 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
       quota,
       quotaName: QUOTA_NAMES[quota],
       tatkalChargePaise: pricing.tatkalChargePaise,
+      ...(quota === "PT" ? { premiumPct: pricing.premiumPct } : {}),
       distanceKm: seg.b.distanceKm - seg.a.distanceKm,
     },
     passengers: input.passengers.map((p, i) => ({ ...p, seatId: undefined, allocation: allocations[i] })),
-    fare: computeTotals(
-      pricing.basePaise,
-      opts.counter ? { ...fees, convenienceFeeFlatRupees: 0, convenienceFeePercent: 0 } : fees,
-      discount,
-      coupon && discount > 0 ? coupon.coupon!.code : null,
-      pricing.label,
-    ),
+    fare,
     couponCode: coupon ? coupon.coupon!.code : null,
     couponReserved: !!coupon,
     holdId: null,
     inventoryReserved: true,
+    berthRule,
+    idProof,
     ...queueFields(invRef.id, allocations, times.departureEpoch),
   };
-}
-
-export function writeTrainInventory(tx: Transaction, ref: DocumentReference, trainId: string, startDate: string, cls: TrainClass, inv: TrainInventoryState, quota: Quota = "GN") {
-  tx.set(
-    ref,
-    {
-      trainId,
-      startDate,
-      classCode: cls,
-      quota,
-      capacity: inv.capacity,
-      booked: inv.booked,
-      rac: inv.rac,
-      wl: inv.wl,
-      nextBerthSeq: inv.nextBerthSeq,
-      freeBerths: inv.freeBerths ?? [],
-      nextQueueSeq: inv.nextQueueSeq ?? 0,
-      blocked: inv.blocked ?? 0,
-      ...(inv.berthLimit !== undefined ? { berthLimit: inv.berthLimit } : {}),
-      ...(inv.releaseAt !== undefined ? { releaseAt: inv.releaseAt } : {}),
-      tatkalReleased: inv.tatkalReleased ?? false,
-      simulated: true,
-      updatedAt: FieldValue.serverTimestamp(),
-    },
-    { merge: true },
-  );
 }
 
 async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBookingInput, expiresAt: number): Promise<BuiltBooking> {
@@ -551,6 +615,8 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
     discount = ev.discountPaise;
   }
 
+  const idProof = await idProofOf(input);
+
   // Writes: extend the hold so it covers the payment window.
   const holds = { ...inv.holds };
   for (const seat of paxSeats) holds[seat] = { ...holds[seat], expiresAt };
@@ -599,6 +665,7 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
     couponReserved: !!coupon,
     holdId: input.holdId,
     inventoryReserved: true,
+    idProof,
   };
 }
 
@@ -621,19 +688,64 @@ async function planRelease(tx: Transaction, bookingId: string, b: BookingDoc, no
       return [];
     };
   }
-  const j = b.journey as unknown as { trainId: string; startDate: string; classCode: TrainClass; quota?: Quota };
-  const train = await loadTrain(j.trainId, tx);
-  const invRef = db().collection("trainInventory").doc(trainInventoryId(j.trainId, j.startDate, j.classCode, j.quota ?? "GN"));
-  const inv = inventoryFromSnap(await tx.get(invRef), train, j.startDate, j.classCode, true, j.quota ?? "GN");
-  const queue = await readQueue(tx, invRef.id, bookingId);
+  const plan = await planTrainRelease(tx, bookingId, b, now);
   return () => {
-    releaseAllocations(inv, b.passengers.map((p) => p.allocation).filter((a): a is PassengerAllocation => !!a));
-    // A freed berth goes to the first RAC passenger, and the first waitlisted passenger moves up to RAC.
-    const moved = promoteQueue(inv, j.classCode, inv.racLimit ?? racQuota(j.classCode, inv.capacity), queue, now);
-    writeQueue(tx, queue, moved);
-    writeTrainInventory(tx, invRef, j.trainId, j.startDate, j.classCode, inv, j.quota ?? "GN");
+    const moved = plan.apply(b.passengers.map((_, i) => i), null);
     tx.update(db().collection("bookings").doc(bookingId), { waitKey: null, chartAt: null });
     return moved;
+  };
+}
+
+/**
+ * Reads what is needed to give back berths of a train booking. `apply` performs the writes: it releases the
+ * passengers at the given positions and moves the RAC/WL queue up. `remaining` is this booking with the passengers
+ * who still travel, so those waiting on it can move up too (the caller writes that booking).
+ *
+ * After Tatkal has closed, a Tatkal berth that is given back goes to waiting Tatkal passengers first and then to
+ * General, so it can still be sold.
+ */
+async function planTrainRelease(tx: Transaction, bookingId: string, b: BookingDoc, now: number) {
+  const j = b.journey as unknown as { trainId: string; startDate: string; classCode: TrainClass; quota?: Quota; from: string; to: string };
+  const leg: Leg = { from: j.from, to: j.to };
+  const cls = j.classCode;
+  const train = await loadTrain(j.trainId, tx);
+  const booked: Quota = j.quota ?? "GN";
+  const load = async (quota: Quota) => {
+    const ref = db().collection("trainInventory").doc(trainInventoryId(j.trainId, j.startDate, cls, quota));
+    const inv = inventoryFromSnap(await tx.get(ref), train, j.startDate, cls, true, quota, now);
+    return { quota, ref, inv, queue: await readQueue(tx, ref.id, bookingId) };
+  };
+  const own = await load(stockOf(booked));
+  const general = own.quota === "TQ" && own.inv.tatkalReleased ? await load("GN") : null;
+  return {
+    invId: own.ref.id,
+    apply(positions: number[], remaining: QueueBooking | null): Movement[] {
+      for (const i of positions) {
+        const a = b.passengers[i]?.allocation;
+        if (!a) continue;
+        const seq = a.status === "CNF" ? berthSeq(a.coach, a.berth) : null;
+        if (general && seq && holdsBerth(general.inv, seq, leg)) {
+          const held = general.inv.booked;
+          releaseAllocations(general.inv, [a], leg);
+          if (general.inv.booked < held) own.inv.handedOver = Math.max(0, (own.inv.handedOver ?? 0) - 1);
+        } else releaseInQuota(own.inv, booked, [a], leg, now);
+      }
+      const moved: Movement[] = [];
+      const promote = (x: typeof own, extra: QueueBooking[]) => {
+        const m = promoteQueue(x.inv, cls, x.inv.racLimit ?? racQuota(cls, x.inv.capacity), [...x.queue, ...extra], now);
+        writeQueue(tx, x.queue, m);
+        moved.push(...m);
+      };
+      // A freed berth goes to the first RAC passenger, and the first waitlisted passenger moves up to RAC.
+      promote(own, remaining ? [remaining] : []);
+      if (general) {
+        handOverToGeneral(own.inv, general.inv, cls);
+        promote(general, []);
+        writeTrainInventory(tx, general.ref, j.trainId, j.startDate, cls, general.inv, "GN");
+      }
+      writeTrainInventory(tx, own.ref, j.trainId, j.startDate, cls, own.inv, own.quota);
+      return moved;
+    },
   };
 }
 
@@ -653,6 +765,7 @@ export interface VerifiedPayment {
  * and a full refund record is opened for review.
  */
 export async function finalizeBooking(bookingId: string, pay: VerifiedPayment, now = Date.now()): Promise<{ status: string; alreadyProcessed: boolean }> {
+  await getSettings();
   const bookingRef = db().collection("bookings").doc(bookingId);
   const paymentRef = db().collection("payments").doc(`${pay.provider}_${pay.paymentId}`);
   const out = await db().runTransaction(async (tx) => {
@@ -740,12 +853,16 @@ export async function finalizeBooking(bookingId: string, pay: VerifiedPayment, n
       }
     } else if (!b.inventoryReserved) {
       // Late payment after expiry: try to allocate again.
-      const j = b.journey as unknown as { trainId: string; startDate: string; classCode: TrainClass; quota?: Quota };
+      const j = b.journey as unknown as { trainId: string; startDate: string; classCode: TrainClass; quota?: Quota; from: string; to: string };
       const train = await loadTrain(j.trainId, tx);
       const invRef = db().collection("trainInventory").doc(trainInventoryId(j.trainId, j.startDate, j.classCode, j.quota ?? "GN"));
       const inv = inventoryFromSnap(await tx.get(invRef), train, j.startDate, j.classCode, true, j.quota ?? "GN");
       try {
-        allocations = allocatePassengers(inv, j.classCode, b.passengers.map((p) => p.age), CHILD_FREE_AGE);
+        allocations = allocateInQuota(inv, j.classCode, j.quota ?? "GN", b.passengers.map((p) => p.age), CHILD_FREE_AGE, {
+          leg: { from: j.from, to: j.to },
+          prefs: b.passengers.map((p) => p.berthPreference as string | undefined),
+          rule: b.berthRule ?? "NONE",
+        }, true);
         const qf = queueFields(invRef.id, allocations, b.journey.departureEpoch);
         invWrite = () => {
           writeTrainInventory(tx, invRef, j.trainId, j.startDate, j.classCode, inv, j.quota ?? "GN");
@@ -867,6 +984,7 @@ export async function markPaymentFailed(bookingId: string, info: { provider: str
 // ───────────── expiry ─────────────
 
 export async function expireBooking(bookingId: string, now = Date.now()): Promise<boolean> {
+  await getSettings();
   const ref = db().collection("bookings").doc(bookingId);
   return db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -915,31 +1033,55 @@ export async function expireStaleBookings(now = Date.now()): Promise<{ bookings:
 
 // ───────────── cancellation ─────────────
 
-function refundQuoteFor(b: BookingDoc, now: number, rules: Awaited<ReturnType<typeof getSettings>>["cancellation"]) {
-  return computeRefund(rules, {
-    mode: b.mode,
+type RefundRules = Awaited<ReturnType<typeof getSettings>>["cancellation"];
+
+/** Positions of the passengers still travelling on a ticket. */
+const activePassengers = (b: BookingDoc) => b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [] : [i]));
+
+/** Fare after discount paid for the passengers at these positions (fees excluded). */
+function netFareOf(b: BookingDoc, positions: number[]): number {
+  const shares = passengerShares(Math.max(0, b.fare.basePaise - b.fare.discountPaise), b.passengers.map((p) => p.age));
+  return positions.reduce((n, i) => n + shares[i]!, 0);
+}
+
+function refundQuoteFor(b: BookingDoc, now: number, rules: RefundRules, positions: number[]) {
+  if (b.mode === "bus")
+    return computeRefund(rules, { mode: "bus", basePaise: b.fare.basePaise, discountPaise: b.fare.discountPaise, departureEpoch: b.journey.departureEpoch, now, chargeablePassengers: chargeablePassengers(b.passengers.map((p) => p.age)) });
+  const j = b.journey as { classCode?: TrainClass; quota?: Quota };
+  return computeTrainRefund(rules, {
     basePaise: b.fare.basePaise,
     discountPaise: b.fare.discountPaise,
     departureEpoch: b.journey.departureEpoch,
     now,
-    classCode: (b.journey as { classCode?: TrainClass }).classCode,
-    chargeablePassengers: chargeablePassengers(b.passengers.map((p) => p.age)),
-    waitlisted:
-      b.mode === "train" &&
-      b.passengers.some((p) => (p as { allocation?: PassengerAllocation }).allocation?.status !== "CHILD_NO_BERTH") &&
-      b.passengers.every((p) => {
-        const s = (p as { allocation?: PassengerAllocation }).allocation?.status;
-        return s === "RAC" || s === "WL" || s === "CHILD_NO_BERTH";
-      }),
-    tatkalConfirmed:
-      (b.journey as { quota?: Quota }).quota === "TQ" &&
-      b.passengers.some((p) => (p as { allocation?: PassengerAllocation }).allocation?.status === "CNF"),
+    classCode: j.classCode,
+    tatkal: j.quota === "TQ" || j.quota === "PT",
+    passengers: b.passengers.map((p) => ({ age: p.age, status: p.allocation?.status })),
+    selected: positions,
   });
+}
+
+/**
+ * Which passengers a cancellation covers. Without a selection it is everyone still travelling. A part of the ticket
+ * can only be cancelled on a confirmed train booking, and someone aged 12 or over has to stay on it.
+ */
+function cancellationScope(b: BookingDoc, selection: number[] | undefined): { positions: number[]; whole: boolean } {
+  const active = activePassengers(b);
+  if (!selection) return { positions: active, whole: true };
+  const positions = [...new Set(selection)].sort((x, y) => x - y);
+  if (!positions.length || positions.some((i) => !b.passengers[i])) fail("invalid-argument", "Select the passengers to cancel.");
+  if (positions.some((i) => !active.includes(i))) fail("failed-precondition", "One of these passengers has already been cancelled. Refresh the page and try again.");
+  if (positions.length === active.length) return { positions, whole: true };
+  if (b.mode !== "train") fail("failed-precondition", "Seats on a bus booking can't be cancelled one by one. Cancel the whole booking instead.");
+  if (b.status !== "CONFIRMED") fail("failed-precondition", "Passengers can be cancelled one by one only after the ticket is confirmed.");
+  if (!active.some((i) => !positions.includes(i) && b.passengers[i]!.age >= MIN_LEAD_ADULT_AGE))
+    fail("failed-precondition", `A passenger aged ${MIN_LEAD_ADULT_AGE} or over must stay on the ticket. Cancel the whole ticket instead.`);
+  if (b.journey.quota === "HP" && positions.includes(0)) fail("failed-precondition", "The companion can't travel alone in the Disability quota. Cancel the whole ticket instead.");
+  return { positions, whole: false };
 }
 
 const isBookingAdmin = (ctx: CallContext) => ctx.role === "super_admin" || ctx.role === "ops_admin";
 
-export async function quoteCancellation(ctx: CallContext, bookingId: string, asAdmin = false) {
+export async function quoteCancellation(ctx: CallContext, bookingId: string, asAdmin = false, passengers?: number[]) {
   const snap = await db().collection("bookings").doc(bookingId).get();
   if (!snap.exists) return fail("not-found", "Booking not found.");
   const b = snap.data() as BookingDoc;
@@ -947,11 +1089,20 @@ export async function quoteCancellation(ctx: CallContext, bookingId: string, asA
   if (b.uid !== ctx.uid && !(asAdmin && isBookingAdmin(ctx))) return fail("not-found", "Booking not found.");
   const { cancellation } = await getSettings();
   if (b.status !== "CONFIRMED") return { allowed: false, reason: "Only confirmed bookings can be cancelled.", refundPaise: 0 };
-  const q = refundQuoteFor(b, ctx.now, cancellation);
-  return { ...q, nonRefundablePaise: b.fare.convenienceFeePaise + b.fare.taxPaise, totalPaidPaise: b.fare.totalPaise, rules: cancellation[b.mode] };
+  const { positions, whole } = cancellationScope(b, passengers);
+  const q = refundQuoteFor(b, ctx.now, cancellation, positions);
+  const fees = b.fare.convenienceFeePaise + b.fare.taxPaise;
+  // For part of a ticket: what was paid for those passengers. The booking fee covers the whole ticket and stays with it.
+  return {
+    ...q,
+    whole,
+    nonRefundablePaise: whole ? fees : 0,
+    totalPaidPaise: b.mode === "bus" ? b.fare.totalPaise : netFareOf(b, positions) + (whole ? fees : 0),
+    rules: cancellation[b.mode],
+  };
 }
 
-export async function cancelBooking(ctx: CallContext, bookingId: string, reason: string, asAdmin = false, opts: { fullRefund?: boolean } = {}) {
+export async function cancelBooking(ctx: CallContext, bookingId: string, reason: string, asAdmin = false, opts: { fullRefund?: boolean; passengers?: number[] } = {}) {
   const ref = db().collection("bookings").doc(bookingId);
   const { cancellation } = await getSettings();
   const res = await db().runTransaction(async (tx) => {
@@ -962,38 +1113,27 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
     if (b.status === "CANCELLED") return { b, refundPaise: b.refund?.amountPaise ?? 0, refundId: b.refund?.refundId ?? null, already: true };
     if (b.status !== "CONFIRMED" && b.status !== "PENDING_PAYMENT") return fail("failed-precondition", "This booking cannot be cancelled.");
 
+    const { positions, whole } = cancellationScope(b, opts.passengers);
+    if (!whole) return cancelPassengers(tx, ctx, ref, b, positions, reason, cancellation);
+
     const apply = await planRelease(tx, bookingId, b, ctx.now);
     let refundPaise = 0;
     let refundId: string | null = null;
     let quote = null;
     if (b.status === "CONFIRMED" && opts.fullRefund) {
       // Surya cancelled the journey (e.g. a timetable change): everything paid is refunded, fees included.
-      refundPaise = b.payment ? b.fare.totalPaise : 0;
+      // Passengers cancelled earlier have had their own refund.
+      const earlier = b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [i] : []));
+      refundPaise = b.payment ? b.fare.totalPaise - netFareOf(b, earlier) : 0;
     } else if (b.status === "CONFIRMED") {
-      quote = refundQuoteFor(b, ctx.now, cancellation);
+      quote = refundQuoteFor(b, ctx.now, cancellation, positions);
       if (!quote.allowed) fail("failed-precondition", quote.reason ?? "This booking can no longer be cancelled.");
       refundPaise = quote.refundPaise;
     }
     // Writes
     const moved = apply();
     if (b.status === "PENDING_PAYMENT" && b.couponReserved && b.couponCode) releaseCoupon(tx, b.couponCode, b.uid);
-    if (refundPaise > 0 && b.payment) {
-      const rRef = db().collection("refunds").doc();
-      refundId = rRef.id;
-      tx.set(rRef, {
-        bookingId,
-        reference: b.reference,
-        uid: b.uid,
-        amountPaise: refundPaise,
-        status: "PENDING",
-        reason: opts.fullRefund ? "TRAIN_WITHDRAWN" : b.uid === ctx.uid ? "CUSTOMER_CANCELLATION" : "ADMIN_CANCELLATION",
-        provider: b.payment.provider,
-        paymentId: b.payment.paymentId,
-        isDemo: b.payment.provider === "demo",
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    }
+    refundId = openCancellationRefund(tx, bookingId, b, refundPaise, opts.fullRefund ? "TRAIN_WITHDRAWN" : b.uid === ctx.uid ? "CUSTOMER_CANCELLATION" : "ADMIN_CANCELLATION");
     const record = {
       at: ctx.now,
       byUid: ctx.uid,
@@ -1009,7 +1149,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
       inventoryReserved: false,
       couponReserved: false,
       cancellation: record,
-      refund: refundId ? { refundId, amountPaise: refundPaise, status: "PENDING" } : null,
+      refund: refundId ? { refundId, amountPaise: refundPaise, status: "PENDING" } : (b.partialCancellations?.length ? (b.refund ?? null) : null),
       updatedAt: FieldValue.serverTimestamp(),
     });
     tx.set(db().collection("cancellationAudit").doc(), { bookingId, reference: b.reference, uid: b.uid, ...record, previousStatus: b.status, createdAt: FieldValue.serverTimestamp() });
@@ -1017,6 +1157,19 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
       writeAudit(ctx, { action: "booking.cancel", entityType: "booking", entityId: bookingId, before: { status: b.status }, after: { status: "CANCELLED", refundPaise }, note: reason }, tx);
     return { b, refundPaise, refundId, already: false, moved };
   });
+  if ("cancelled" in res) {
+    // Part of the ticket: the booking stays confirmed for the others.
+    await notifyMovements(res.moved);
+    const who = res.cancelled.map((i) => res.b.passengers[i]!.name).join(", ");
+    await createNotification(res.b.uid, {
+      type: "BOOKING_CANCELLED",
+      title: `${res.cancelled.length === 1 ? "A passenger was" : `${res.cancelled.length} passengers were`} cancelled on ${res.b.reference}`,
+      body: `${who} can no longer travel on this ticket. The others are still booked. ${res.refundPaise > 0 ? `A refund of ${formatINR(res.refundPaise)} is pending.` : "No refund is due for this cancellation."}`,
+      bookingId,
+    });
+    await deliverPartialCancellation(bookingId).catch(() => undefined);
+    return { status: "CONFIRMED", refundPaise: res.refundPaise, refundId: res.refundId, cancelledPassengers: res.cancelled };
+  }
   if (!res.already) {
     if ("moved" in res && res.moved) await notifyMovements(res.moved);
     const provider = res.b.mode === "train" ? getTrainProvider() : getBusProvider();
@@ -1035,6 +1188,78 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
     await deliverCancellation(bookingId).catch(() => undefined);
   }
   return { status: "CANCELLED", refundPaise: res.refundPaise, refundId: res.refundId };
+}
+
+/** Opens a refund for a cancellation. Returns its id, or null when nothing is due. */
+function openCancellationRefund(tx: Transaction, bookingId: string, b: BookingDoc, amountPaise: number, reason: string): string | null {
+  if (amountPaise <= 0 || !b.payment) return null;
+  const ref = db().collection("refunds").doc();
+  tx.set(ref, {
+    bookingId,
+    reference: b.reference,
+    uid: b.uid,
+    amountPaise,
+    status: "PENDING",
+    reason,
+    provider: b.payment.provider,
+    paymentId: b.payment.paymentId,
+    isDemo: b.payment.provider === "demo",
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  return ref.id;
+}
+
+/**
+ * Cancels some passengers of a confirmed train ticket (inside the cancellation's transaction): their berths or
+ * places go to the queue, their share of the fare is refunded by the usual rules, and the others keep travelling.
+ */
+async function cancelPassengers(tx: Transaction, ctx: CallContext, ref: DocumentReference, b: BookingDoc, positions: number[], reason: string, rules: RefundRules) {
+  const plan = await planTrainRelease(tx, ref.id, b, ctx.now);
+  const quote = refundQuoteFor(b, ctx.now, rules, positions);
+  if (!quote.allowed) fail("failed-precondition", quote.reason ?? "These passengers can no longer be cancelled.");
+  const refundPaise = quote.refundPaise;
+
+  // Cancelled passengers stay listed on the ticket, marked CAN, without a berth.
+  const passengers = b.passengers.map((p, i) => {
+    if (!positions.includes(i)) return { ...p };
+    const allocation: PassengerAllocation = { status: "CAN", label: "CAN", bookingLabel: p.allocation?.bookingLabel ?? p.allocation?.label ?? "—" };
+    return { ...p, allocation };
+  });
+  const moved = plan.apply(positions, {
+    id: ref.id,
+    ref,
+    uid: b.uid,
+    reference: b.reference,
+    status: b.status,
+    createdAtMs: 0,
+    passengers,
+    departureEpoch: b.journey.departureEpoch,
+    leg: { from: String(b.journey.from), to: String(b.journey.to) },
+  });
+  const refundId = openCancellationRefund(tx, ref.id, b, refundPaise, b.uid === ctx.uid ? "CUSTOMER_PARTIAL_CANCELLATION" : "ADMIN_PARTIAL_CANCELLATION");
+  const record: PartialCancellation = {
+    at: ctx.now,
+    passengers: positions,
+    reason: reason.slice(0, 300),
+    byUid: ctx.uid,
+    byRole: b.uid === ctx.uid ? "customer" : ctx.role,
+    refundPaise,
+    refundId,
+  };
+  tx.update(ref, {
+    passengers,
+    ...(b.waitKey && !passengers.some((p) => isQueued(p.allocation)) ? { waitKey: null } : {}),
+    ...(refundId ? { paymentStatus: "REFUND_PENDING", refund: { refundId, amountPaise: refundPaise, status: "PENDING" } } : {}),
+    // The photo ID belonged to someone who no longer travels: any passenger's ID is then checked on board.
+    ...(b.idProof && positions.includes(b.idProof.passenger) ? { idProof: null } : {}),
+    partialCancellations: FieldValue.arrayUnion(record),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  tx.set(db().collection("cancellationAudit").doc(), { bookingId: ref.id, reference: b.reference, uid: b.uid, ...record, previousStatus: b.status, createdAt: FieldValue.serverTimestamp() });
+  if (b.uid !== ctx.uid)
+    writeAudit(ctx, { action: "booking.cancelPassengers", entityType: "booking", entityId: ref.id, before: { passengers: activePassengers(b).length }, after: { cancelled: positions, refundPaise }, note: reason }, tx);
+  return { b, refundPaise, refundId, already: false, moved, cancelled: positions };
 }
 
 // ───────────── public status lookup ─────────────

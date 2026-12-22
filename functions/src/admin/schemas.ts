@@ -166,6 +166,7 @@ export const operationsSettingsSchema = z.object({
       maxPct: z.number().min(0).max(200),
     })
     .optional(),
+  booking: z.object({ segmentWise: z.boolean(), requireIdProof: z.boolean() }).optional(),
 });
 
 export const supportTicketUpdateSchema = z.object({
@@ -199,6 +200,16 @@ export const tatkalSettingsSchema = z.object({
     maxSeats: z.number().int().min(1).max(10),
     holdMinutes: z.number().int().min(2).max(30),
   }),
+});
+
+const heldQuotaSchema = z.object({
+  enabled: z.boolean(),
+  berths: z.record(z.enum(TRAIN_CLASSES), z.number().int().min(0).max(500)),
+  maxPassengers: z.number().int().min(1).max(6),
+});
+export const quotaSettingsSchema = z.object({
+  quotas: z.object({ HP: heldQuotaSchema, SS: heldQuotaSchema, LD: heldQuotaSchema, EQ: heldQuotaSchema, DP: heldQuotaSchema, PT: heldQuotaSchema }),
+  premium: z.object({ startPct: z.number().min(0).max(500), maxPct: z.number().min(0).max(500) }),
 });
 
 export const tatkalOverrideSchema = z.object({

@@ -63,6 +63,10 @@ code (`npm run android:build` for a debug APK). See [docs/MOBILE_APP.md](docs/MO
 - Booking status lookup (`/pnr-status`) by Surya reference + contact.
 - Account (`/account`): upcoming/past/cancelled journeys, profile, saved passengers, notifications, payment history,
   security (password change).
+- Premium Tatkal, Ladies, Senior Citizen and Disability quotas, plus Duty Pass and Emergency issued by admins (Admin → Quotas, off by default).
+- Berth preferences that are honoured where possible, and "book only if" conditions (all confirmed, same coach, a lower berth).
+- Photo ID for every booking: type and last 4 characters only, checked on board.
+- Cancelling only some passengers on a train ticket, each refunded by their own status.
 - Cancellation and refunds with PENDING → PROCESSING → SUCCESSFUL / FAILED tracking.
 
 **Admin (`/admin`)** — Super Admin, Operations Admin, Support Agent (server-enforced custom claims)
@@ -71,7 +75,7 @@ code (`npm run android:build` for a debug APK). See [docs/MOBILE_APP.md](docs/MO
   inventory viewer, **running-delay reports** for trains and buses.
 - Bookings (search, filter, pagination, CSV export, cancellation review), refunds, users (roles, block/unblock),
   coupons, content (announcements, FAQs, contact, policies), support tickets, read-only audit log, fee and
-  cancellation settings, timetable catalogue loader.
+  cancellation settings, booking rules (photo ID, segment-wise berths), timetable catalogue loader.
 
 ## Technology stack
 

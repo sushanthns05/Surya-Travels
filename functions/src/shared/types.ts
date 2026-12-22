@@ -1,4 +1,5 @@
 import type { TatkalOverride, TatkalStatus } from "./tatkal";
+import type { PublicHeldQuota } from "./quotas";
 /** Domain types shared by the web client and Cloud Functions. Amounts are in paise unless named *Rupees. */
 
 export const TRAIN_CLASSES = ["1A", "2A", "3A", "3E", "SL", "CC", "EC", "2S"] as const;
@@ -72,6 +73,18 @@ export interface ClassAvailability {
   chartPrepared?: boolean;
   /** Tatkal quota for this class, when offered. farePaise includes the Tatkal charge. */
   tatkal?: TatkalAvailability;
+  /** Other quotas customers can book in this class, when offered. */
+  quotas?: Partial<Record<PublicHeldQuota, QuotaAvailability>>;
+}
+
+export interface QuotaAvailability {
+  status: AvailabilityStatus;
+  count: number;
+  farePaise: number;
+  /** Premium Tatkal only: percent added to the fare right now, and when booking opens. */
+  premiumPct?: number;
+  opensAtEpoch?: number;
+  maxPassengers: number;
 }
 
 export interface TatkalAvailability {
@@ -247,6 +260,16 @@ export const DEFAULT_FEE_SETTINGS: FeeSettings = {
   maxBusSeats: 6,
   bookingWindowDays: 120,
 };
+
+/** How bookings are taken (Admin → Settings). */
+export interface BookingSettings {
+  /** Sell a train berth again on the stretches of the route where nobody holds it. */
+  segmentWise: boolean;
+  /** Every booking needs a photo ID (type and last 4 characters) of one passenger aged 12 or over. */
+  requireIdProof: boolean;
+}
+
+export const DEFAULT_BOOKING_SETTINGS: BookingSettings = { segmentWise: false, requireIdProof: true };
 
 export interface CancellationSlab {
   hoursBefore: number; // applies when departure is at least this many hours away

@@ -1,8 +1,11 @@
 import { useMemo, useState } from "react";
 import { Plus, Search, Trash2 } from "lucide-react";
 import { Alert, Button, Money, PageHeader, SelectInput, TextInput } from "@/components/common/ui";
-import { adminApi, errorMessage } from "@/services/api";
-import { addDays, CHILD_FREE_AGE, formatDateIST, isTatkalClass, todayIST, TRAIN_CLASS_NAMES, type FareBreakdown, type TrainClass } from "@shared";
+import { adminApi, errorMessage, publicApi } from "@/services/api";
+import { useAsync } from "@/hooks/useAsync";
+import { BERTH_LABELS } from "@/components/booking/PassengerForm";
+import { blankIdProof, idProofPayload, IdProofFields, validateIdProof } from "@/components/booking/IdProofFields";
+import { addDays, BERTH_RULE_LABELS, berthPreferencesFor, berthRulesFor, CHILD_FREE_AGE, formatDateIST, HELD_QUOTA_HELP, HELD_QUOTAS, isHeldQuota, isTatkalClass, QUOTA_NAMES, quotaOffered, quotaPassengerError, todayIST, TRAIN_CLASS_NAMES, type BerthRule, type FareBreakdown, type Quota, type QuotaSettings, type TrainClass } from "@shared";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection } from "./adminCommon";
 import { BookingDetails } from "./AdminBookings";
@@ -15,10 +18,10 @@ interface TrainInfo {
   classes: { classCode: TrainClass; capacity: number }[];
   stops: { code: string; name: string; departure: string | null; arrival: string | null; day: number }[];
 }
-interface Pax { name: string; age: string; gender: "M" | "F" | "O" }
+interface Pax { name: string; age: string; gender: "M" | "F" | "O"; berthPreference: string }
 interface Result { bookingId: string; reference: string; fare: FareBreakdown; passengers: { name: string; allocation: { label: string } | null }[] }
 
-const blank = (): Pax => ({ name: "", age: "", gender: "M" });
+const blank = (): Pax => ({ name: "", age: "", gender: "M", berthPreference: "NO_PREF" });
 const newKey = () => `counter-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 /** Book a train ticket for a customer at a Surya Travels counter (payment collected by staff). */
@@ -30,12 +33,20 @@ export function AdminCounterBooking() {
   const [to, setTo] = useState("");
   const [date, setDate] = useState(addDays(todayIST(), 1));
   const [cls, setCls] = useState<TrainClass | "">("");
-  const [quota, setQuota] = useState<"GN" | "TQ">("GN");
+  const [quota, setQuota] = useState<Quota>("GN");
   const [pax, setPax] = useState<Pax[]>([blank()]);
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [method, setMethod] = useState<"CASH" | "UPI" | "CARD">("CASH");
   const [payRef, setPayRef] = useState("");
+  const [berthRule, setBerthRule] = useState<BerthRule>("NONE");
+  const [idProof, setIdProof] = useState(blankIdProof);
+  const [idErrors, setIdErrors] = useState<Record<string, string>>({});
+  const { data: config } = useAsync(() => publicApi<{ booking?: { requireIdProof: boolean } }>("getConfig"), []);
+  const { data: quotas } = useAsync(() => adminApi<QuotaSettings>("getQuotaSettings", {}), []);
+  const offered = cls && quotas ? HELD_QUOTAS.filter((q) => quotaOffered(quotas, q, cls) && (q !== "PT" || isTatkalClass(cls))) : [];
+  const maxPax = quota === "TQ" ? 4 : isHeldQuota(quota) ? (quotas?.quotas[quota].maxPassengers ?? 6) : 6;
+  const idRequired = config?.booking?.requireIdProof ?? true;
   const [useBlocked, setUseBlocked] = useState(false);
   const [quote, setQuote] = useState<FareBreakdown | null>(null);
   const [busy, setBusy] = useState<"find" | "quote" | "book" | null>(null);
@@ -46,6 +57,9 @@ export function AdminCounterBooking() {
 
   const fromIdx = train?.stops.findIndex((s) => s.code === from) ?? -1;
   const toOptions = useMemo(() => (train && fromIdx >= 0 ? train.stops.slice(fromIdx + 1) : []), [train, fromIdx]);
+
+  const rules = cls ? berthRulesFor(cls).filter((r) => r !== "NONE" || !isHeldQuota(quota)) : [];
+  const rule = rules.includes(berthRule) ? berthRule : (rules[0] ?? "NONE");
 
   const find = async () => {
     setBusy("find");
@@ -65,12 +79,14 @@ export function AdminCounterBooking() {
     }
   };
 
-  const passengers = () => pax.map((p) => ({ name: p.name.trim(), age: Number(p.age), gender: p.gender }));
+  const passengers = () => pax.map((p) => ({ name: p.name.trim(), age: Number(p.age), gender: p.gender, berthPreference: p.berthPreference }));
   const validPax = pax.every((p) => p.name.trim().length >= 2 && Number(p.age) >= 1 && Number(p.age) <= 120);
 
   const getQuote = async () => {
     if (!train || !cls) return;
     if (!validPax) return setError("Fill in every passenger's name and age.");
+    const wrong = quotaPassengerError(quota, passengers(), maxPax);
+    if (wrong) return setError(wrong);
     setBusy("quote");
     setError(null);
     try {
@@ -87,12 +103,15 @@ export function AdminCounterBooking() {
     if (!train || !cls || !quote) return;
     if (!/^[6-9]\d{9}$/.test(phone.trim())) return setError("Enter the customer's 10-digit mobile number.");
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("Enter the customer's email (the ticket is sent there).");
+    const badId = validateIdProof(idProof, idRequired);
+    setIdErrors(badId);
+    if (Object.keys(badId).length) return setError("Enter the photo ID type and its last 4 characters.");
     if (!confirm(`Confirm counter booking for ${pax.length} passenger${pax.length > 1 ? "s" : ""}: collect ₹${(quote.totalPaise / 100).toFixed(2)} by ${method.toLowerCase()}?`)) return;
     setBusy("book");
     setError(null);
     try {
       const r = await adminApi<Result>("createCounterBooking", {
-        booking: { mode: "train", trainId: train.id, date, from, to, classCode: cls, quota, passengers: passengers(), contact: { phone: phone.trim(), email: email.trim().toLowerCase() }, idempotencyKey: key },
+        booking: { mode: "train", trainId: train.id, date, from, to, classCode: cls, quota, passengers: passengers(), berthRule: rule, quotedTotalPaise: quote.totalPaise, idProof: idProofPayload(idProof), contact: { phone: phone.trim(), email: email.trim().toLowerCase() }, idempotencyKey: key },
         method,
         ...(payRef.trim() ? { paymentReference: payRef.trim() } : {}),
         useBlocked: quota === "GN" && useBlocked,
@@ -112,6 +131,9 @@ export function AdminCounterBooking() {
     setPhone("");
     setEmail("");
     setPayRef("");
+    setBerthRule("NONE");
+    setIdProof(blankIdProof());
+    setIdErrors({});
     setQuote(null);
     setKey(newKey());
   };
@@ -158,8 +180,8 @@ export function AdminCounterBooking() {
                 <SelectInput label="From" value={from} onChange={(e) => { setFrom(e.target.value); setQuote(null); const i = train.stops.findIndex((s) => s.code === e.target.value); if (train.stops.findIndex((s) => s.code === to) <= i) setTo(train.stops[i + 1]?.code ?? ""); }} options={train.stops.slice(0, -1).map((s) => ({ value: s.code, label: `${s.name} (${s.code})${s.departure ? ` · ${s.departure}` : ""}` }))} />
                 <SelectInput label="To" value={to} onChange={(e) => { setTo(e.target.value); setQuote(null); }} options={toOptions.map((s) => ({ value: s.code, label: `${s.name} (${s.code})${s.arrival ? ` · ${s.arrival}` : ""}` }))} />
                 <TextInput label="Journey date (at boarding station)" type="date" min={todayIST()} value={date} onChange={(e) => { setDate(e.target.value); setQuote(null); }} />
-                <SelectInput label="Class" value={cls} onChange={(e) => { setCls(e.target.value as TrainClass); setQuote(null); }} options={train.classes.map((c) => ({ value: c.classCode, label: `${c.classCode} — ${TRAIN_CLASS_NAMES[c.classCode]}` }))} />
-                <SelectInput label="Quota" value={quota} onChange={(e) => { setQuota(e.target.value as "GN" | "TQ"); setQuote(null); }} options={[{ value: "GN", label: "General" }, ...(cls && isTatkalClass(cls) ? [{ value: "TQ", label: "Tatkal" }] : [])]} />
+                <SelectInput label="Class" value={cls} onChange={(e) => { setCls(e.target.value as TrainClass); setQuota("GN"); setQuote(null); }} options={train.classes.map((c) => ({ value: c.classCode, label: `${c.classCode} — ${TRAIN_CLASS_NAMES[c.classCode]}` }))} />
+                <SelectInput label="Quota" value={quota} onChange={(e) => { setQuota(e.target.value as Quota); setQuote(null); }} options={[{ value: "GN", label: "General" }, ...(cls && isTatkalClass(cls) ? [{ value: "TQ", label: "Tatkal" }] : []), ...offered.map((q) => ({ value: q, label: QUOTA_NAMES[q] }))]} />
                 {quota === "GN" && (
                   <label className="flex items-center gap-2 self-end pb-2 text-sm">
                     <input type="checkbox" checked={useBlocked} onChange={(e) => setUseBlocked(e.target.checked)} />
@@ -167,19 +189,26 @@ export function AdminCounterBooking() {
                   </label>
                 )}
               </div>
+              {isHeldQuota(quota) && <p className="px-4 pb-1 text-sm">{HELD_QUOTA_HELP[quota]}</p>}
               <p className="px-4 text-xs text-muted">{formatDateIST(date)} · a passenger under {CHILD_FREE_AGE} travels free without a berth.</p>
 
               <div className="space-y-2 p-4">
                 <h3 className="text-sm font-semibold">Passengers</h3>
                 {pax.map((p, i) => (
-                  <div key={i} className="grid gap-2 sm:grid-cols-[1fr_6rem_8rem_auto] sm:items-end">
+                  <div key={i} className="grid gap-2 sm:grid-cols-[1fr_6rem_8rem_10rem_auto] sm:items-end">
                     <TextInput label={`Passenger ${i + 1} name`} value={p.name} onChange={(e) => { setPax(pax.map((x, k) => (k === i ? { ...x, name: e.target.value } : x))); setQuote(null); }} />
                     <TextInput label="Age" type="number" min={1} max={120} value={p.age} onChange={(e) => { setPax(pax.map((x, k) => (k === i ? { ...x, age: e.target.value } : x))); setQuote(null); }} />
                     <SelectInput label="Gender" value={p.gender} onChange={(e) => setPax(pax.map((x, k) => (k === i ? { ...x, gender: e.target.value as Pax["gender"] } : x)))} options={[{ value: "M", label: "Male" }, { value: "F", label: "Female" }, { value: "O", label: "Other" }]} />
+                    <SelectInput label="Preference" value={p.berthPreference} onChange={(e) => setPax(pax.map((x, k) => (k === i ? { ...x, berthPreference: e.target.value } : x)))} options={(cls ? berthPreferencesFor(cls) : (["NO_PREF"] as const)).map((v) => ({ value: v, label: BERTH_LABELS[v]! }))} />
                     <Button variant="ghost" aria-label={`Remove passenger ${i + 1}`} disabled={pax.length === 1} onClick={() => { setPax(pax.filter((_, k) => k !== i)); setQuote(null); }} icon={<Trash2 className="size-4" />} />
                   </div>
                 ))}
-                <Button size="sm" variant="outline" icon={<Plus className="size-4" />} disabled={pax.length >= (quota === "TQ" ? 4 : 6)} onClick={() => { setPax([...pax, blank()]); setQuote(null); }}>Add passenger</Button>
+                <Button size="sm" variant="outline" icon={<Plus className="size-4" />} disabled={pax.length >= maxPax} onClick={() => { setPax([...pax, blank()]); setQuote(null); }}>Add passenger</Button>
+              </div>
+
+              <div className="space-y-3 px-4">
+                <SelectInput label="Booking condition" value={rule} onChange={(e) => setBerthRule(e.target.value as BerthRule)} options={rules.map((r) => ({ value: r, label: BERTH_RULE_LABELS[r] }))} />
+                <IdProofFields value={idProof} onChange={setIdProof} errors={idErrors} required={idRequired} holder={pax.find((p) => Number(p.age) >= 12)?.name.trim() || "one passenger aged 12 or over"} />
               </div>
 
               <div className="grid gap-3 p-4 sm:grid-cols-2">

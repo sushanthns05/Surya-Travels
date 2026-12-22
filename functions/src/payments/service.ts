@@ -290,6 +290,12 @@ export async function handleRazorpayWebhook(rawBody: Buffer, signature: string |
 
 type RefundStatus = "PENDING" | "PROCESSING" | "SUCCESSFUL" | "FAILED";
 
+/** The other refunds of the same payment on the same booking. */
+async function otherRefunds(refundId: string, r: FirebaseFirestore.DocumentData): Promise<{ amountPaise: number; status: RefundStatus }[]> {
+  const snap = await db().collection("refunds").where("bookingId", "==", r.bookingId).get();
+  return snap.docs.filter((d) => d.id !== refundId && d.data().paymentId === r.paymentId).map((d) => ({ amountPaise: Number(d.data().amountPaise ?? 0), status: d.data().status as RefundStatus }));
+}
+
 export async function setRefundStatus(refundId: string, status: RefundStatus, extra: Record<string, unknown> = {}) {
   const ref = db().collection("refunds").doc(refundId);
   const snap = await ref.get();
@@ -300,8 +306,14 @@ export async function setRefundStatus(refundId: string, status: RefundStatus, ex
   const bSnap = await bRef.get();
   if (bSnap.exists) {
     const b = bSnap.data() as BookingDoc;
-    const paymentStatus = status === "SUCCESSFUL" ? (r.amountPaise >= b.fare.totalPaise ? "REFUNDED" : "PARTIALLY_REFUNDED") : "REFUND_PENDING";
-    await bRef.update({ refund: { refundId, amountPaise: r.amountPaise, status }, paymentStatus, updatedAt: FieldValue.serverTimestamp() });
+    // A ticket can have several refunds (passengers cancelled at different times): it is settled once all are sent.
+    const others = await otherRefunds(refundId, r);
+    const sent = others.filter((o) => o.status === "SUCCESSFUL").reduce((n, o) => n + o.amountPaise, 0);
+    const waiting = status !== "SUCCESSFUL" || others.some((o) => o.status !== "SUCCESSFUL");
+    const paymentStatus = waiting ? "REFUND_PENDING" : r.amountPaise + sent >= b.fare.totalPaise ? "REFUNDED" : "PARTIALLY_REFUNDED";
+    // The booking shows its latest refund; an earlier one finishing later must not replace it.
+    const current = !b.refund?.refundId || b.refund.refundId === refundId;
+    await bRef.update({ ...(current ? { refund: { refundId, amountPaise: r.amountPaise, status } } : {}), paymentStatus, updatedAt: FieldValue.serverTimestamp() });
   }
   const label = { PENDING: "pending", PROCESSING: "being processed", SUCCESSFUL: "completed", FAILED: "failed" }[status];
   await createNotification(r.uid, {
@@ -337,9 +349,11 @@ export async function adminRefundAction(ctx: CallContext, input: { refundId: str
     const reason = (input.note ?? "").trim();
     if (reason.length < 3) fail("invalid-argument", "Give a reason for changing the refund amount.");
     const b = (await db().collection("bookings").doc(r.bookingId).get()).data() as BookingDoc | undefined;
-    const paid = b?.fare.totalPaise ?? r.amountPaise;
+    // Together, the refunds of one payment can never be more than what was paid.
+    const elsewhere = (await otherRefunds(input.refundId, r)).reduce((n, o) => n + o.amountPaise, 0);
+    const paid = Math.max(0, (b?.fare.totalPaise ?? r.amountPaise) - elsewhere);
     const amount = Math.round(input.amountPaise ?? -1);
-    if (!(amount >= 0 && amount <= paid)) fail("invalid-argument", `The refund must be between ₹0 and the amount paid (${formatINR(paid)}).`);
+    if (!(amount >= 0 && amount <= paid)) fail("invalid-argument", `The refund must be between ₹0 and ${elsewhere ? "what is left of the payment after its other refunds" : "the amount paid"} (${formatINR(paid)}).`);
     await ref.update({ amountPaise: amount, amountChangedBy: ctx.uid, amountNote: reason, updatedAt: FieldValue.serverTimestamp(), history: FieldValue.arrayUnion({ status: r.status, amountPaise: amount, at: Date.now() }) });
     if (b) await db().collection("bookings").doc(r.bookingId).update({ refund: { refundId: input.refundId, amountPaise: amount, status: r.status }, updatedAt: FieldValue.serverTimestamp() });
     await writeAuditAsync(ctx, { action: "refund.set_amount", entityType: "refund", entityId: input.refundId, before, after: { status: r.status, amountPaise: amount }, note: reason });

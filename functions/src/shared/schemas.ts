@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { TRAIN_CLASSES, ADMIN_ROLES } from "./types";
 import { isValidDateString, isValidTime } from "./time";
+import { BERTH_PREFERENCES, BERTH_RULES } from "./berths";
+import { QUOTAS } from "./tatkal";
 
 export const INDIAN_MOBILE_RE = /^[6-9]\d{9}$/;
 
@@ -29,8 +31,6 @@ export const nameSchema = z
   .max(60, "Name is too long")
   .regex(/^[A-Za-z][A-Za-z .'-]*$/, "Use letters, spaces, dots, apostrophes or hyphens only");
 
-export const BERTH_PREFERENCES = ["NO_PREF", "LOWER", "MIDDLE", "UPPER", "SIDE_LOWER", "SIDE_UPPER", "WINDOW", "AISLE"] as const;
-
 export const passengerSchema = z.object({
   name: nameSchema,
   age: z.coerce.number().int("Age must be a whole number").min(1, "Age must be at least 1").max(120, "Enter a valid age"),
@@ -45,10 +45,32 @@ export const contactSchema = z.object({
   email: emailSchema,
 });
 
+/**
+ * Photo ID of one passenger, checked against the original on board. Only the type and the last 4 characters are
+ * ever asked for or stored: a private company may not collect full Aadhaar numbers (Aadhaar Act, section 8A).
+ */
+export const ID_PROOF_TYPES = ["AADHAAR", "PAN", "VOTER_ID", "PASSPORT", "DRIVING_LICENCE"] as const;
+export type IdProofType = (typeof ID_PROOF_TYPES)[number];
+export const ID_PROOF_LABELS: Record<IdProofType, string> = {
+  AADHAAR: "Aadhaar",
+  PAN: "PAN card",
+  VOTER_ID: "Voter ID",
+  PASSPORT: "Passport",
+  DRIVING_LICENCE: "Driving licence",
+};
+export const idProofSchema = z
+  .object({
+    type: z.enum(ID_PROOF_TYPES, { errorMap: () => ({ message: "Choose a photo ID" }) }),
+    last4: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4}$/, "Enter only the last 4 characters of the ID"),
+  })
+  .refine((v) => v.type !== "AADHAAR" || /^\d{4}$/.test(v.last4), { message: "Enter the last 4 digits of the Aadhaar number", path: ["last4"] });
+export type IdProof = z.infer<typeof idProofSchema>;
+
 export const idempotencyKeySchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/, "Invalid idempotency key");
 export const couponCodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{3,20}$/, "Invalid coupon code");
 
 export const trainClassSchema = z.enum(TRAIN_CLASSES);
+export const trainQuotaSchema = z.enum(QUOTAS);
 
 export const trainBookingInputSchema = z.object({
   mode: z.literal("train"),
@@ -57,9 +79,14 @@ export const trainBookingInputSchema = z.object({
   from: z.string().min(2).max(6),
   to: z.string().min(2).max(6),
   classCode: trainClassSchema,
-  quota: z.enum(["GN", "TQ"]).default("GN"),
+  quota: trainQuotaSchema.default("GN"),
+  /** The total the customer was shown. Premium Tatkal fares move, so the server never charges more than this. */
+  quotedTotalPaise: z.number().int().min(0).optional(),
   passengers: z.array(passengerSchema).min(1, "Add at least one passenger").max(6, "Maximum 6 passengers per booking"),
   contact: contactSchema,
+  /** "Book only if…": when it can't be met, nothing is booked. */
+  berthRule: z.enum(BERTH_RULES).optional().default("NONE"),
+  idProof: idProofSchema.optional().nullable(),
   couponCode: couponCodeSchema.optional().nullable(),
   idempotencyKey: idempotencyKeySchema,
 });
@@ -72,6 +99,7 @@ export const busBookingInputSchema = z.object({
   droppingPointId: z.string().min(1).max(40),
   passengers: z.array(passengerSchema.extend({ seatId: z.string().min(1).max(8) })).min(1).max(6, "Maximum 6 seats per booking"),
   contact: contactSchema,
+  idProof: idProofSchema.optional().nullable(),
   couponCode: couponCodeSchema.optional().nullable(),
   idempotencyKey: idempotencyKeySchema,
 });

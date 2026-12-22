@@ -1,5 +1,7 @@
 import { db } from "./firebase";
 import {
+  DEFAULT_BOOKING_SETTINGS,
+  type BookingSettings,
   DEFAULT_CANCELLATION_RULES,
   DEFAULT_FEE_SETTINGS,
   DEFAULT_SMART_FARE_RULES,
@@ -8,6 +10,8 @@ import {
   type FeeSettings,
   type TatkalSettings,
   mergeTatkalSettings,
+  mergeQuotaSettings,
+  type QuotaSettings,
 } from "../shared";
 
 export interface ServerSettings {
@@ -15,6 +19,8 @@ export interface ServerSettings {
   cancellation: CancellationRules;
   smartFare: SmartFareRules;
   tatkal: TatkalSettings;
+  booking: BookingSettings;
+  quotas: QuotaSettings;
 }
 
 let cache: { at: number; value: ServerSettings } | null = null;
@@ -23,13 +29,15 @@ let cache: { at: number; value: ServerSettings } | null = null;
 export async function getSettings(): Promise<ServerSettings> {
   if (cache && Date.now() - cache.at < 300_000) return cache.value;
   try {
-    const [snap, tk] = await Promise.all([db().collection("appSettings").doc("operations").get(), db().collection("appSettings").doc("tatkal").get()]);
-    const d = (snap.data() ?? {}) as Partial<ServerSettings>;
+    const [snap, tk, qs] = await Promise.all(["operations", "tatkal", "quotas"].map((id) => db().collection("appSettings").doc(id).get()));
+    const d = (snap!.data() ?? {}) as Partial<ServerSettings>;
     const value: ServerSettings = {
       fees: { ...DEFAULT_FEE_SETTINGS, ...(d.fees ?? {}) },
       cancellation: { ...DEFAULT_CANCELLATION_RULES, ...(d.cancellation ?? {}) },
       smartFare: { ...DEFAULT_SMART_FARE_RULES, ...(d.smartFare ?? {}) },
-      tatkal: mergeTatkalSettings(tk.data() as Parameters<typeof mergeTatkalSettings>[0]),
+      tatkal: mergeTatkalSettings(tk!.data() as Parameters<typeof mergeTatkalSettings>[0]),
+      booking: { ...DEFAULT_BOOKING_SETTINGS, ...(d.booking ?? {}) },
+      quotas: mergeQuotaSettings(qs!.data() as Parameters<typeof mergeQuotaSettings>[0]),
     };
     cache = { at: Date.now(), value };
     return value;
@@ -41,6 +49,8 @@ export async function getSettings(): Promise<ServerSettings> {
       cancellation: { ...DEFAULT_CANCELLATION_RULES },
       smartFare: { ...DEFAULT_SMART_FARE_RULES },
       tatkal: mergeTatkalSettings(undefined),
+      booking: { ...DEFAULT_BOOKING_SETTINGS },
+      quotas: mergeQuotaSettings(undefined),
     };
   }
 }
@@ -69,6 +79,8 @@ export function cachedSettings(): ServerSettings {
       cancellation: { ...DEFAULT_CANCELLATION_RULES },
       smartFare: { ...DEFAULT_SMART_FARE_RULES },
       tatkal: mergeTatkalSettings(undefined),
+      booking: { ...DEFAULT_BOOKING_SETTINGS },
+      quotas: mergeQuotaSettings(undefined),
     }
   );
 }
