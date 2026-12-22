@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, Bus, Clock, Copy, Gauge, MapPin, RefreshCw, Share2, Navigation } from "lucide-react";
-import { busMotionAt, busPointAtKm, busRoadPointAtKm, roadCum } from "@shared";
+import { busDriveAt, busPointAtKm, busRoadPointAtKm, roadCum, type RoadMark } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
-import { TrackingMap, type MapMarker } from "@/components/tracking/TrackingMap";
+import { TrackingMap, type MapMarker, type MapRoadMark } from "@/components/tracking/TrackingMap";
 import { DayStrip } from "@/components/tracking/DayStrip";
 import { TimeCell } from "@/components/tracking/TimeCell";
 import { useAuth } from "@/contexts/AuthContext";
@@ -199,10 +199,23 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
         label: loc.fleetNo,
         sublabel: `${live.event?.text ?? ""}${live.speed !== null ? ` · ${live.speed} km/h` : ""}`,
         kind,
+        heading: live.heading ?? undefined,
       });
     }
     return list;
-  }, [loc, live.lat, live.lng, live.speed, live.event?.text]);
+  }, [loc, live.lat, live.lng, live.speed, live.heading, live.event?.text]);
+
+  // Signals, bumps, tolls and crossings where they are on this road (the map shows them when zoomed in).
+  const roadMarks = useMemo<MapRoadMark[]>(() => {
+    const poly = loc?.routePolyline ?? [];
+    const legStarts = loc?.routeLegStarts;
+    if (!loc?.roadMarks?.length || !legStarts || poly.length < 2) return [];
+    const cum = roadCum(poly);
+    const km = loc.stops.map((s) => s.distanceKmFromStart);
+    return loc.roadMarks.flatMap(([k, kind]) => (kind === "C" || kind === "H" ? [] : [{ id: `${kind}${k}`, kind, label: MARK_NAME[kind], ...busRoadPointAtKm(poly, cum, legStarts, km, k) }]));
+    // The road and what is on it stay the same between refreshes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loc?.routePolyline, loc?.routeLegStarts, loc?.roadMarks]);
 
   const handleCreateShare = async () => {
     if (!loc) return;
@@ -290,7 +303,7 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
             icon={<Gauge className="size-3.5" />}
             label="Speed"
             value={live.speed !== null ? `${live.speed} km/h` : "—"}
-            sub={live.moving ? (live.speed! < 15 ? "Moving slowly" : "On the move") : live.started && !live.finished ? "Standing" : loc.trackingStatus === "COMPLETED" ? "Journey over" : "Not started yet"}
+            sub={live.on ? (live.on.waiting ? "Waiting at a red signal" : SLOWING_FOR[live.on.kind]) : live.moving ? (live.speed! < 15 ? "Moving slowly" : "On the move") : live.started && !live.finished ? "Standing" : loc.trackingStatus === "COMPLETED" ? "Journey over" : "Not started yet"}
           />
           <MiniStat
             icon={<MapPin className="size-3.5" />}
@@ -321,6 +334,8 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
           <TrackingMap
             polyline={loc.routePolyline}
             markers={markers}
+            roadMarks={roadMarks}
+            redMark={live.on?.waiting ? `${live.on.kind}${live.on.km}` : null}
             dataMode={loc.dataMode === "LIVE" ? "LIVE" : undefined}
             focusPoint={live.lat !== null && live.lng !== null ? [live.lat, live.lng] : null}
             estimatedLabel={loc.dataMode === "LIVE" && loc.freshness === "STALE" ? "GPS signal is a few minutes old" : null}
@@ -432,10 +447,14 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
 
 type Live = ReturnType<typeof useBusLive>;
 
+const NO_MARKS: RoadMark[] = [];
+const MARK_NAME = { S: "Traffic signal", B: "Speed bump", T: "Toll plaza", L: "Railway level crossing" } as const;
+const SLOWING_FOR = { S: "Passing a traffic signal", B: "Slowing for a speed bump", T: "Passing the toll plaza", L: "Crossing the railway line", C: "Slowing for a bend", H: "Taking a hairpin bend" } as const;
+
 /** A refresh without the road keeps the road already on the page. */
 function keepRoad(prev: BusLiveLocation | null, next: BusLiveLocation): BusLiveLocation {
   if (next.routePolyline.length || !prev || prev.busId !== next.busId) return next;
-  return { ...next, routePolyline: prev.routePolyline, routeLegStarts: prev.routeLegStarts };
+  return { ...next, routePolyline: prev.routePolyline, routeLegStarts: prev.routeLegStarts, roadMarks: prev.roadMarks };
 }
 
 /**
@@ -460,7 +479,7 @@ function useBusLive(loc: BusLiveLocation | null) {
     return { poly, legStarts, cum: roadCum(poly) };
   }, [loc?.routePolyline, loc?.routeLegStarts, loc?.stops.length]);
   return useMemo(() => {
-    const blank = { lat: null as number | null, lng: null as number | null, km: 0, speed: null as number | null, moving: false, started: false, finished: false, atStop: null as number | null, legFrom: -1, next: null as BusLiveLocation["stops"][number] | null, nextKm: 0, event: null as BusLiveLocation["event"] };
+    const blank = { lat: null as number | null, lng: null as number | null, km: 0, speed: null as number | null, moving: false, started: false, finished: false, atStop: null as number | null, heading: null as number | null, on: null as ReturnType<typeof busDriveAt>["at"], legFrom: -1, next: null as BusLiveLocation["stops"][number] | null, nextKm: 0, event: null as BusLiveLocation["event"] };
     if (!loc) return blank;
     const t = now + offset.current;
     const stops = loc.stops;
@@ -472,12 +491,22 @@ function useBusLive(loc: BusLiveLocation | null) {
     let lat = loc.latitude;
     let lng = loc.longitude;
     let atStop: number | null = null;
+    let heading: number | null = null;
+    let on: ReturnType<typeof busDriveAt>["at"] = null;
     const run = loc.dataMode !== "LIVE" ? loc.run ?? [] : [];
     if (run.length && t >= run[0]!.t0 && t <= run[run.length - 1]!.t1) {
-      const m = busMotionAt(run, t);
+      const m = busDriveAt(run, loc.roadMarks ?? NO_MARKS, `${loc.busId}|${loc.tripId}`, t);
+      on = m.at;
       km = m.km;
       speed = m.speedKmh;
-      const p = road ? busRoadPointAtKm(road.poly, road.cum, road.legStarts, pts.map((x) => x.km), km) : busPointAtKm(pts, km);
+      const at = (k: number) => (road ? busRoadPointAtKm(road.poly, road.cum, road.legStarts, pts.map((x) => x.km), k) : busPointAtKm(pts, k));
+      const p = at(km);
+      // Which way the bus points: along the road from just behind it to just ahead.
+      const back = at(Math.max(0, km - 0.008));
+      const front = at(km + 0.008);
+      const east = (front.lng - back.lng) * Math.cos((p.lat * Math.PI) / 180);
+      const north = front.lat - back.lat;
+      if (east || north) heading = (Math.atan2(east, north) * 180) / Math.PI;
       lat = p.lat;
       lng = p.lng;
       if (m.seg?.kind === "DWELL" && m.seg.stop != null) atStop = m.seg.stop;
@@ -500,6 +529,8 @@ function useBusLive(loc: BusLiveLocation | null) {
         event = arrived !== null && t - arrived < 60_000 ? { kind: "ARRIVED", text: `Arrived at ${s.name}`, since: arrived } : loc.event?.kind === "HALTED" ? loc.event : { kind: "HALTED", text: `Halted at ${s.name}`, since: arrived };
       } else if (loc.event && ["ARRIVED", "HALTED"].includes(loc.event.kind)) {
         event = { kind: "DEPARTED", text: `Departed ${stops[legFrom]!.name}`, since: t };
+      } else if (on?.waiting) {
+        event = { kind: "SIGNAL", text: "Waiting at a red signal", since: null };
       }
     }
     return {
@@ -511,6 +542,8 @@ function useBusLive(loc: BusLiveLocation | null) {
       started,
       finished,
       atStop,
+      heading,
+      on,
       legFrom,
       next,
       nextKm: next ? Math.round(Math.max(0, next.distanceKmFromStart - km) * 10) / 10 : 0,
@@ -527,6 +560,7 @@ const EVENT_TONE: Record<string, string> = {
   RUNNING: "border-line bg-canvas/60 text-navy-900",
   INCIDENT: "border-amber-200 bg-amber-50 text-amber-900",
   REACHED: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  SIGNAL: "border-red-200 bg-red-50 text-red-900",
   NOT_STARTED: "border-line bg-canvas/60 text-navy-900",
 };
 

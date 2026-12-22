@@ -70,7 +70,7 @@ function hash(text: string): number {
   return h >>> 0;
 }
 /** A number in [0, 1) fixed by the text. */
-const rnd = (text: string) => (Math.imul(hash(text), 2654435761) >>> 0) / 4_294_967_296;
+export const seededRandom = (text: string) => (Math.imul(hash(text), 2654435761) >>> 0) / 4_294_967_296;
 
 const INCIDENTS: Record<BusIncidentCode, { label: string; note: (place: string) => string }> = {
   TRAFFIC: { label: "Heavy traffic", note: (p) => `Slow, bumper-to-bumper traffic near ${p}` },
@@ -85,8 +85,11 @@ const INCIDENTS: Record<BusIncidentCode, { label: string; note: (place: string) 
 
 export const busIncidentInfo = (code: BusIncidentCode) => INCIDENTS[code];
 
-/** What happens on each stretch of this run (the same every time for a bus and date). */
-export function busRunIncidents(seed: string, stops: BusRunStopIn[], night: boolean): Omit<BusIncident, "start" | "end">[] {
+/**
+ * What happens on each stretch of this run (the same every time for a bus and date). With `marks`, what is really on
+ * the road (busDrive.ts), a toll queue, a closed gate or a long signal happens at a real one, or not at all.
+ */
+export function busRunIncidents(seed: string, stops: BusRunStopIn[], night: boolean, marks?: readonly (readonly [km: number, kind: string])[]): Omit<BusIncident, "start" | "end">[] {
   const out: Omit<BusIncident, "start" | "end">[] = [];
   const longRun = stops[stops.length - 1]!.km - stops[0]!.km > 250;
   const cap = night && longRun ? 4 : longRun ? 3 : 2;
@@ -95,8 +98,8 @@ export function busRunIncidents(seed: string, stops: BusRunStopIn[], night: bool
     const b = stops[i + 1]!;
     const km = b.km - a.km;
     if (km < 3) continue;
-    const r = rnd(`${seed}|leg${i}`);
-    const r2 = rnd(`${seed}|leg${i}|size`);
+    const r = seededRandom(`${seed}|leg${i}`);
+    const r2 = seededRandom(`${seed}|leg${i}|size`);
     const city = !!b.sameCity || a.kind === "BOARDING" || b.kind === "DROPPING";
     let code: BusIncidentCode | null = null;
     if (a.state && b.state && a.state !== b.state && r < 0.7) code = "CHECKPOST";
@@ -107,7 +110,13 @@ export function busRunIncidents(seed: string, stops: BusRunStopIn[], night: bool
     else if (r < 0.37) code = "LEVEL_CROSSING";
     else if (r < 0.385) code = "TYRE";
     if (!code) continue;
-    const at = a.km + km * (0.2 + 0.6 * rnd(`${seed}|leg${i}|at`));
+    let at = a.km + km * (0.2 + 0.6 * seededRandom(`${seed}|leg${i}|at`));
+    const need = code === "TOLL" ? "T" : code === "LEVEL_CROSSING" ? "L" : code === "SIGNAL" ? "S" : null;
+    if (marks && need) {
+      const real = marks.filter(([k, kind]) => kind === need && k > a.km + 0.5 && k < b.km - 0.5);
+      if (!real.length) continue;
+      at = real[Math.floor(seededRandom(`${seed}|leg${i}|at`) * real.length)]![0];
+    }
     const crawl = code === "TRAFFIC" || code === "ROAD_WORKS" || code === "RAIN";
     const crawlKm = crawl ? Math.min(km * 0.5, code === "RAIN" ? 6 + 8 * r2 : code === "ROAD_WORKS" ? 1.5 + 2.5 * r2 : 1 + 2 * r2) : 0;
     const crawlKmh = code === "RAIN" ? 30 : code === "ROAD_WORKS" ? 12 : 7;
@@ -121,16 +130,16 @@ export function busRunIncidents(seed: string, stops: BusRunStopIn[], night: bool
 
 /** How early the bus gets to a stop when it has time in hand: mostly a minute or two, now and then 5–10 (ms). */
 function earlyMs(seed: string, i: number, legMs: number): number {
-  const r = rnd(`${seed}|early${i}`);
-  const r2 = rnd(`${seed}|early${i}|n`);
+  const r = seededRandom(`${seed}|early${i}`);
+  const r2 = seededRandom(`${seed}|early${i}|n`);
   const min = r < 0.6 ? -1 + 3 * r2 : r < 0.9 ? 2 + 3 * r2 : 5 + 5 * r2;
   return Math.min(min * MIN, legMs * 0.15);
 }
 
 /** How long after its time the bus pulls out: half the time at once, half the time a minute or few (late boarders). */
 function slipMs(seed: string, i: number, first: boolean): number {
-  const r = rnd(`${seed}|slip${i}`);
-  const r2 = rnd(`${seed}|slip${i}|n`);
+  const r = seededRandom(`${seed}|slip${i}`);
+  const r2 = seededRandom(`${seed}|slip${i}|n`);
   return Math.round((r < 0.5 ? (first ? 60 : 30) * r2 : first ? 120 + 180 * r2 : 60 + 120 * r2) * 1000);
 }
 

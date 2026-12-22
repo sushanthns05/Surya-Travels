@@ -157,7 +157,7 @@ export async function handleTrackingRequest(
       if (sub === "location") {
         const loc = await getBusLiveLocation(busId, tripId, Date.now());
         // A refresh: the page already has the road.
-        if (url.searchParams.get("lite") === "1") sendJson(res, 200, { ...loc, routePolyline: [], routeLegStarts: undefined, lite: true });
+        if (url.searchParams.get("lite") === "1") sendJson(res, 200, { ...loc, routePolyline: [], routeLegStarts: undefined, roadMarks: undefined, lite: true });
         else sendJson(res, 200, loc);
         return true;
       }

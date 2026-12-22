@@ -8,7 +8,8 @@ import {
   addDays,
   buildBusRun,
   busCities,
-  busMotionAt,
+  busDriveAt,
+  type RoadMark,
   busCorridor,
   busPointAtKm,
   busRoadPointAtKm,
@@ -21,7 +22,7 @@ import {
   type Bus,
   type BusRunStopIn,
 } from "../shared";
-import { busRoad } from "../catalog/demoCatalog";
+import { busRoad, busRoadMarks } from "../catalog/demoCatalog";
 import {
   classifyFreshness,
   getCityCoords,
@@ -176,7 +177,7 @@ function defaultStopsForBus(bus: Bus): MetaStop[] {
  * The real road the bus drives, joined up from its route's mapped stretches, with the point where each stretch
  * starts. Only for a bus that calls at its route's bus stands in order (not one an admin has re-stopped).
  */
-function roadForBus(bus: Bus): { poly: [number, number][]; legStarts: number[] } | null {
+function roadForBus(bus: Bus): { poly: [number, number][]; legStarts: number[]; marks: RoadMark[] } | null {
   const found = busCorridor(bus.fromCityId, bus.toCityId);
   if (!found) return null;
   const legs = busRoad(found.corridor);
@@ -194,7 +195,14 @@ function roadForBus(bus: Bus): { poly: [number, number][]; legStarts: number[] }
     legStarts.push(poly.length);
     poly.push(...part);
   }
-  return { poly, legStarts };
+  const legMarks = busRoadMarks(c);
+  const km = busStops(bus).map((p) => p.km ?? 0);
+  const marks: RoadMark[] = [];
+  parts.forEach((_, i) => {
+    const leg = found.reversed ? [...(legMarks[legs.length - 1 - i] ?? [])].reverse() : (legMarks[i] ?? []);
+    for (const [share, kind] of leg) marks.push([Math.round((km[i]! + (found.reversed ? 1 - share : share) * (km[i + 1]! - km[i]!)) * 1000) / 1000, kind]);
+  });
+  return { poly, legStarts, marks };
 }
 
 const roadCumCache = new Map<string, number[]>();
@@ -426,6 +434,7 @@ export function formatBusLocation(
     stops,
     routePolyline: meta.road ? meta.road.poly : stopsRaw.map((s) => [s.lat, s.lng]),
     routeLegStarts: meta.road?.legStarts,
+    roadMarks: meta.road?.marks,
     driverContactAvailable: false,
   };
 }
@@ -462,7 +471,7 @@ export function busRunAt(meta: Meta, date: string, now: number) {
   const seed = `${meta.id}|${date}`;
   const hour = Number((meta.departureTime || "12:00").slice(0, 2));
   const night = hour >= 19 || hour < 5;
-  const all = process.env.RUN_INCIDENTS === "false" ? [] : busRunIncidents(seed, stops, night);
+  const all = process.env.RUN_INCIDENTS === "false" ? [] : busRunIncidents(seed, stops, night, meta.road?.marks.length ? meta.road.marks : undefined);
   const truth = buildBusRun(seed, stops, all, { real: true });
   // What has happened so far is known; what is still ahead of the bus is not.
   const known = new Set(truth.incidents.filter((x) => x.start <= now).map((x) => `${x.leg}|${x.code}`));
@@ -477,7 +486,7 @@ function simulateBusLocation(meta: Meta, tripId: string, now: number): BusLiveLo
   const { stops, truth, forecast, arrKnown, depKnown } = busRunAt(meta, date, now);
   const last = stops.length - 1;
   const totalKm = stops[last]!.km;
-  const motion = busMotionAt(truth.segs, now);
+  const motion = busDriveAt(truth.segs, meta.road?.marks ?? [], `${meta.id}|${date}`, now);
   const started = depKnown[0] !== null;
   const finished = arrKnown[last] !== null;
   const road = meta.road;
@@ -589,6 +598,7 @@ function simulateBusLocation(meta: Meta, tripId: string, now: number): BusLiveLo
     stops: out,
     routePolyline: road ? road.poly : stops.map((s) => [s.lat, s.lng]),
     routeLegStarts: road?.legStarts,
+    roadMarks: road?.marks,
     driverContactAvailable: false,
     event,
     incident: current ? { code: current.code, label: current.label, note: current.note, minutes: current.minutes, start: current.start, end: current.end } : null,

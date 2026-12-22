@@ -1,5 +1,5 @@
 import type { BusRunSeg } from "../shared/busRun";
-import type { DelayUpdate } from "../shared";
+import type { DelayUpdate, RoadMark } from "../shared";
 
 export type DataMode = "LIVE" | "SCHEDULE" | "UNAVAILABLE";
 
@@ -168,6 +168,8 @@ export interface BusLiveLocation {
   routePolyline: [number, number][];
   /** Where each stretch between two stops starts in routePolyline (the real road). */
   routeLegStarts?: number[];
+  /** Signals, speed bumps, tolls, railway crossings and sharp bends on the road: [km from the first stop, kind]. */
+  roadMarks?: RoadMark[];
   driverContactAvailable: boolean;
   /** Without live GPS: what the bus is doing now, what is holding it up, and what has held it up. */
   event?: BusRunEvent | null;

@@ -1,5 +1,5 @@
 // Fetches the road each Surya bus route drives (OpenStreetMap data via the public OSRM router), simplifies it
-// (every bend kept to about 10 m) and writes functions/src/catalog/busRoads.json. Run once when routes change:
+// (every bend kept to about 3 m) and writes functions/src/catalog/busRoads.json. Run once when routes change:
 //   node scripts/fetch-bus-roads.mjs                    all routes
 //   node scripts/fetch-bus-roads.mjs bengaluru-kumta    only the routes named; the others keep their road
 // Only bus stand coordinates are sent.
@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { BUS_CORRIDORS } = require("../functions/lib/shared/busRoutes.js");
 
-const TOL_M = 10;
+const TOL_M = 3;
 const toXY = (lat0) => ([lat, lng]) => [lng * 111320 * Math.cos((lat0 * Math.PI) / 180), lat * 110540];
 function simplify(pts) {
   if (pts.length < 3) return pts;
@@ -46,7 +46,8 @@ function decode(str, precision = 6) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const FILE = new URL("../functions/src/catalog/busRoads.json", import.meta.url);
 const only = process.argv.slice(2);
-const out = only.length ? JSON.parse(readFileSync(FILE, "utf8")) : {};
+const before = JSON.parse(readFileSync(FILE, "utf8"));
+const out = only.length ? before : {};
 for (const c of BUS_CORRIDORS) {
   if (only.length && !only.includes(`${c.from}-${c.to}`)) continue;
   const pts = [...c.start.map((p) => [p[2], p[3]]), ...c.via.map((p) => [p[3], p[4]]), ...c.end.map((p) => [p[2], p[3]])];
@@ -79,6 +80,9 @@ for (const c of BUS_CORRIDORS) {
     }
     return { km: Math.round(leg.distance / 100) / 10, pts: simplify(line).map(([la, ln]) => [Math.round(la * 1e5) / 1e5, Math.round(ln * 1e5) / 1e5]) };
   });
+  // Timetables are worked out from these distances: a small difference in a new download must not move them.
+  const old = before[`${c.from}-${c.to}`];
+  if (old?.length === legs.length) legs.forEach((l, i) => { if (Math.abs(l.km - old[i].km) <= Math.max(0.3, old[i].km * 0.02)) l.km = old[i].km; else console.log(`  leg ${i}: ${old[i].km} -> ${l.km} km`); });
   out[`${c.from}-${c.to}`] = legs;
   console.log(`${c.from}-${c.to}`, legs.length, "legs", Math.round(r.distance / 1000), "km", legs.reduce((n, l) => n + l.pts.length, 0), "points");
   await sleep(1200);

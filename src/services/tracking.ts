@@ -1,7 +1,7 @@
 import { io, type Socket } from "socket.io-client";
 import { auth } from "@/firebase/config";
 import { fetchRetry } from "@/services/fetchRetry";
-import type { BusRunSeg } from "@shared";
+import type { BusRunSeg, RoadMark } from "@shared";
 
 export const TRACKING_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ||
@@ -195,6 +195,8 @@ export interface BusLiveLocation {
   stops: BusStopPoint[];
   routePolyline: [number, number][];
   routeLegStarts?: number[];
+  /** What is on the road: [km from the first stop, kind]. */
+  roadMarks?: RoadMark[];
   /** A refresh without the road (the page keeps the one it has). */
   lite?: boolean;
   driverContactAvailable: boolean;

@@ -5,6 +5,7 @@
 import { NETWORK_CORRIDORS, TRUNK_CORRIDORS } from "./networkCorridors";
 import { buildCityLinks, LINK_CC_BASE } from "./cityLinks";
 import BUS_ROADS from "./busRoads.json";
+import BUS_ROAD_MARKS from "./busRoadMarks.json";
 import {
   getLayout,
   getStation,
@@ -17,6 +18,7 @@ import {
   type BusAcType,
   BUS_CORRIDORS,
   type BusCorridor,
+  type RoadMarkKind,
   type BusPoint,
   type BusSeatType,
   type Train,
@@ -872,6 +874,12 @@ const BUS_GHATS = new Set(["sakleshpur>uppinangady", "uppinangady>sakleshpur", "
 export function busRoad(c: BusCorridor): { km: number; pts: [number, number][] }[] | null {
   const legs = (BUS_ROADS as unknown as Record<string, { km: number; pts: [number, number][] }[]>)[`${c.from}-${c.to}`];
   return legs && legs.length === c.start.length + c.via.length + c.end.length - 1 ? legs : null;
+}
+
+/** What is on each stretch of a corridor's road (signals, bumps, tolls, crossings, bends): [share of the stretch, kind]. */
+export function busRoadMarks(c: BusCorridor): [number, RoadMarkKind][][] {
+  const legs = (BUS_ROAD_MARKS as unknown as Record<string, [number, RoadMarkKind][][]>)[`${c.from}-${c.to}`];
+  return legs && legs.length === (busRoad(c)?.length ?? -1) ? legs : [];
 }
 
 /** Average road speed between two points (km/h), halts excluded. */
