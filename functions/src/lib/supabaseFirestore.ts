@@ -333,8 +333,7 @@ class SbQuery {
   async get(): Promise<{ empty: boolean; size: number; docs: SbDocSnapshot[] }> {
     // PostgREST returns at most 1,000 rows per request (the project's max-rows setting), so read in pages.
     const PAGE = 1000;
-    let rows: Array<{ id: string; data: Dict }> = [];
-    for (let from = 0; ; from += PAGE) {
+    const readPage = async (from: number) => {
       const { data, error } = await client()
         .from(TABLE)
         .select("id,data")
@@ -342,9 +341,14 @@ class SbQuery {
         .order("id", { ascending: true })
         .range(from, from + PAGE - 1);
       if (error) throw new Error(`[supabase] query ${this.collectionPath}: ${error.message}`);
-      const page = (data ?? []) as Array<{ id: string; data: Dict }>;
-      rows = rows.concat(page);
-      if (page.length < PAGE) break;
+      return (data ?? []) as Array<{ id: string; data: Dict }>;
+    };
+    let rows = await readPage(0);
+    // Large collections (the train catalogue) go on three pages at a time, which loads them much sooner.
+    for (let from = PAGE, more = rows.length === PAGE; more; from += 3 * PAGE) {
+      const pages = await Promise.all([0, 1, 2].map((i) => readPage(from + i * PAGE)));
+      rows = rows.concat(...pages);
+      more = pages[2]!.length === PAGE;
     }
     for (const f of this.filters) {
       rows = rows.filter((r) => matchesFilter(r.data, f.field, f.op, f.value));

@@ -1,5 +1,6 @@
 import { httpsCallable, type HttpsCallable } from "firebase/functions";
 import { auth, functions, USE_EMULATORS } from "@/firebase/config";
+import { fetchRetry } from "@/services/fetchRetry";
 
 type Fn = "publicApi" | "customerApi" | "paymentApi" | "adminApi";
 const cache = new Map<Fn, HttpsCallable<unknown, unknown>>();
@@ -34,12 +35,10 @@ async function callHttp<T>(fn: Fn, op: string, data: unknown): Promise<T> {
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE_URL}/api/${fn}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ op, data }),
-      signal: AbortSignal.timeout(60_000),
-    });
+    const url = `${API_BASE_URL}/api/${fn}`;
+    const init = () => ({ method: "POST", headers, body: JSON.stringify({ op, data }), signal: AbortSignal.timeout(60_000) });
+    // Searches and look-ups are safe to repeat; bookings, payments and changes are sent once only.
+    res = fn === "publicApi" && op !== "dataWrite" ? await fetchRetry(url, init) : await fetch(url, init());
   } catch {
     throw new ApiError(
       "We could not reach Surya Travels servers. Please check your connection and try again.",

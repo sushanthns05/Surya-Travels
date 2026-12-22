@@ -1,5 +1,5 @@
 import http from "node:http";
-import { invalidateCaches } from "./lib/catalogCache";
+import { invalidateCaches, warmCatalog } from "./lib/catalogCache";
 import { retryFailedEmails } from "./notifications/messages";
 import { migrateTatkalSplit, releaseDueTatkal } from "./trains/tatkal";
 import { adminAuth, ROLE_CLAIM, BLOCK_CLAIM } from "./lib/firebase";
@@ -323,7 +323,13 @@ assignMissingPnrs()
   .then((n) => n && console.log(`Gave ${n} train bookings a PNR`))
   .catch((e) => console.error("PNR backfill failed", e instanceof Error ? e.message : String(e)));
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Surya Travels API + Socket.IO listening on port ${PORT}`);
+// Trains and buses are loaded before the port opens: on a new version the host keeps the old server answering until
+// then, so nobody waits for the first load. If the database is slow the server opens anyway after 30 seconds.
+const startedAt = Date.now();
+void warmCatalog(30_000).then((ready) => {
+  console.log(`Catalogue ${ready ? "loaded" : "not loaded yet"} after ${Date.now() - startedAt} ms`);
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`Surya Travels API + Socket.IO listening on port ${PORT}`);
+  });
 });
 

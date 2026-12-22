@@ -55,6 +55,18 @@ describe("Supabase adapter", () => {
     expect((await db.collection("trains").where("n", ">=", 2400).get()).size).toBe(100);
   });
 
+  it("reads every row once, in order, whatever the size", async () => {
+    for (const n of [999, 1000, 1001, 4000, 4500]) {
+      const name = `pages-${n}`;
+      for (let i = 0; i < n; i++) {
+        const id = String(i).padStart(5, "0");
+        rows.set(key(name, id), { collection: name, id, data: { i } });
+      }
+      const ids = (await db.collection(name).get()).docs.map((d: { id: string }) => d.id);
+      expect(ids).toEqual(Array.from({ length: n }, (_, i) => String(i).padStart(5, "0")));
+    }
+  });
+
   it("create() fails when the document exists", async () => {
     await db.collection("chartRuns").doc("r1").create({ a: 1 });
     await expect(db.collection("chartRuns").doc("r1").create({ a: 2 })).rejects.toThrow(/already exists/);

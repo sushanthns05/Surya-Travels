@@ -53,6 +53,20 @@ export async function catalog<T>(kind: Kind, now = Date.now()): Promise<(T & { i
   return (await loading[kind]!).items as (T & { id: string })[];
 }
 
+/** Loads both catalogues ahead of the first search. Never fails, and gives up waiting after `maxMs`. */
+export async function warmCatalog(maxMs: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const loaded = Promise.all([catalog("trains"), catalog("buses")]).then(
+    () => true,
+    (e) => {
+      console.error("Loading the catalogue at start failed", e instanceof Error ? e.message : String(e));
+      return false;
+    },
+  );
+  const late = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), maxMs)));
+  return Promise.race([loaded, late]).finally(() => clearTimeout(timer));
+}
+
 /** Call after trains or buses change: reloads this server's copy now and tells other servers. */
 export async function catalogChanged(...kinds: Kind[]): Promise<void> {
   for (const k of kinds) delete cache[k];

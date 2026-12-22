@@ -1,5 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 import { auth } from "@/firebase/config";
+import { fetchRetry } from "@/services/fetchRetry";
 import type { BusRunSeg } from "@shared";
 
 export const TRACKING_API_BASE =
@@ -215,7 +216,9 @@ async function requestJson<T>(path: string, init: RequestInit = {}, authRequired
   }
   let res: Response;
   try {
-    res = await fetch(`${TRACKING_API_BASE}${path}`, { ...init, headers, signal: AbortSignal.timeout(45_000) });
+    const url = `${TRACKING_API_BASE}${path}`;
+    const request = () => ({ ...init, headers, signal: AbortSignal.timeout(45_000) });
+    res = (init.method ?? "GET") === "GET" ? await fetchRetry(url, request, [1_000, 3_000, 6_000]) : await fetch(url, request());
   } catch {
     // Timeouts and network drops come through as browser errors ("signal timed out", "Failed to fetch").
     throw new Error("We could not reach Surya Travels servers just now. Please check your connection and try again.");
