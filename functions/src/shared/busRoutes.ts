@@ -374,6 +374,24 @@ export const BUS_CORRIDORS: BusCorridor[] = [
     ],
     end: [["Kumta Bus Stand", 539, 14.4251, 74.4189]],
   },
+  {
+    from: "bengaluru",
+    to: "bidar",
+    start: [["Majestic (Kempegowda Bus Station)", 0, 12.9774, 77.5713], ["Yeshwanthpur", 7, 13.0237, 77.5503], ["Nelamangala", 27, 13.0977, 77.3934]],
+    via: [
+      ["tumakuru", "Tumakuru KSRTC Bus Stand", 70, 13.3379, 77.1173],
+      ["sira", "Sira Bus Stand", 120, 13.7414, 76.9047],
+      ["chitradurga", "Chitradurga KSRTC Bus Stand", 200, 14.2251, 76.398],
+      ["hosapete", "Hosapete Bus Stand", 335, 15.2689, 76.3909],
+      ["sindhanur", "Sindhanur Bus Stand", 410, 15.77, 76.755],
+      ["lingasugur", "Lingasugur Bus Stand", 455, 16.157, 76.521],
+      ["shahapur", "Shahapur Bus Stand", 530, 16.697, 76.842],
+      ["jewargi", "Jewargi Bus Stand", 570, 17.013, 76.774],
+      ["kalaburagi", "Kalaburagi Central Bus Stand", 610, 17.3297, 76.8343],
+      ["humnabad", "Humnabad Bus Stand", 676, 17.77, 77.13],
+    ],
+    end: [["Bidar Central Bus Stand", 721, 17.9149, 77.5046]],
+  },
 ];
 
 /** Towns bus routes call at that are not in the base city list: id, name, state. */

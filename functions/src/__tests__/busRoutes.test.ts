@@ -27,8 +27,8 @@ describe("Surya bus routes", () => {
     expect(b.durationMin).toBeLessThan(9 * 60);
   });
 
-  it("coastal towns have direct buses to and from Bengaluru", () => {
-    for (const town of ["udupi", "kundapura", "byndoor", "bhatkal", "murdeshwar", "honnavar", "kumta"]) {
+  it("coastal towns, Humnabad and Bidar have direct buses to and from Bengaluru", () => {
+    for (const town of ["udupi", "kundapura", "byndoor", "bhatkal", "murdeshwar", "honnavar", "kumta", "humnabad", "bidar"]) {
       expect(buses.filter((b) => busSegment(b, "bengaluru", town)).length, town).toBeGreaterThanOrEqual(5);
       expect(buses.filter((b) => busSegment(b, town, "bengaluru")).length, town).toBeGreaterThanOrEqual(5);
     }
