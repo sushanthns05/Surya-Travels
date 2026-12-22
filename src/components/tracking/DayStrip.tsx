@@ -19,10 +19,10 @@ function label(date: string, offset: number): { top: string; bottom: string } {
   return { top, bottom };
 }
 
-/** Pick which run to track: today or any of the next 4 days (and yesterday's while it is still running). */
-export function DayStrip({ value, onPick, liveDate }: { value: string; onPick: (date: string) => void; liveDate?: string | null }) {
+/** Pick which run to track: today or any of the next 4 days, and yesterday's while it is still running (or always, with `yesterday`). */
+export function DayStrip({ value, onPick, liveDate, yesterday = false }: { value: string; onPick: (date: string) => void; liveDate?: string | null; yesterday?: boolean }) {
   // Yesterday's run is offered while it is still on the move (a journey that started last evening).
-  const withYesterday = !!liveDate && liveDate < todayDateInput();
+  const withYesterday = yesterday || (!!liveDate && liveDate < todayDateInput());
   const dates = upcomingDates(4, withYesterday || value < todayDateInput());
   const first = withYesterday || value < todayDateInput() ? -1 : 0;
   return (

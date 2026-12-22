@@ -146,6 +146,12 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
     return () => clearInterval(id);
   }, [load]);
 
+  // Opened without a date: go on to the trip that was found, so live updates (kept per date) reach the page.
+  const foundTrip = !shareMode && tripId === "current" ? loc?.tripId : undefined;
+  useEffect(() => {
+    if (foundTrip) navigate(`/tracking/buses/${encodeURIComponent(busId)}/${foundTrip}`, { replace: true });
+  }, [foundTrip, busId, navigate]);
+
   // Real-time Socket.IO subscription
   useEffect(() => {
     let active = true;
@@ -260,7 +266,7 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
 
         {!shareMode && (
           <div className="mt-4">
-            <DayStrip value={tripId === "current" ? loc.tripId : tripId} onPick={(d) => navigate(`/tracking/buses/${encodeURIComponent(busId)}/${d}`)} />
+            <DayStrip yesterday liveDate={loc.trackingStatus === "ACTIVE" ? loc.tripId : null} value={tripId === "current" ? loc.tripId : tripId} onPick={(d) => navigate(`/tracking/buses/${encodeURIComponent(busId)}/${d}`)} />
           </div>
         )}
 

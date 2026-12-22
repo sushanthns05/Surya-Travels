@@ -42,6 +42,7 @@ export const router = createBrowserRouter([
       { path: "/tracking/trains/:trainNumber", element: <TrainTrackingDetailPage /> },
       { path: "/tracking/trains/:trainNumber/:journeyDate", element: <TrainTrackingDetailPage /> },
       { path: "/tracking/buses", element: <BusTrackingSearchPage /> },
+      { path: "/tracking/buses/:busId", element: <BusTrackingDetailPage /> },
       { path: "/tracking/buses/:busId/:tripId", element: <BusTrackingDetailPage /> },
       { path: "/track/share/:shareToken", element: <BusTrackingDetailPage shareMode /> },
       { path: "/buses", element: <ModeLandingPage mode="bus" /> },

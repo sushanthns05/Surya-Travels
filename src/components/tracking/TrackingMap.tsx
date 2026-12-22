@@ -208,12 +208,19 @@ export function TrackingMap({
     const map = mapRef.current;
     if (!map) return;
     const target = focusPoint ?? (markers.find((m) => m.kind === "train" || m.kind.startsWith("bus")) ? [markers.find((m) => m.kind === "train" || m.kind.startsWith("bus"))!.lat, markers.find((m) => m.kind === "train" || m.kind.startsWith("bus"))!.lng] : null);
-    if (target) map.setView(target as [number, number], 12, { animate: true });
+    if (target) map.setView(target as [number, number], Math.max(map.getZoom(), 12), { animate: true });
   };
 
   return (
-    <div className={fullscreen ? "fixed inset-0 z-50 bg-white" : "relative overflow-hidden rounded-2xl border border-line bg-white shadow-sm"}>
-      <div ref={containerRef} className={fullscreen ? "h-full w-full" : `w-full ${heightClass}`} />
+    <div
+      className={fullscreen ? "fixed inset-0 z-50 bg-white" : "relative overflow-hidden rounded-2xl border border-line bg-white shadow-sm"}
+      style={fullscreen ? { margin: 0 } : undefined}
+    >
+      {/* Leaflet adds its own classes to the map element, so that element's className must never change: React would
+          wipe them and the map tiles would disappear. The size goes on the wrapper instead. */}
+      <div className={fullscreen ? "h-full w-full" : `w-full ${heightClass}`}>
+        <div ref={containerRef} className="h-full w-full" />
+      </div>
 
       {/* Mode Badge Overlay */}
       <div className="pointer-events-none absolute left-14 top-3 z-[400] flex flex-wrap items-center gap-2">
