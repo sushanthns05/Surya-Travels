@@ -4,7 +4,7 @@ import { CheckCircle2, Clock, Download, Hourglass, Lock, Radar, ShieldCheck, XCi
 import { Alert, Button, EmptyState, Field, Modal, Money, SelectInput, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { SuryaPayUpi } from "@/components/payments/SuryaPayUpi";
 import { AirlineLogo, useFlightConfig } from "@/components/flights/bits";
-import { changeText, OfferPrice, refundText, SliceDetails, SliceRow } from "@/components/flights/OfferCard";
+import { changeText, freeCancelText, OfferPrice, refundText, SliceDetails, SliceRow } from "@/components/flights/OfferCard";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
 import { formatCountdown, useCountdown } from "@/hooks/useCountdown";
@@ -12,7 +12,7 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ApiError, errorMessage } from "@/services/api";
 import * as api from "@/services/flights";
 import { loadRazorpay } from "@/utils/razorpay";
-import { formatINR, todayIST } from "@shared";
+import { formatDateTimeIST, formatINR, todayIST } from "@shared";
 import { flightContactSchema, flightPassengerSchema, passengerProblems, type FlightBookingStatus, type FlightBookingView, type FlightOffer, type FlightPassengerInput, type PaxType } from "@shared/flights";
 import { mark, say, tr, useLang } from "@/i18n";
 import { CountrySelect } from "./CountrySelect";
@@ -27,7 +27,7 @@ function OfferSummary({ offer }: { offer: FlightOffer }) {
     <section className="card space-y-5 p-5">
       <div className="flex items-center gap-3"><AirlineLogo carrier={offer.owner} /><p className="font-semibold">{offer.owner.name}</p></div>
       {offer.slices.map((s) => <div key={s.id} className="space-y-3"><SliceRow slice={s} /><SliceDetails slice={s} /></div>)}
-      <p className="text-sm text-muted">{refundText(offer)} · {changeText(offer)}</p>
+      <p className="text-sm text-muted">{[refundText(offer), freeCancelText(offer), changeText(offer)].filter(Boolean).join(" · ")}</p>
     </section>
   );
 }
@@ -319,6 +319,7 @@ export function FlightBookingPage() {
               {b.status === "CONFIRMED" && upcoming && <Button variant="ghost" loading={busy} onClick={() => void act(async () => setQuote(await api.quoteCancel(b.id)))}>{tr("Cancel booking")}</Button>}
             </div>
             {b.status === "CONFIRMED" && !b.ticketed && <Alert kind="info" className="mt-4">{tr("The airline is still issuing the e-ticket. It will appear here and by email.")}</Alert>}
+            {b.freeCancelUntil && b.freeCancelUntil > r.data!.now && upcoming && <Alert kind="info" className="mt-4">{tr("Free cancellation until {0}: the full fare is refunded.", formatDateTimeIST(b.freeCancelUntil))}</Alert>}
             {b.scheduleChange && <Alert kind="warning" className="mt-4">{b.scheduleChange}</Alert>}
             {problem && <Alert kind="error" className="mt-4">{say(problem)}</Alert>}
           </div>

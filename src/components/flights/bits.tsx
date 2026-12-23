@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink } from "react-router";
+import { NavLink } from "react-router";
 import { clsx } from "clsx";
 import { Plane, PlugZap } from "lucide-react";
-import { Badge, Button, EmptyState } from "@/components/common/ui";
+import { Badge, EmptyState } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsync } from "@/hooks/useAsync";
 import { getFlightConfig } from "@/services/flights";
-import type { FlightConfig, FlightState, Freshness, OfferCarrier } from "@shared/flights";
+import type { FlightState, Freshness, OfferCarrier } from "@shared/flights";
 import { mark, say, tr, useLang } from "@/i18n";
 import { FLIGHT_NAV } from "./nav";
 
@@ -31,25 +31,9 @@ export function useFlightConfig() {
   return useAsync(() => (initializing ? Promise.resolve(null) : getFlightConfig(role ?? "")), [role, initializing]);
 }
 
-/** Shown wherever a supplier's data would be: never a stand-in for it. Staff also see how to set it up. */
-export function NotConfigured({ config, feature, title, children }: { config: FlightConfig; feature: "booking" | "tracking"; title: string; children?: ReactNode }) {
-  const steps = config.setup.filter((s) => (feature === "tracking" ? s.feature.startsWith("Live") : !s.feature.startsWith("Live")));
-  return (
-    <div className="space-y-4">
-      <EmptyState icon={<PlugZap className="size-6" />} title={title}>{children}</EmptyState>
-      {steps.length > 0 && (
-        <section className="card p-5" aria-label="Setup steps">
-          <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Setup steps (shown to staff only)</h3><Link to="/admin/aviation?tab=surya"><Button size="sm">Add Surya flights</Button></Link></div>
-          {steps.map((s) => (
-            <div key={s.feature} className="mt-3 text-sm">
-              <p className="font-medium">{s.feature}</p>
-              <ol className="ml-5 mt-1 list-decimal space-y-1 text-muted">{s.steps.map((x) => <li key={x} className="break-words">{x}</li>)}</ol>
-            </div>
-          ))}
-        </section>
-      )}
-    </div>
-  );
+/** Shown wherever a supplier's data would be: never a stand-in for it. Staff find the setup steps in Admin, Aviation. */
+export function NotConfigured({ title, children }: { title: string; children?: ReactNode }) {
+  return <EmptyState icon={<PlugZap className="size-6" />} title={title}>{children}</EmptyState>;
 }
 
 export function AirlineLogo({ carrier, size = "size-9" }: { carrier: OfferCarrier; size?: string }) {

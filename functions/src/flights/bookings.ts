@@ -49,7 +49,7 @@ export interface FlightBookingDoc {
   upiUtr?: string;
   payment?: { provider: string; orderId: string | null; paymentId: string; paidAt: number; amountPaise: number } | null;
   orderAttempt?: { at: number; offerId: string } | null;
-  order?: { id: string; airlinePnr: string; ticketed: boolean; live: boolean; syncedAt: number } | null;
+  order?: { id: string; airlinePnr: string; ticketed: boolean; live: boolean; syncedAt: number; freeCancelUntil?: number | null } | null;
   confirmedAt?: number | null;
   failureReason?: string | null;
   refund?: { refundId: string; amountPaise: number; status: string } | null;
@@ -92,6 +92,7 @@ export function view(id: string, b: FlightBookingDoc): FlightBookingView {
     airlinePnr: b.order?.airlinePnr ?? null,
     ticketed: b.status === "CONFIRMED" && b.order?.ticketed === true,
     confirmedAt: b.confirmedAt ?? null,
+    freeCancelUntil: b.status === "CONFIRMED" ? (b.order?.freeCancelUntil ?? null) : null,
     failureReason: b.failureReason ?? null,
     refund: b.refund ?? null,
     paymentNote: b.lastPaymentError ?? null,
@@ -267,7 +268,7 @@ export async function placeOrder(id: string, now = Date.now()): Promise<{ status
     if (!offer && !b.services.length) offer = (await p.search(searchOf(b.offer))).find((o) => o.expiresAt > Date.now() + 60_000 && sameFlights(b.offer, o)) ?? null;
     if (!offer) return await stop("The fare changed or expired before the airline could be booked. A full refund has been opened.", "FARE_NO_LONGER_AVAILABLE");
     const people = unseal<FlightPassengerInput[]>(((await vault().doc(id).get()).data() as { sealed: string }).sealed, `booking:${id}`);
-    request = { offerId: offer.id, total: { amount: (Number(offer.total.amount) + b.services.reduce((n, s) => n + Number(s.price.amount), 0)).toFixed(2), currency: offer.total.currency }, passengers: orderPassengers(b.offer, offer, people, b.contact), services: b.services.map((s) => ({ id: s.id, quantity: s.quantity })), metadata: { surya_booking: id, surya_reference: b.reference } };
+    request = { offerId: offer.id, total: { amount: (Number(offer.total.amount) + b.services.reduce((n, s) => n + Number(s.price.amount), 0)).toFixed(2), currency: offer.total.currency }, passengers: orderPassengers(b.offer, offer, people, b.contact), services: b.services.map((s) => ({ id: s.id, quantity: s.quantity })), metadata: { surya_booking: id, surya_reference: b.reference, ...(p.hold ? { surya_booked_at: String(b.createdAtMs) } : {}) } };
   } catch (e) {
     // Nothing has been sent to the airline yet.
     logger.error("Flight order not prepared", { id, err: (e as Error).message });
@@ -332,7 +333,7 @@ export async function applyOrder(id: string, o: ProviderOrder, now = Date.now(),
     const ticketOf = (name: string) => o.tickets.find((t) => t.passengerIds.some((x) => byName.get(x) === name.toLowerCase()))?.number ?? null;
     const passengers = b.passengers.map((x) => ({ ...x, ticketNumber: ticketOf(x.name) }));
     const ticketed = o.tickets.length > 0 && passengers.every((x) => x.ticketNumber || x.type === "infant");
-    tx.update(col().doc(id), { status: "CONFIRMED", passengers, order: { id: o.id, airlinePnr: o.bookingReference, ticketed, live: o.live, syncedAt: now }, confirmedAt: b.confirmedAt ?? now, review: null, scheduleChange: o.scheduleChange ? "The airline has changed the times of this trip. Contact us to accept or cancel." : null, ...stamp() });
+    tx.update(col().doc(id), { status: "CONFIRMED", passengers, order: { id: o.id, airlinePnr: o.bookingReference, ticketed, live: o.live, syncedAt: now, freeCancelUntil: o.freeCancelUntil ?? null }, confirmedAt: b.confirmedAt ?? now, review: null, scheduleChange: o.scheduleChange ? "The airline has changed the times of this trip. Contact us to accept or cancel." : null, ...stamp() });
     if (b.status !== "CONFIRMED") return ticketed ? "confirmed" : "confirmedNoTicket";
     if (o.scheduleChange && !b.scheduleChange) return "schedule";
     return ticketed && !b.order?.ticketed ? "ticketed" : null;

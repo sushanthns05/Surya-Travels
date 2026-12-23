@@ -6,7 +6,7 @@ tracking or indoor map account exists yet, so no real flight has been searched, 
 
 **Surya Airlines, Surya's own flights, needs no airline account.** Staff enter the timetable, seats and fares in Admin →
 Aviation → Surya Airlines, and customers can then search, book and track them. No flight has been invented: until the
-first one is entered, customers see "No flights are on sale yet". Airports, international travel guidance, menus
+first one is entered, customers see "No flights are open for booking yet". Airports, international travel guidance, menus
 and admin screens work without keys.
 
 ## What must be decided or opened first
@@ -15,7 +15,6 @@ and admin screens work without keys.
 | --- | --- | --- |
 | Surya's routes, times, aircraft, seats and fares | Nothing is sold until they are entered | **Waiting for you** |
 | `FLIGHT_DATA_KEY` in Render | Passenger details are stored encrypted; booking stays closed without it | Not set |
-| DGCA air operator certificate and route permission; ICAO and IATA codes | Needed by law before Surya Airlines sells or flies | Yours to obtain |
 | Duffel live account | International sales. Whether it accepts a business in India is **not answered** on its public pages | Ask Duffel |
 | TBO or TripJack contract | Air India, Air India Express, IndiGo, Akasa Air, SpiceJet and Alliance Air are not on Duffel's airline list. Also needs an adapter, written once you choose | Not started |
 | FlightAware AeroAPI, Standard plan | Live positions and flight status; from $100 a month | Not opened |

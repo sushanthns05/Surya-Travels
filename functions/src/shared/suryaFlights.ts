@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { CABINS, type Cabin } from "./flights";
+import { daysBetween, todayIST } from "./time";
 
 export const SURYA_AIRLINE = { iata: "SURYA", name: "Surya Airlines" } as const;
 export const suryaFlightName = (n: string) => `SURYA ${n}`;
@@ -51,6 +52,15 @@ export const suryaFlightSchema = z
     if (new Set(f.cabins.map((c) => c.cabin)).size !== f.cabins.length) ctx.addIssue({ code: "custom", path: ["cabins"], message: "Each cabin can be added once" });
   });
 export type SuryaFlight = z.infer<typeof suryaFlightSchema>;
+
+/** Surya Airlines' first day of flying. */
+export const SURYA_OPENS = "2026-12-25";
+/**
+ * DGCA's free cancellation (in force since 26 March 2026): the full amount back within 48 hours of booking, unless the
+ * trip was then less than 7 days away, or 15 days for a trip abroad.
+ */
+export const FREE_CANCEL_HOURS = 48;
+export const hasFreeCancel = (bookedAt: number, departDate: string, abroad: boolean) => daysBetween(todayIST(bookedAt), departDate) >= (abroad ? 15 : 7);
 
 export const draftDatesSchema = z.object({ firstDate: date, lastDate: date }).refine((d) => d.lastDate >= d.firstDate, { path: ["lastDate"], message: "The last date is before the first date" });
 

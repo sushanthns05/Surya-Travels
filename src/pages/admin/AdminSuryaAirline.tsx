@@ -12,7 +12,7 @@ import { aviation } from "@/services/flights";
 import { addDays, formatINR, todayIST } from "@shared";
 import { CABIN_LABELS, CABINS, type Cabin } from "@shared/flights";
 import { suryaDraft } from "@shared/suryaDraft";
-import { DEPARTURE_STEPS, STEP_LABELS, suryaFlightSchema, WEEKDAYS, type DepartureStep, type DepartureUpdate, type SuryaDepartureRow, type SuryaFlight } from "@shared/suryaFlights";
+import { SURYA_OPENS, DEPARTURE_STEPS, STEP_LABELS, suryaFlightSchema, WEEKDAYS, type DepartureStep, type DepartureUpdate, type SuryaDepartureRow, type SuryaFlight } from "@shared/suryaFlights";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection, TableWrap } from "./adminCommon";
 
@@ -49,23 +49,35 @@ function Timetable({ canEdit }: { canEdit: boolean }) {
   const [draft, setDraft] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const missing = r.data ? suryaDraft("", "").filter((d) => !r.data!.flights.some((f) => f.number === d.number)) : [];
+  const closed = r.data?.flights.filter((f) => !f.onSale) ?? [];
+  const openAll = async () => {
+    if (!window.confirm(`Open all ${closed.length} closed flights for booking, with the times and prices in this list?`)) return;
+    setBusy("all");
+    setSaved(null);
+    setFailed(null);
+    let done = 0;
+    try {
+      for (const f of closed) { await aviation("saveSuryaFlight", { flight: { ...f, onSale: true }, isNew: false }); done += 1; }
+      setSaved(`${done} flights are now open for booking.`);
+    } catch (e) { setFailed(`${done} of ${closed.length} flights were opened. ${errorMessage(e)}`); } finally { await r.refresh(); setBusy(null); }
+  };
   const sell = async (f: SuryaFlight) => {
-    if (!f.onSale && !window.confirm(`Sell SURYA ${f.number}, ${f.from} to ${f.to}, ${f.departTime} to ${f.arriveTime}, from ${f.firstDate} to ${f.lastDate}, for ${f.cabins.map((c) => formatINR(c.farePaise + c.taxPaise)).join(" / ")}?`)) return;
+    if (!f.onSale && !window.confirm(`Open for booking: SURYA ${f.number}, ${f.from} to ${f.to}, ${f.departTime} to ${f.arriveTime}, from ${f.firstDate} to ${f.lastDate}, for ${f.cabins.map((c) => formatINR(c.farePaise + c.taxPaise)).join(" / ")}?`)) return;
     setBusy(f.number);
     setSaved(null);
     setFailed(null);
     try {
       await aviation("saveSuryaFlight", { flight: { ...f, onSale: !f.onSale }, isNew: false });
-      setSaved(`SURYA ${f.number} is ${f.onSale ? "no longer" : "now"} on sale.`);
+      setSaved(`SURYA ${f.number} is ${f.onSale ? "closed" : "open"} for booking.`);
       await r.refresh();
     } catch (e) { setFailed(errorMessage(e)); } finally { setBusy(null); }
   };
   return (
-    <AdminSection title="Surya Airlines timetable" actions={canEdit && <div className="flex flex-wrap gap-2">{missing.length > 0 && <Button size="sm" variant="outline" onClick={() => { setSaved(null); setDraft(true); }}>Load the draft timetable</Button>}<Button size="sm" icon={<Plus className="size-4" />} onClick={() => { setSaved(null); setForm({ value: blank(), isNew: true }); }}>Add a flight</Button></div>}>
-      <div className="space-y-3 p-4 text-sm"><p className="text-muted">Only flights entered here are shown and sold as Surya Airlines. Before you put one on sale, Surya Airlines needs its air operator certificate and permission for the route from DGCA.</p>{saved && <Alert kind="success">{saved}</Alert>}{(failed ?? r.error) && <Alert kind="error">{failed ?? r.error}</Alert>}</div>
+    <AdminSection title="Surya Airlines timetable" actions={canEdit && <div className="flex flex-wrap gap-2">{missing.length > 0 && <Button size="sm" variant="outline" onClick={() => { setSaved(null); setDraft(true); }}>Load the draft timetable</Button>}{closed.length > 1 && <Button size="sm" variant="outline" loading={busy === "all"} disabled={!!busy} onClick={() => void openAll()}>Open all for booking</Button>}<Button size="sm" icon={<Plus className="size-4" />} onClick={() => { setSaved(null); setForm({ value: blank(), isNew: true }); }}>Add a flight</Button></div>}>
+      <div className="space-y-3 p-4 text-sm"><p className="text-muted">Only flights entered here are shown as Surya Airlines. Customers see a flight once it is open for booking.</p>{saved && <Alert kind="success">{saved}</Alert>}{(failed ?? r.error) && <Alert kind="error">{failed ?? r.error}</Alert>}</div>
       {!r.data ? !r.error && <Spinner /> : !r.data.flights.length ? <p className="p-6 text-center text-sm text-muted">No flights yet.</p> : (
         <TableWrap><table className="table-base min-w-[52rem]"><thead><tr>{["Flight", "Route", "Times", "Days", "Dates", "Seats and fare with tax", ""].map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{r.data.flights.map((f) => (
-          <tr key={f.number}><td><b>SURYA {f.number}</b><span className="mt-1 block"><Badge tone={f.onSale ? "green" : "neutral"}>{f.onSale ? "On sale" : "Not on sale"}</Badge></span></td><td>{f.from} to {f.to}</td><td className="tabular-nums">{f.departTime} to {f.arriveTime}{f.arriveDay !== 0 && ` (${f.arriveDay > 0 ? "+" : ""}${f.arriveDay} day)`}</td><td>{f.days.length === 7 ? "Daily" : f.days.map((d) => WEEKDAYS[d]).join(", ")}</td><td className="tabular-nums">{f.firstDate} to {f.lastDate}</td><td>{f.cabins.map((c) => <span key={c.cabin} className="block">{CABIN_LABELS[c.cabin]}: {c.seats} seats, {formatINR(c.farePaise + c.taxPaise)}</span>)}</td><td>{canEdit && <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => { setSaved(null); setForm({ value: toForm(f), isNew: false }); }}>Change</Button><Button size="sm" variant="outline" loading={busy === f.number} disabled={!!busy} onClick={() => void sell(f)}>{f.onSale ? "Stop selling" : "Put on sale"}</Button></div>}</td></tr>
+          <tr key={f.number}><td><b>SURYA {f.number}</b><span className="mt-1 block"><Badge tone={f.onSale ? "green" : "neutral"}>{f.onSale ? "Open for booking" : "Closed"}</Badge></span></td><td>{f.from} to {f.to}</td><td className="tabular-nums">{f.departTime} to {f.arriveTime}{f.arriveDay !== 0 && ` (${f.arriveDay > 0 ? "+" : ""}${f.arriveDay} day)`}</td><td>{f.days.length === 7 ? "Daily" : f.days.map((d) => WEEKDAYS[d]).join(", ")}</td><td className="tabular-nums">{f.firstDate} to {f.lastDate}</td><td>{f.cabins.map((c) => <span key={c.cabin} className="block">{CABIN_LABELS[c.cabin]}: {c.seats} seats, {formatINR(c.farePaise + c.taxPaise)}</span>)}</td><td>{canEdit && <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => { setSaved(null); setForm({ value: toForm(f), isNew: false }); }}>Change</Button><Button size="sm" variant="outline" loading={busy === f.number} disabled={!!busy} onClick={() => void sell(f)}>{f.onSale ? "Close booking" : "Open for booking"}</Button></div>}</td></tr>
         ))}</tbody></table></TableWrap>
       )}
       <Modal open={!!form} onClose={() => setForm(null)} title={form?.isNew ? "Add a Surya Airlines flight" : `Change SURYA ${form?.value.number ?? ""}`} size="xl">{form && <FlightForm start={form.value} isNew={form.isNew} onSaved={(text) => { setForm(null); setSaved(text); void r.refresh(); }} />}</Modal>
@@ -75,7 +87,7 @@ function Timetable({ canEdit }: { canEdit: boolean }) {
 }
 
 function DraftForm({ flights, onLoaded }: { flights: SuryaFlight[]; onLoaded: (text: string) => void }) {
-  const [dates, setDates] = useState({ firstDate: "", lastDate: "" });
+  const [dates, setDates] = useState({ firstDate: todayIST() > SURYA_OPENS ? todayIST() : SURYA_OPENS, lastDate: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const load = async () => {
@@ -83,16 +95,16 @@ function DraftForm({ flights, onLoaded }: { flights: SuryaFlight[]; onLoaded: (t
     setError(null);
     try {
       const a = await aviation<{ added: number }>("loadSuryaDraft", dates);
-      onLoaded(`Added ${a.added} flights. None is on sale: check each one, add its airport charges, then put it on sale.`);
+      onLoaded(`Added ${a.added} flights. They are closed: check them and add the airport charges, then open them for booking.`);
     } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   };
   return (
     <div className="space-y-4 text-sm">
-      <Alert kind="info">These are suggestions, not approved flights. They are added as "Not on sale", and customers do not see them. The tax shown is 5% GST only: add each airport's charges before you sell.</Alert>
+      <Alert kind="info">These times, seats and fares are suggestions. The flights are added as "Closed", and customers do not see them until you open them for booking. The tax shown is 5% GST only: add each airport's charges first.</Alert>
       <TableWrap><table className="table-base min-w-[36rem]"><thead><tr>{["Flight", "Route", "Times", "Seats", "Fare and GST"].map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{flights.map((f) => <tr key={f.number}><td><b>SURYA {f.number}</b></td><td>{f.from} to {f.to}</td><td className="tabular-nums">{f.departTime} to {f.arriveTime}</td><td>{f.cabins[0]!.seats}</td><td>{formatINR(f.cabins[0]!.farePaise)} + {formatINR(f.cabins[0]!.taxPaise)}</td></tr>)}</tbody></table></TableWrap>
       <div className="grid gap-3 sm:grid-cols-2"><TextInput label="First date" type="date" min={todayIST()} value={dates.firstDate} onChange={(e) => setDates({ ...dates, firstDate: e.target.value })} /><TextInput label="Last date" type="date" min={dates.firstDate || todayIST()} value={dates.lastDate} onChange={(e) => setDates({ ...dates, lastDate: e.target.value })} /></div>
       {error && <Alert kind="error">{error}</Alert>}
-      <Button loading={busy} disabled={!dates.firstDate || !dates.lastDate} onClick={() => void load()}>Add {flights.length} flights, not on sale</Button>
+      <Button loading={busy} disabled={!dates.firstDate || !dates.lastDate} onClick={() => void load()}>Add {flights.length} flights, closed for booking</Button>
     </div>
   );
 }
@@ -136,13 +148,13 @@ function FlightForm({ start, isNew, onSaved }: { start: Form; isNew: boolean; on
         return (
           <fieldset key={c.cabin} className="rounded-lg border border-line p-4">
             <div className="mb-3 flex items-end justify-between gap-3"><SelectInput label="Cabin" value={c.cabin} onChange={(e) => cabin(i, { cabin: e.target.value as Cabin })} options={[c.cabin, ...free].map((x) => ({ value: x, label: CABIN_LABELS[x] }))} />{f.cabins.length > 1 && <Button size="sm" variant="outline" icon={<Trash2 className="size-4" />} onClick={() => set({ cabins: f.cabins.filter((_, n) => n !== i) })}>Remove</Button>}</div>
-            <div className="grid gap-3 sm:grid-cols-3">{box("seats", "Seats for sale")}{box("fare", "Fare per person (₹)")}{box("tax", "Taxes per person (₹)")}{box("infant", "Infant without a seat (₹)")}{box("checkedBags", "Checked bags")}{box("cabinBags", "Cabin bags")}</div>
+            <div className="grid gap-3 sm:grid-cols-3">{box("seats", "Seats to book")}{box("fare", "Fare per person (₹)")}{box("tax", "Taxes per person (₹)")}{box("infant", "Infant without a seat (₹)")}{box("checkedBags", "Checked bags")}{box("cabinBags", "Cabin bags")}</div>
           </fieldset>
         );
       })}
       {free.length > 0 && <Button size="sm" variant="outline" icon={<Plus className="size-4" />} onClick={() => set({ cabins: [...f.cabins, newCabin(free[0]!)] })}>Add a cabin</Button>}
-      <div className="space-y-3"><label className="flex gap-2 text-sm font-medium"><input type="checkbox" className="mt-0.5 size-4 accent-royal-600" checked={f.refundable} onChange={(e) => set({ refundable: e.target.checked })} />Customers can cancel for a refund</label>{f.refundable && <div className="grid gap-3 sm:grid-cols-2">{text("refundFee", "Charge per seat (₹)")}{text("refundHours", "Until how many hours before departure")}</div>}</div>
-      <label className="flex gap-2 text-sm font-medium"><input type="checkbox" className="mt-0.5 size-4 accent-royal-600" checked={f.onSale} onChange={(e) => set({ onSale: e.target.checked })} />Show and sell this flight on the website</label>
+      <div className="space-y-3"><label className="flex gap-2 text-sm font-medium"><input type="checkbox" className="mt-0.5 size-4 accent-royal-600" checked={f.refundable} onChange={(e) => set({ refundable: e.target.checked })} />Customers can cancel for a refund</label><p className="text-xs text-muted">Within 48 hours of booking the full fare is always refunded, if the flight was at least 7 days away when booked (15 days for a flight abroad).</p>{f.refundable && <div className="grid gap-3 sm:grid-cols-2">{text("refundFee", "Charge per seat (₹)")}{text("refundHours", "Until how many hours before departure")}</div>}</div>
+      <label className="flex gap-2 text-sm font-medium"><input type="checkbox" className="mt-0.5 size-4 accent-royal-600" checked={f.onSale} onChange={(e) => set({ onSale: e.target.checked })} />Open this flight for booking on the website</label>
       {(errors._ || errors.cabins || Object.keys(errors).length > 0) && <Alert kind="error">{errors._ ?? errors.cabins ?? "Please check the marked fields."}</Alert>}
       <Button loading={busy} onClick={() => void save()}>Save flight</Button>
     </div>

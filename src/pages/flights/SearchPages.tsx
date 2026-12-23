@@ -4,7 +4,7 @@ import { BadgeCheck, Clock, Filter, Globe2, Plane, Radar, SearchX } from "lucide
 import { Alert, Button, EmptyState, Modal, Skeleton } from "@/components/common/ui";
 import { NotConfigured, useFlightConfig, AirlineLogo } from "@/components/flights/bits";
 import { cabinName, FlightSearchForm } from "@/components/flights/FlightSearchForm";
-import { bagText, changeText, localDay, localTime, OfferCard, OfferPrice, refundText, stopsText } from "@/components/flights/OfferCard";
+import { bagText, changeText, freeCancelText, localDay, localTime, OfferCard, OfferPrice, refundText, stopsText } from "@/components/flights/OfferCard";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { errorMessage } from "@/services/api";
 import { getOffer, knownAirport, loadAirports, paramsToSearch, recentSearches, rememberSearch, searchFlights, searchToParams, type SearchAnswer } from "@/services/flights";
@@ -12,7 +12,7 @@ import { addDays, formatINR, todayIST } from "@shared";
 import { DAY_PARTS, FLIGHT_SORTS, filterOffers, flightSearchSchema, maxStops, NO_FLIGHT_FILTERS, offerAmount, sortOffers, type DayPart, type FlightFilters, type FlightOffer, type FlightSearch, type FlightSort } from "@shared/flights";
 import { mark, say, sayDuration, tr, useLang } from "@/i18n";
 
-/** Places to start from, not flights on sale: choosing one only fills in the search. */
+/** Places to start from, not flights open for booking: choosing one only fills in the search. */
 const POPULAR = ["DEL", "BOM", "GOI", "DXB", "SIN", "BKK", "LHR", "KUL"];
 /** Where the airport's own town is not the name people know. */
 const KNOWN_AS: Record<string, string> = { GOI: "Goa", KUL: "Kuala Lumpur" };
@@ -40,7 +40,7 @@ export function FlightsHomePage() {
         </div>
       </section>
       <div className="container-page space-y-8 py-8">
-        {c && !c.booking.ready && <NotConfigured config={c} feature="booking" title={tr("No flights are on sale yet")}>{tr("Surya Airlines has not put its flights on sale yet, and no other airline is connected. Airport information below works today.")}</NotConfigured>}
+        {c && !c.booking.ready && <NotConfigured title={tr("No flights are open for booking yet")}>{tr("Surya Airlines flies from 25 December 2026. Its flights appear here as soon as they open for booking. Airport information below works today.")}</NotConfigured>}
         {c?.booking.ready && c.booking.reason && <Alert kind="info">{c.booking.reason}</Alert>}
         {recent.length > 0 && (
           <section aria-labelledby="recent">
@@ -139,7 +139,7 @@ export function FlightResultsPage() {
         )}
       </div>
       {config.error ? <Alert kind="error">{config.error}</Alert> : config.data && !ready ? (
-        <NotConfigured config={config.data} feature="booking" title={tr("No flights are on sale yet")}>{tr("Surya Airlines has not put its flights on sale yet, and no other airline is connected. Airport information below works today.")}</NotConfigured>
+        <NotConfigured title={tr("No flights are open for booking yet")}>{tr("Surya Airlines flies from 25 December 2026. Its flights appear here as soon as they open for booking. Airport information below works today.")}</NotConfigured>
       ) : state.loading ? (
         <div className="space-y-3" role="status" aria-label={tr("Asking the airlines")}><p className="text-sm text-muted">{tr("Asking the airlines. This can take up to 20 seconds.")}</p>{[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-36" />)}</div>
       ) : state.error ? (
@@ -185,7 +185,7 @@ function CompareTable({ offers, onSelect }: { offers: FlightOffer[]; onSelect: (
     [tr("Checked bags"), (o) => bagText(seg(o)[0]!.checkedBags)],
     [tr("Cabin bags"), (o) => bagText(seg(o)[0]!.cabinBags)],
     [tr("Fare type"), (o) => [...new Set(o.slices.map((s) => s.fareBrand).filter(Boolean))].join(", ") || "—"],
-    [tr("Refund"), refundText],
+    [tr("Refund"), (o) => <>{refundText(o)}{freeCancelText(o) && <span className="block text-xs">{freeCancelText(o)}</span>}</>],
     [tr("Changes"), changeText],
   ];
   return (

@@ -121,7 +121,7 @@ export function FlightStatusPage() {
         </div>
         {error && <p className="mt-2 text-sm text-red-600" role="alert">{say(error)}</p>}
       </form>
-      {config.data && !ready ? <NotConfigured config={config.data} feature="tracking" title={TRACKING_OFF()}>{TRACKING_OFF_TEXT()}</NotConfigured>
+      {config.data && !ready ? <NotConfigured title={TRACKING_OFF()}>{TRACKING_OFF_TEXT()}</NotConfigured>
         : r.loading && asked ? <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-20" />)}</div>
         : r.error ? <Alert kind="error">{say(r.error)}</Alert>
         : r.data && (
@@ -188,7 +188,7 @@ export function LiveTrackerPage() {
       {config.data && <Suspense fallback={<Spinner className="py-24" />}><FlightMap style={config.data.map.style} planes={planes} airports={airports} lines={lines} selected={pick?.id} onSelect={setChosen} onMove={(box, zoom) => setView({ box, zoom })} focus={{ key: `${asked}:${flying.length > 0}`, points: planes.map((p) => [p.lon, p.lat]) }} className="h-[60dvh] lg:h-full" /></Suspense>}
       {config.error && <Alert kind="error" className="m-4">{config.error}</Alert>}
       <div className="space-y-3 p-4 lg:pointer-events-none lg:absolute lg:inset-y-0 lg:left-0 lg:top-12 lg:w-[24rem] lg:overflow-y-auto lg:[&>*]:pointer-events-auto">
-        {config.data && !ready ? <NotConfigured config={config.data} feature="tracking" title={TRACKING_OFF()}>{TRACKING_OFF_TEXT()}</NotConfigured> : (
+        {config.data && !ready ? <NotConfigured title={TRACKING_OFF()}>{TRACKING_OFF_TEXT()}</NotConfigured> : (
           <form onSubmit={submit} noValidate className="card overflow-visible p-4">
             <Tabs value={tab} onChange={(t) => { setTab(t); setError(null); }} tabs={[{ value: "flight", label: tr("Flight") }, { value: "airline", label: tr("Airline") }, { value: "airport", label: tr("Airport") }]} className="mb-3" />
             {tab === "flight" ? <input aria-label={tr("Flight number")} className="input h-12 uppercase placeholder:normal-case" value={flight} onChange={(e) => setFlight(e.target.value)} placeholder={tr("For example AI101 or 6E123")} /> : tab === "airline" ? <AirlinePicker value={airline} onChange={setAirline} /> : <AirportPicker label={tr("Airport")} value={airport} onChange={setAirport} />}
@@ -270,7 +270,7 @@ export function LiveFlightPage() {
   }, [f, d]);
 
   if (config.loading || (r.loading && ready)) return <Spinner label={tr("Loading flight")} className="py-24" />;
-  if (config.data && !ready) return <div className="container-page py-8"><NotConfigured config={config.data} feature="tracking" title={TRACKING_OFF()}>{TRACKING_OFF_TEXT()}</NotConfigured></div>;
+  if (config.data && !ready) return <div className="container-page py-8"><NotConfigured title={TRACKING_OFF()}>{TRACKING_OFF_TEXT()}</NotConfigured></div>;
   if (!f || !d || !map) return <div className="container-page py-8"><EmptyState title={tr("Flight not found")} action={<Link to="/flights/status"><Button>{tr("Flight Status")}</Button></Link>}>{r.error && say(r.error)}</EmptyState></div>;
   const end = (title: string, a: TrackedAirport, gate: FlightTimes, runway: FlightTimes, delay: number | null, extra?: ReactNode) => (
     <div className="card p-5 text-sm">

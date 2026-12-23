@@ -1,6 +1,6 @@
 /** Surya Airlines in the browser: its form asks for every decision, and the 3D map aircraft follows reports only. */
 import { describe, expect, it } from "vitest";
-import { suryaFlightSchema } from "@shared/suryaFlights";
+import { hasFreeCancel, suryaFlightSchema } from "@shared/suryaFlights";
 import { SURYA_DRAFT, suryaDraft } from "@shared/suryaDraft";
 import { parseFlightNumber } from "@shared/flights";
 import { bearing, between, type Spot } from "@/components/flights/three/mapPlane";
@@ -44,7 +44,7 @@ describe("the draft timetable", () => {
       a.legs.slice(1).forEach((l, i) => { const p = a.legs[i]!; expect(l[1], l[0]).toBe(p[2]); expect(min(l[3]) - min(p[4]), l[0]).toBeGreaterThanOrEqual(a.turnMin); });
     }
   });
-  it("is valid, has a way back for every flight, and is never on sale", () => {
+  it("is valid, has a way back for every flight, and arrives closed for booking", () => {
     const all = suryaDraft("2027-01-15", "2027-03-27");
     expect(all).toHaveLength(20);
     expect(new Set(all.map((f) => f.number)).size).toBe(20);
@@ -53,5 +53,12 @@ describe("the draft timetable", () => {
       expect(f.onSale).toBe(false);
       expect(all.some((x) => x.from === f.to && x.to === f.from), f.number).toBe(true);
     }
+  });
+});
+describe("free cancellation", () => {
+  it("needs 7 days before a flight in India and 15 before one abroad, counted from the booking date in India", () => {
+    const booked = Date.parse("2026-12-23T23:30:00+05:30");
+    expect(["2026-12-29", "2026-12-30"].map((d) => hasFreeCancel(booked, d, false))).toEqual([false, true]);
+    expect(["2027-01-06", "2027-01-07"].map((d) => hasFreeCancel(booked, d, true))).toEqual([false, true]);
   });
 });

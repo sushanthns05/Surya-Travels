@@ -52,15 +52,15 @@ describe("map lines", () => {
 describe("without providers", () => {
   it("search says so and shows no flights or prices", async () => {
     show(<FlightResultsPage />, RESULTS);
-    expect(await screen.findByText("No flights are on sale yet")).toBeInTheDocument();
+    expect(await screen.findByText("No flights are open for booking yet")).toBeInTheDocument();
     expect(server.asked).not.toContain("searchFlights");
     expect(document.body.textContent).not.toMatch(/₹/);
   });
-  it("status and the live map say so, and staff see the steps", async () => {
+  it("status and the live map say so, and the setup steps stay in Admin", async () => {
     cfg = config({ setup: [{ feature: "Live tracking and flight status", steps: ["Get a key"] }] });
     show(<FlightStatusPage />, "/flights/status?flight=AI101");
     expect(await screen.findByText("Live flight data is not connected yet")).toBeInTheDocument();
-    expect(screen.getByText("Get a key")).toBeInTheDocument();
+    expect(screen.queryByText("Get a key")).toBeNull();
     show(<LiveTrackerPage />, "/flights/live");
     expect((await screen.findByTestId("map")).textContent).toBe("0");
     expect(server.asked).not.toContain("trackFlight");

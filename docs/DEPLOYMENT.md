@@ -29,7 +29,7 @@ The flight pages work without any key and say what is not connected yet.
 **Surya Airlines' own flights** need no airline account:
 
 1. In Render → Environment, set `FLIGHT_DATA_KEY` (made as shown below). Without it flights cannot be booked.
-2. In Admin → Aviation → Surya Airlines → Timetable, add each flight and tick "Show and sell".
+2. In Admin → Aviation → Surya Airlines → Timetable, add each flight and press "Open for booking".
 3. In Admin → Aviation → Settings, open sales.
 4. On the day, save each step under "Departures of a day". For a live position, open the departure on a device on board
    that has an internet connection and press "Send this device's position".

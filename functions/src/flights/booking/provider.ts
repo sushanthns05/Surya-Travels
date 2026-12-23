@@ -7,6 +7,7 @@ export interface ProviderOrder {
   /** The airline's booking reference (PNR). */
   bookingReference: string | null;
   cancelledAt: number | null;
+  freeCancelUntil?: number | null;
   metadata: Record<string, string>;
   tickets: { number: string; passengerIds: string[] }[];
   passengers: { id: string; givenName: string; familyName: string }[];

@@ -119,13 +119,39 @@ describe("seats and tickets", () => {
   });
   it("are given back with the refund the fare allows", async () => {
     await save();
-    const id = await book((await search())[0]);
+    const soon = (await search({ slices: [{ from: "BLR", to: "DEL", date: addDays(todayIST(), 6) }] }))[0];
+    expect(soon.freeCancelHours).toBeUndefined(); // booked less than 7 days ahead
+    const id = await book(soon);
     await pay(id);
+    expect((await call(customerOps, ctx("asha"), "getFlightBooking", { id })).booking.freeCancelUntil).toBeNull();
     const q = await call(customerOps, ctx("asha"), "quoteFlightCancellation", { id });
     expect(q.refundPaise).toBe(350_000);
     expect(await call(customerOps, ctx("asha"), "cancelFlightBooking", { id, quoteId: q.quoteId })).toEqual({ status: "CANCELLED" });
     expect(await doc(id)).toMatchObject({ status: "CANCELLED", refund: { amountPaise: 350_000 } });
-    expect((await day()).cabins[0]).toMatchObject({ sold: 0, held: 0 });
+    expect((await day(addDays(todayIST(), 6))).cabins[0]).toMatchObject({ sold: 0, held: 0 });
+  });
+  it("are refunded in full within 48 hours of booking, even on a fare without refunds, and not after", async () => {
+    await save({ refund: { allowed: false, feePaise: 0, untilHours: 0 } });
+    const o = (await search({ slices: [{ from: "BLR", to: "DEL", date: addDays(todayIST(), 7) }] }))[0];
+    expect(o).toMatchObject({ refund: { allowed: false }, freeCancelHours: 48 });
+    const [a, b] = [await book(o), await book(o, "ravi")];
+    await pay(a);
+    await pay(b, "ravi");
+    const { booking } = await call(customerOps, ctx("asha"), "getFlightBooking", { id: a });
+    expect(Math.abs(booking.freeCancelUntil - Date.now() - 48 * 3600_000)).toBeLessThan(60_000);
+    const q = await call(customerOps, ctx("asha"), "quoteFlightCancellation", { id: a });
+    expect(q.refundPaise).toBe(450_000);
+    expect(await call(customerOps, ctx("asha"), "cancelFlightBooking", { id: a, quoteId: q.quoteId })).toEqual({ status: "CANCELLED" });
+    expect(await doc(a)).toMatchObject({ refund: { amountPaise: 450_000 } });
+    await db().collection("suryaOrders").doc(`srf_${b}`).update({ freeCancelUntil: Date.now() - 1 });
+    expect((await call(customerOps, ctx("ravi"), "quoteFlightCancellation", { id: b })).refundPaise).toBe(0);
+  });
+  it("can be booked today for a first day that is still to come", async () => {
+    const first = addDays(todayIST(), 2);
+    await save({ firstDate: first });
+    expect(await search({ slices: [{ from: "BLR", to: "DEL", date: addDays(first, -1) }] })).toEqual([]);
+    const id = await book((await search({ slices: [{ from: "BLR", to: "DEL", date: first }] }))[0]);
+    expect(await pay(id)).toEqual({ status: "CONFIRMED" });
   });
   it("need a passport on a flight abroad", async () => {
     await save({ number: "201", to: "DXB", departTime: "10:00", arriveTime: "12:30" });

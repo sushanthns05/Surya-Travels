@@ -8,7 +8,7 @@ import { db } from "../../lib/firebase";
 import { randomCode } from "../../lib/ids";
 import { demoPaymentsEnabled } from "../../lib/settings";
 import { isInternational, type Cabin, type FlightOffer, type FlightSearch, type OfferPoint, type OfferSlice, type Price } from "../../shared/flights";
-import { SURYA_AIRLINE, suryaFlightName, type SuryaFlight } from "../../shared/suryaFlights";
+import { FREE_CANCEL_HOURS, hasFreeCancel, SURYA_AIRLINE, suryaFlightName, type SuryaFlight } from "../../shared/suryaFlights";
 import { ProviderError, type Cancellation, type FlightBookingProvider, type OrderRequest, type ProviderOrder } from "../booking/provider";
 import { departures, departuresCol, emptyDeparture, keyOf, runOf, runsOn, suryaFlights, taken, type Departure, type Run } from "./timetable";
 
@@ -33,6 +33,8 @@ export interface SuryaOrder {
   metadata: Record<string, string>;
   /** The refund rule at the time of booking: per seat, and the hours before the first flight. */
   refund: { allowed: boolean; feePaise: number; untilHours: number };
+  /** Until this moment cancelling is free, whatever the rule above says. */
+  freeCancelUntil: number | null;
   cancelledAt: number | null;
   quote?: { id: string; refundPaise: number; expiresAt: number } | null;
   createdAtMs: number;
@@ -81,6 +83,7 @@ function build(runs: Run[], cabins: Cabin[], p: Party, now: number): FlightOffer
     tax: inr(tax),
     inr: null,
     refund: { allowed: rule.allowed, penalty: rule.allowed ? inr(rule.feePaise * seats) : null },
+    ...(hasFreeCancel(now, runs[0]!.date, abroad) ? { freeCancelHours: FREE_CANCEL_HOURS } : {}),
     change: { allowed: false, penalty: null },
     requiresInstantPayment: true,
     documentsRequired: abroad,
@@ -170,6 +173,9 @@ export const suryaProvider = (): FlightBookingProvider => ({
     const { runs, legs, party } = await runsFor(r.offerId, now, true, true);
     const seats = party.adults + party.childAges.length;
     const orderId = `srf_${bookingId}`;
+    // What was promised when the customer booked holds, even if a payment checked by hand came days later.
+    const bookedAt = Number(r.metadata.surya_booked_at) || now;
+    const abroad = runs.some((x) => x.from.countryCode !== x.to.countryCode);
     const made = await db().runTransaction(async (tx) => {
       const refs = legs.map((l) => departuresCol().doc(key(l)));
       const [old, ...snaps] = await Promise.all([tx.get(ordersCol().doc(orderId)), ...refs.map((x) => tx.get(x))]);
@@ -180,7 +186,7 @@ export const suryaProvider = (): FlightBookingProvider => ({
         // Seats held for this booking are its own; if the hold has lapsed there must still be room.
         if (free(runs[i]!, legs[i]!.cabin, d, now, bookingId) < seats) refuse("The seats were sold before the payment arrived.", "sold_out");
       });
-      const order: SuryaOrder = { bookingId, pnr: randomCode(6), live: !demoPaymentsEnabled(), legs: legs.map((l, i) => ({ ...l, key: key(l), departEpoch: runs[i]!.departEpoch })), seats, passengers: r.passengers.map((p) => ({ id: p.id, givenName: p.givenName, familyName: p.familyName })), total: r.total, metadata: r.metadata, refund: strictest(runs.map((x) => x.f)), cancelledAt: null, createdAtMs: now };
+      const order: SuryaOrder = { bookingId, pnr: randomCode(6), live: !demoPaymentsEnabled(), legs: legs.map((l, i) => ({ ...l, key: key(l), departEpoch: runs[i]!.departEpoch })), seats, passengers: r.passengers.map((p) => ({ id: p.id, givenName: p.givenName, familyName: p.familyName })), total: r.total, metadata: r.metadata, refund: strictest(runs.map((x) => x.f)), freeCancelUntil: hasFreeCancel(bookedAt, runs[0]!.date, abroad) ? now + FREE_CANCEL_HOURS * 3600_000 : null, cancelledAt: null, createdAtMs: now };
       docs.forEach((d, i) => {
         const { [bookingId]: _mine, ...holds } = live(d.holds, now);
         tx.set(refs[i]!, { ...d, holds, orders: { ...d.orders, [orderId]: { cabin: legs[i]!.cabin, seats } } });
@@ -203,7 +209,9 @@ export const suryaProvider = (): FlightBookingProvider => ({
     if (o.cancelledAt) return refuse("This booking is already cancelled.", "cancelled");
     if (o.legs[0]!.departEpoch <= now) return refuse("This trip has already started.", "started");
     const inTime = o.legs[0]!.departEpoch - now >= o.refund.untilHours * 3600_000;
-    const refundPaise = o.refund.allowed && inTime ? Math.max(0, Math.round(Number(o.total.amount) * 100) - o.refund.feePaise * o.seats) : 0;
+    const paidPaise = Math.round(Number(o.total.amount) * 100);
+    const free = !!o.freeCancelUntil && now < o.freeCancelUntil;
+    const refundPaise = free ? paidPaise : o.refund.allowed && inTime ? Math.max(0, paidPaise - o.refund.feePaise * o.seats) : 0;
     const quote = { id: `saq_${randomCode(12)}`, refundPaise, expiresAt: now + 15 * 60_000 };
     await ordersCol().doc(orderId).update({ quote, quoteId: quote.id });
     return { id: quote.id, orderId, refund: inr(refundPaise), expiresAt: quote.expiresAt, confirmedAt: null };
@@ -245,6 +253,7 @@ export function asOrder(id: string, o: SuryaOrder): ProviderOrder {
     live: o.live,
     bookingReference: o.pnr,
     cancelledAt: o.cancelledAt,
+    freeCancelUntil: o.freeCancelUntil ?? null,
     metadata: o.metadata,
     // Surya's own ticket numbers. They are not the 13-digit numbers of airlines in the IATA ticketing system.
     tickets: o.passengers.map((p, i) => ({ number: `SURYA-${o.pnr}-${i + 1}`, passengerIds: [p.id] })),

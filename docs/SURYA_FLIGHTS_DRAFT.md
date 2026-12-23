@@ -1,7 +1,7 @@
 # Surya Airlines: draft timetable for review
 
-Drafted on 23 December 2026. **These are suggestions, not approved flights.** Nothing here is on sale, and nothing is on
-the live site until you load it in Admin.
+Drafted on 23 December 2026. **These times, seats and fares are suggestions for you to check.** Nothing here can
+be booked until you load it in Admin and open it for booking. Surya Airlines flies from 25 December 2026.
 
 It covers eight cities with 20 flights a day, every day. It assumes three aircraft, all starting and ending the day in
 Bengaluru: one turboprop with 70 seats and two jets with 180 seats. All times are Indian time.
@@ -51,24 +51,29 @@ One way, economy, the same in both directions.
 Also suggested: infant without a seat ₹1,000; one checked and one cabin bag; ₹1,000 charge to cancel, until 24 hours
 before departure. The fares are not based on your costs or on other airlines' prices.
 
-## Check before selling
+## Check before opening flights
 
 - **Airport charges are not in the totals.** They differ by airport: Bengaluru's user development fee was reported as
   ₹300 for a domestic departure from 1 September 2026. Add each airport's fees to "Taxes per person".
-- **Free cancellation within 48 hours of booking.** DGCA has required this since 26 March 2026. It does not apply to
-  tickets bought on the airline's own website for a domestic flight less than 7 days away, or one abroad less than 15.
-  **The site does not do this yet**: it always takes the cancellation charge.
+- **Free cancellation is built in.** Within 48 hours of booking the full fare is refunded, as DGCA has required since
+  26 March 2026, on any fare. It applies if the flight was at least 7 days away on the day of booking, or 15 days for a
+  flight abroad. DGCA's free date changes and free name corrections are not built: a customer can cancel free and book
+  again within the 48 hours.
+- **Airport taxes on a late cancellation.** DGCA is reported to require them back on every fare, also after a no-show.
+  The site refunds what the fare rule allows and does not add them yet.
 - **Airport slots and opening hours** are not checked. Delhi, Mumbai and Bengaluru slots must be granted, and smaller
   airports may not be open at these times.
 - **Aircraft, crew hours and maintenance** must be confirmed by your operations team. If your aircraft have other seat
   numbers, change them. The aircraft type is left empty.
-- **DGCA operator certificate and route permission** are needed before the first ticket is sold.
 
 ## Load it
 
 1. Admin → Aviation → Surya Airlines → Timetable, seats and fares → "Load the draft timetable".
-2. Choose the first and last date. All 20 flights arrive as "Not on sale", and customers do not see them.
-3. Press "Change" to correct a flight, then "Put on sale" when it is ready.
+2. The first date is already 25 December 2026. Choose the last date. All 20 flights arrive as "Closed".
+3. Press "Change" to correct a flight. Then press "Open for booking" on it, or "Open all for booking" for the whole list.
+
+Customers can book an open flight straight away, once `FLIGHT_DATA_KEY` is set in Render and "Customers can book and pay
+for flights" is ticked in Admin → Aviation → Settings.
 
 Sources: [GST on air tickets](https://www.bajajfinserv.in/gst-on-air-tickets),
 [DGCA refund rules](https://www.scconline.com/blog/post/2026/02/27/dgca-new-airline-ticket-refund-rules-2026/),

@@ -110,6 +110,8 @@ export interface FlightOffer {
   /** Null until an administrator has set the exchange rate for this currency: the offer cannot be sold until then. */
   inr: InrPrice | null;
   refund: OfferCondition;
+  /** Full refund for this many hours after booking, whatever the refund rule. Only on fares that promise it. */
+  freeCancelHours?: number;
   change: OfferCondition;
   requiresInstantPayment: boolean;
   documentsRequired: boolean;
@@ -314,6 +316,8 @@ export interface FlightBookingView {
   airlinePnr: string | null;
   ticketed: boolean;
   confirmedAt: number | null;
+  /** Until this moment a cancellation is refunded in full; null when there is no such promise. */
+  freeCancelUntil: number | null;
   failureReason: string | null;
   refund: { refundId: string; amountPaise: number; status: string } | null;
   paymentNote: string | null;

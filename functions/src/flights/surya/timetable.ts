@@ -107,7 +107,7 @@ export async function saveSuryaFlight(ctx: CallContext, i: { flight: SuryaFlight
   return { flight: f, minutes: Math.round(minutes) };
 }
 
-/** Adds the suggested timetable, never on sale. Flights staff already have are left as they are. */
+/** Adds the suggested timetable, closed for booking. Flights staff already have are left as they are. */
 export async function loadSuryaDraft(ctx: CallContext, i: { firstDate: string; lastDate: string }) {
   if (i.firstDate < todayIST(ctx.now)) fail("invalid-argument", "The first date has passed.", { fields: { firstDate: "The first date has passed" } });
   const have = new Set((await suryaFlights(true)).map((f) => f.number));

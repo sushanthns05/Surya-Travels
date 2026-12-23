@@ -1,6 +1,6 @@
 /**
  * A suggested first timetable for Surya Airlines, drafted for the owner to review (docs/SURYA_FLIGHTS_DRAFT.md). It is
- * not in use: staff load it from Admin, where every flight arrives "not on sale", and check each one before selling it.
+ * not in use: staff load it from Admin, where every flight arrives closed, and check each one before opening it for booking.
  * It is flown by three aircraft that start and end the day in Bengaluru: two jets and one turboprop.
  */
 import type { SuryaFlight } from "./suryaFlights";

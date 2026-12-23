@@ -24,6 +24,7 @@ export function conditionText(c: OfferCondition, yes: string, no: string, unknow
   return c.penalty && Number(c.penalty.amount) > 0 ? tr("{0}, fee {1}", yes, c.penalty.currency === "INR" ? formatINR(Math.round(Number(c.penalty.amount) * 100)) : `${c.penalty.currency} ${c.penalty.amount}`) : yes;
 }
 export const refundText = (o: FlightOffer) => conditionText(o.refund, tr("Refundable"), tr("Not refundable"), tr("Refunds: ask the airline"));
+export const freeCancelText = (o: FlightOffer) => (o.freeCancelHours ? tr("Free cancellation within {0} hours of booking", o.freeCancelHours) : null);
 export const changeText = (o: FlightOffer) => conditionText(o.change, tr("Changes allowed"), tr("No changes"), tr("Changes: ask the airline"));
 export const bagText = (n: number | null) => (n === null ? tr("Ask the airline") : n === 0 ? tr("Not included") : String(n));
 
@@ -102,6 +103,7 @@ export function OfferCard({ offer, onSelect, busy, compared, onCompare }: { offe
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
         {brands.map((b) => <Badge key={b} tone="blue">{b}</Badge>)}
         <Badge tone={offer.refund.allowed ? "green" : "neutral"}>{refundText(offer)}</Badge>
+        {freeCancelText(offer) && <Badge tone="green">{freeCancelText(offer)}</Badge>}
         <Badge>{changeText(offer)}</Badge>
         <label className="ml-auto flex items-center gap-1.5 text-xs font-medium text-muted"><input type="checkbox" checked={compared} onChange={onCompare} className="size-4 accent-royal-600" />{tr("Compare")}</label>
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="inline-flex items-center gap-1 text-xs font-semibold text-royal-700">{tr("Flight details")}<ChevronDown className={clsx("size-4 transition-transform", open && "rotate-180")} aria-hidden /></button>
