@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { ArrowLeft, Radar, Search } from "lucide-react";
+import { ArrowLeft, Play, Radar, Search, Square } from "lucide-react";
 import { clsx } from "clsx";
 import { Alert, Badge, Button, EmptyState, Skeleton, Spinner, Tabs } from "@/components/common/ui";
 import { agoText, airportTime, FlightStateBadge, FreshnessBadge, NotConfigured, SourceLine, useFlightConfig, useServerNow } from "@/components/flights/bits";
@@ -9,9 +9,14 @@ import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import * as api from "@/services/flights";
 import { freshness, parseFlightNumber, type AirlineRef, type FlightTimes, type TrackedAirport, type TrackedFlight } from "@shared/flights";
+import { SURYA_AIRLINE } from "@shared/suryaFlights";
 import { say, tr, useLang } from "@/i18n";
 
 const FlightMap = lazy(() => import("@/components/flights/FlightMap"));
+const FlightScene = lazy(() => import("@/components/flights/three/FlightScene"));
+const isSurya = (f: TrackedFlight) => f.airline.iata === SURYA_AIRLINE.iata;
+/** Said wherever only Surya's own flights are known, so that nobody takes the list for all flights. */
+const onlySuryaText = () => tr("Only Surya Airlines flights are shown. Other airlines' flights are not connected yet.");
 const POLL_MS = 60_000;
 const best = (t: FlightTimes) => t.actual ?? t.estimated ?? t.scheduled;
 const delayText = (min: number | null) => (min === null ? null : min >= 5 ? tr("{0} min late", min) : min <= -5 ? tr("{0} min early", -min) : tr("On time"));
@@ -125,6 +130,7 @@ export function FlightStatusPage() {
               {params.has("airport") ? <Tabs value={kind} onChange={(k) => setParams({ airport: params.get("airport")!, kind: k })} tabs={[{ value: "departures", label: tr("Departures") }, { value: "arrivals", label: tr("Arrivals") }]} /> : <h2 className="font-semibold">{params.has("airline") ? tr("In the air now") : tr("Flights found")}</h2>}
               <SourceLine {...r.data} now={now} />
             </div>
+            {r.data.onlySurya && <p className="border-b border-line bg-royal-50 px-4 py-2 text-xs">{onlySuryaText()}</p>}
             {r.data.flights.length ? <FlightRows flights={r.data.flights} side={r.data.side} /> : <p className="p-8 text-center text-sm text-muted">{tr("The provider has no flights for this search.")}</p>}
             <p className="border-t border-line p-3 text-xs text-muted">{tr("Times are local to each airport. Always check the airport's screens.")}</p>
           </section>
@@ -159,7 +165,7 @@ export function LiveTrackerPage() {
   useLiveRefresh(r.refresh, 2 * POLL_MS, ready && !!asked);
   const now = useServerNow(r.data?.now);
   const flying = useMemo(() => (r.data?.flights ?? []).filter((f) => f.position && f.state !== "ARRIVED" && f.state !== "LANDED"), [r.data]);
-  const planes = useMemo(() => flying.map((f) => ({ id: f.id, lat: f.position!.lat, lon: f.position!.lon, heading: f.position!.heading, label: f.flightNumber, freshness: freshness(f.position!, now) })), [flying, now]);
+  const planes = useMemo(() => flying.map((f) => ({ id: f.id, lat: f.position!.lat, lon: f.position!.lon, heading: f.position!.heading, label: f.flightNumber, freshness: freshness(f.position!, now), trend: f.position!.trend, surya: isSurya(f) })), [flying, now]);
   const airports = useMemo(() => {
     const m = new Map<string, { code: string; name: string; lat: number; lon: number }>();
     for (const f of flying) for (const a of [f.origin, f.destination]) if (a.lat !== null && a.lon !== null) m.set(code(a), { code: code(a), name: a.name ?? code(a), lat: a.lat, lon: a.lon });
@@ -195,6 +201,7 @@ export function LiveTrackerPage() {
           <section className="card p-4">
             <p className="text-sm font-semibold" role="status">{flying.length ? tr("{0} aircraft with a known position", flying.length) : tr("No aircraft with a known position right now")}</p>
             {"more" in r.data && r.data.more && <p className="text-xs text-muted">{tr("There are more flights than shown. Search for one airline or flight, or zoom in.")}</p>}
+            {r.data.onlySurya && <p className="text-xs text-muted">{onlySuryaText()}</p>}
             <SourceLine {...r.data} now={now} />
             {!flying.length && !!r.data.flights.length && <FlightRows flights={r.data.flights.slice(0, 6)} />}
           </section>
@@ -207,7 +214,7 @@ export function LiveTrackerPage() {
 
 function AircraftPanel({ flight: f, now, source, link }: { flight: TrackedFlight; now: number; source: string; link?: boolean }) {
   const p = f.position;
-  const type = useAsync(() => (f.aircraftType ? api.getAircraftType(f.aircraftType).then((r) => r.type) : Promise.resolve(null)).catch(() => null), [f.aircraftType]);
+  const type = useAsync(() => (f.aircraftType && !isSurya(f) ? api.getAircraftType(f.aircraftType).then((r) => r.type) : Promise.resolve(null)).catch(() => null), [f.aircraftType, f.airline.iata]);
   const model = type.data ? `${type.data.manufacturer ?? ""} ${type.data.model ?? ""}`.trim() : null;
   const row = (label: string, value: ReactNode) => <div className="flex justify-between gap-4 py-1.5"><dt className="text-muted">{label}</dt><dd className="text-right font-medium">{value ?? tr("Not given")}</dd></div>;
   return (
@@ -218,7 +225,7 @@ function AircraftPanel({ flight: f, now, source, link }: { flight: TrackedFlight
         {row(tr("From"), `${place(f.origin)} (${code(f.origin)})`)}
         {row(tr("To"), `${place(f.destination)} (${code(f.destination)})`)}
         {row(tr("Departure"), airportTime(best(f.gateOut) ?? best(f.takeOff), f.origin.timeZone, true))}
-        {row(tr("Estimated arrival"), airportTime(best(f.gateIn) ?? best(f.landing), f.destination.timeZone, true))}
+        {row(f.gateIn.actual ?? f.gateIn.estimated ?? f.landing.actual ?? f.landing.estimated ? tr("Estimated arrival") : tr("Scheduled arrival"), airportTime(best(f.gateIn) ?? best(f.landing), f.destination.timeZone, true))}
         {row(tr("Aircraft"), model ?? f.aircraftType)}
         {row(tr("Registration"), f.registration)}
         {p && <>
@@ -249,7 +256,10 @@ export function LiveFlightPage() {
   useLiveRefresh(r.refresh, POLL_MS, ready && !!f && !over);
   const now = useServerNow(d?.now);
   const air = !!f && !["LANDED", "ARRIVED", "CANCELLED", "SCHEDULED"].includes(f.state);
-  const planes = useMemo(() => (f?.position && air ? [{ id: f.id, lat: f.position.lat, lon: f.position.lon, heading: f.position.heading, label: f.flightNumber, freshness: freshness(f.position, now) }] : []), [f, air, now]);
+  const planes = useMemo(() => (f?.position && air ? [{ id: f.id, lat: f.position.lat, lon: f.position.lon, heading: f.position.heading, label: f.flightNumber, freshness: freshness(f.position, now), trend: f.position.trend, surya: isSurya(f) }] : []), [f, air, now]);
+  const [replaying, setReplaying] = useState(false);
+  const track = d?.track;
+  const replay = useMemo(() => (replaying && track ? { spots: track.map((p) => ({ lat: p.lat, lon: p.lon, heading: p.heading, trend: p.trend })), onEnd: () => setReplaying(false) } : null), [replaying, track]);
   const map = useMemo(() => {
     if (!f) return null;
     const ends = [f.origin, f.destination].filter((a) => a.lat !== null && a.lon !== null).map((a) => ({ code: code(a), name: a.name ?? code(a), lat: a.lat!, lon: a.lon! }));
@@ -276,8 +286,9 @@ export function LiveFlightPage() {
       <div className="flex flex-wrap items-center gap-3"><h1 className="text-2xl font-bold">{f.flightNumber}</h1><FlightStateBadge state={f.state} /><span className="text-muted">{f.airline.name}</span><span className="sm:ml-auto"><SourceLine {...d} now={now} /></span></div>
       {air && f.position && freshness(f.position, now) !== "LIVE" && <Alert kind="warning">{freshness(f.position, now) === "ESTIMATED" ? tr("This position was worked out by the provider, not received from the aircraft.") : tr("The last report from this aircraft is {0}. It has moved since then.", agoText(f.position.at, now))}</Alert>}
       {air && !f.position && <Alert kind="info">{tr("The provider has no position for this aircraft right now.")}</Alert>}
-      <Suspense fallback={<Spinner className="h-96" />}><FlightMap style={config.data!.map.style} className="h-[26rem] overflow-hidden rounded-xl border border-line" planes={planes} airports={map.ends} lines={map.lines} selected={f.id} focus={{ key: f.id, points: [...map.ends.map((e) => [e.lon, e.lat] as [number, number]), ...planes.map((p) => [p.lon, p.lat] as [number, number])] }} /></Suspense>
-      {legend.length > 0 && <ul className="flex flex-wrap gap-4 text-xs text-muted">{legend.map(([c, l]) => <li key={l} className="flex items-center gap-2"><span className={clsx("h-1 w-6 rounded", c)} aria-hidden />{l}</li>)}</ul>}
+      <Suspense fallback={<Spinner className="h-96" />}><FlightMap style={config.data!.map.style} className="h-[26rem] overflow-hidden rounded-xl border border-line" planes={planes} airports={map.ends} lines={map.lines} replay={replay} selected={f.id} focus={{ key: f.id, points: [...map.ends.map((e) => [e.lon, e.lat] as [number, number]), ...planes.map((p) => [p.lon, p.lat] as [number, number])] }} /></Suspense>
+      {(legend.length > 0 || planes.length > 0) && <ul className="flex flex-wrap items-center gap-4 text-xs text-muted">{legend.map(([c, l]) => <li key={l} className="flex items-center gap-2"><span className={clsx("h-1 w-6 rounded", c)} aria-hidden />{l}</li>)}{planes.length > 0 && d.track.length > 1 && <li><Button size="sm" variant="outline" icon={replaying ? <Square className="size-4" /> : <Play className="size-4" />} onClick={() => setReplaying((v) => !v)}>{replaying ? tr("Stop") : tr("Replay the reported path")}</Button></li>}</ul>}
+      {f.state !== "CANCELLED" && <Aircraft3d flight={f} now={now} />}
       <div className="grid gap-5 lg:grid-cols-[1fr_1fr_22rem]">
         {end(tr("Departure"), f.origin, f.gateOut, f.takeOff, f.departureDelayMin)}
         {end(tr("Arrival"), f.destination, f.gateIn, f.landing, f.arrivalDelayMin, f.baggageClaim && ` · ${tr("Baggage belt {0}", f.baggageClaim)}`)}
@@ -285,6 +296,26 @@ export function LiveFlightPage() {
       </div>
       {d.track.length > 1 && <AltitudeTable track={d.track} />}
     </div>
+  );
+}
+/** The aircraft as it stands, drives or flies according to the last report. */
+function Aircraft3d({ flight: f, now }: { flight: TrackedFlight; now: number }) {
+  const flying = f.state === "EN_ROUTE" || f.state === "DIVERTED";
+  const [view, setView] = useState<"air" | "airport" | null>(null);
+  const shown = view ?? (flying ? "air" : "airport");
+  const p = flying ? f.position : null;
+  const near = ["LANDED", "ARRIVED"].includes(f.state) ? f.destination : f.origin;
+  const place3 = p ?? (near.lat !== null && near.lon !== null ? { lat: near.lat, lon: near.lon } : null);
+  const facts = [p?.groundspeedKt != null && `${Math.round(p.groundspeedKt * 1.852)} km/h`, p?.altitudeFt != null && `${p.altitudeFt.toLocaleString("en-IN")} ft`, p?.heading != null && `${tr("Heading")} ${p.heading}°`].filter(Boolean);
+  return (
+    <section className="card overflow-hidden" aria-label={tr("3D view of the aircraft")}>
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <div><h2 className="font-semibold">{shown === "air" ? tr("Aircraft in 3D") : tr("Airport in 3D")}</h2><p className="text-sm text-muted">{shown === "air" ? (facts.length ? facts.join(" · ") : flying ? tr("In the air. No speed or height has been reported.") : tr("Not in the air now")) : f.state === "DEPARTED" ? tr("On the way to the runway") : flying ? tr("The aircraft has left the airport") : f.state === "LANDED" ? tr("On the way to the gate") : f.state === "ARRIVED" ? tr("At the gate") : f.state === "SCHEDULED" ? tr("Not left yet") : tr("Status not known")}</p></div>
+        <Tabs value={shown} onChange={setView} tabs={[{ value: "air", label: tr("Aircraft") }, { value: "airport", label: tr("Airport") }]} />
+      </div>
+      <Suspense fallback={<Spinner className="h-[22rem] sm:h-[28rem]" />}><FlightScene className="h-[22rem] sm:h-[28rem]" view={shown} now={now} flight={{ livery: isSurya(f) ? SURYA_AIRLINE.name.toUpperCase() : null, phase: flying ? "air" : f.state === "DEPARTED" || f.state === "LANDED" ? "taxi" : "gate", speedKt: p?.groundspeedKt ?? null, altitudeFt: p?.altitudeFt ?? null, climb: p?.trend ?? null, place: place3 }} /></Suspense>
+      <p className="border-t border-line p-3 text-xs text-muted">{shown === "air" ? tr("A drawing, not a camera picture. Speed, height and climb follow the last report.") : tr("A general airport, drawn by us. It does not show the layout, gates or aircraft of the real airport.")} {tr("Drag to look around.")}</p>
+    </section>
   );
 }
 function AltitudeTable({ track }: { track: api.FlightDetail["track"] }) {

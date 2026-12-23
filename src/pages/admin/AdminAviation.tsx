@@ -10,13 +10,14 @@ import { formatDateTimeIST, formatINR } from "@shared";
 import { FLIGHT_STATUS_LABELS, type FlightBookingStatus, type FlightBookingView, type FlightConfig } from "@shared/flights";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection, TableWrap } from "./adminCommon";
+import { AdminSuryaAirline } from "./AdminSuryaAirline";
 
-type Tab = "overview" | "bookings" | "passengers" | "money" | "live" | "directory" | "usage" | "reports" | "log" | "settings";
+type Tab = "surya" | "overview" | "bookings" | "passengers" | "money" | "live" | "directory" | "usage" | "reports" | "log" | "settings";
 interface Settings { salesEnabled: boolean; rates: Record<string, { rate: number; setAt: number }>; rateMaxAgeHours: number; marginPercent: number; serviceFeePaise: number }
 interface Usage { provider: string; date: string; calls: number; errors: number; microUsd: number; ops: Record<string, number> }
 interface Overview { config: FlightConfig; settings: Settings; reference: ReferenceInfo; environment: Record<string, boolean>; channels: { email: string | null; payment: string }; counts: Record<string, number>; todayUsage: Usage[]; budgetUsd: number }
 interface Row { id: string; reference: string; status: FlightBookingStatus; paymentStatus: string; airline: string; route: string; departEpoch: number; passengers: number; totalPaise: number; airlinePnr: string | null; ticketed: boolean; createdAt: number; email: string; upiUtr: string | null; fareExpiresAt: number }
-const TABS: { value: Tab; label: string; ops?: boolean }[] = [{ value: "overview", label: "Overview" }, { value: "bookings", label: "Bookings" }, { value: "passengers", label: "Passengers" }, { value: "money", label: "Payments and refunds", ops: true }, { value: "live", label: "Live flights and status" }, { value: "directory", label: "Airlines and airports" }, { value: "usage", label: "API usage" }, { value: "reports", label: "Reports" }, { value: "log", label: "Notices, cases and audit" }, { value: "settings", label: "Settings" }];
+const TABS: { value: Tab; label: string; ops?: boolean }[] = [{ value: "overview", label: "Overview" }, { value: "surya", label: "Surya Airlines" }, { value: "bookings", label: "Bookings" }, { value: "passengers", label: "Passengers" }, { value: "money", label: "Payments and refunds", ops: true }, { value: "live", label: "Live flights and status" }, { value: "directory", label: "Airlines and airports" }, { value: "usage", label: "API usage" }, { value: "reports", label: "Reports" }, { value: "log", label: "Notices, cases and audit" }, { value: "settings", label: "Settings" }];
 const when = (t: number) => (t ? formatDateTimeIST(t) : "—");
 
 function Load<T>({ op, data, children }: { op: string; data?: unknown; children: (v: T, reload: () => Promise<void>) => ReactNode }) {
@@ -35,9 +36,10 @@ export function AdminAviation() {
   const canEdit = useCanEdit();
   return (
     <div className="space-y-4">
-      <PageHeader title="Aviation Management" subtitle="Flights belong to the airlines. A booking becomes confirmed only when the airline provider returns the order." />
+      <PageHeader title="Aviation Management" subtitle="Surya Airlines' own flights, and flights of other airlines. A booking becomes confirmed only when the airline's order exists." />
       <Tabs value={tab} onChange={setTab} tabs={TABS.filter((t) => !t.ops || canEdit)} />
       {tab === "overview" && <Load<Overview> op="getAviationOverview">{(d) => <OverviewTab d={d} open={setTab} />}</Load>}
+      {tab === "surya" && <AdminSuryaAirline />}
       {tab === "bookings" && <Bookings />}
       {tab === "passengers" && <Passengers />}
       {tab === "money" && <MoneyTab />}
@@ -122,7 +124,7 @@ function Detail({ id }: { id: string }) {
         <div className="rounded-lg border border-line p-4"><p className="mb-2">Find this UTR in the bank account for exactly <b>{formatINR(b.fare.totalPaise)}</b>. Approving books with the airline at once. If the fare has expired and the same flights cannot be found for the same price or less, the payment is refunded.</p><TextInput label="Note (sent to the customer if you reject)" value={note} onChange={(e) => setNote(e.target.value)} /><div className="mt-3 flex gap-2"><Button loading={busy === "approve"} disabled={!!busy} onClick={() => { if (window.confirm(`Has ${formatINR(b.fare.totalPaise)} arrived in the bank account?`)) void act("approve", async () => `Payment approved. Booking: ${label((await aviation<{ status: string }>("reviewFlightUpi", { id, decision: "approve" })).status)}.`); }}>The money has arrived</Button><Button variant="outline" loading={busy === "reject"} disabled={!!busy} onClick={() => void act("reject", async () => `Payment rejected. Booking: ${label((await aviation<{ status: string }>("reviewFlightUpi", { id, decision: "reject", ...(note ? { note } : {}) })).status)}.`)}>Reject</Button></div></div>
       )}
       {canEdit && b.status === "CANCELLED" && s.review?.code === "cancelled_by_airline" && (
-        <div className="rounded-lg border border-line p-4"><p className="mb-2">The airline cancelled this trip itself. Check in the Duffel dashboard what is returned, then enter the refund for the customer (0 closes the case without one).</p><div className="grid gap-3 sm:grid-cols-2"><TextInput label="Refund (₹)" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /><TextInput label="Reason" value={note} onChange={(e) => setNote(e.target.value)} /></div><Button className="mt-3" loading={busy === "settle"} disabled={!!busy || amount.trim() === "" || !(Number(amount) >= 0) || note.trim().length < 3} onClick={() => void act("settle", async () => { await aviation("resolveFlightBooking", { id, action: "settle", amountPaise: Math.round(Number(amount) * 100), note }); return "Settled."; })}>Settle</Button></div>
+        <div className="rounded-lg border border-line p-4"><p className="mb-2">The airline cancelled this trip itself. Check what is returned (for other airlines, in the Duffel dashboard), then enter the refund for the customer (0 closes the case without one).</p><div className="grid gap-3 sm:grid-cols-2"><TextInput label="Refund (₹)" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /><TextInput label="Reason" value={note} onChange={(e) => setNote(e.target.value)} /></div><Button className="mt-3" loading={busy === "settle"} disabled={!!busy || amount.trim() === "" || !(Number(amount) >= 0) || note.trim().length < 3} onClick={() => void act("settle", async () => { await aviation("resolveFlightBooking", { id, action: "settle", amountPaise: Math.round(Number(amount) * 100), note }); return "Settled."; })}>Settle</Button></div>
       )}
       {canEdit && ["NEEDS_REVIEW", "ORDERING", "CONFIRMED"].includes(b.status) && (
         <div className="flex flex-wrap gap-2 border-t border-line pt-4">

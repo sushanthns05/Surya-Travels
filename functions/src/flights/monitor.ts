@@ -31,15 +31,16 @@ export function changes(f: TrackedFlight, was: Partial<Told>): { news: FlightNew
 }
 
 export async function watchFlights(now = Date.now()): Promise<{ flightsWatched: number }> {
-  if (!aeroKey()) return { flightsWatched: 0 };
   let flightsWatched = 0;
   const snap = await db().collection("flightBookings").where("status", "==", "CONFIRMED").get();
   for (const d of snap.docs) {
     const b = d.data() as unknown as FlightBookingDoc;
+    const own = b.provider === "surya";
+    if (!own && !aeroKey()) continue;
     for (const g of b.offer.slices.flatMap((s) => s.segments)) {
       if (g.departEpoch - now > 24 * 60 * MIN || now - g.arriveEpoch > 6 * 60 * MIN) continue;
       const was = ((b.told ?? {}) as Record<string, Told>)[g.id];
-      if ((was && now - was.checkedAt < nextCheckMs(g.departEpoch - now) - MIN) || was?.state === "CANCELLED" || was?.state === "ARRIVED") continue;
+      if ((was && !own && now - was.checkedAt < nextCheckMs(g.departEpoch - now) - MIN) || was?.state === "CANCELLED" || was?.state === "ARRIVED") continue;
       try {
         const { flights } = await flightsByNumber(g.flightNumber, now);
         const f = flights.find((x) => x.origin.iata === g.from.iata && Math.abs((x.gateOut.scheduled ?? x.takeOff.scheduled ?? 0) - g.departEpoch) < 3 * 60 * MIN);

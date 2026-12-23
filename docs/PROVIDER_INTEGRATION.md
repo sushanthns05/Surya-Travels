@@ -43,7 +43,9 @@ Third-party operators' seats can be sold only through that operator's or an aggr
 
 ## Flights
 
-Airline flights are not Surya's own, so nothing is shown until a supplier is connected (`functions/src/flights`).
+**Surya Airlines** is Surya's own airline: `functions/src/flights/surya` holds its timetable, seats, tickets and tracking,
+and needs no supplier. It uses the same `FlightBookingProvider` methods as any other, so the rules for payment and
+confirmation are the same. Flights of other airlines are shown only once a supplier is connected.
 
 - **Sales:** `FlightBookingProvider` in `flights/booking/provider.ts`; the Duffel adapter is `flights/booking/duffel.ts`.
   A second supplier, such as TBO or TripJack for Indian domestic flights, needs its own adapter with the same methods

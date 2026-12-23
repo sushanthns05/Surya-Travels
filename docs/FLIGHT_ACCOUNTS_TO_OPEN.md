@@ -5,6 +5,13 @@ giving business documents must be done by you.
 
 Put every key in the Render environment settings. Never put one in a `VITE_` variable, in git or in chat.
 
+## Surya Airlines' own flights
+
+No supplier account is needed. The website needs only `FLIGHT_DATA_KEY` in Render. The airline itself needs, before the
+first ticket is sold: an air operator certificate and route permission from DGCA, an airline code from ICAO, and one from
+IATA for airport and agency systems. Until then the site shows flight numbers as "SURYA 101". Flights abroad also need the
+other country's permission and advance passenger lists to immigration, which the site does not produce yet.
+
 ## The short version
 
 | Need | Who | Cost seen today | Can it be ready by 25 December? |

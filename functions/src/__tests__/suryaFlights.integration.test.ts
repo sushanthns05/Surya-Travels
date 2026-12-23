@@ -1,0 +1,177 @@
+/** Surya Airlines' own flights against the emulators: timetable, seats, tickets, refunds, staff reports and positions. */
+process.env.GCLOUD_PROJECT ||= "demo-surya-airline";
+process.env.DISABLE_RATE_LIMIT = "true";
+process.env.FLIGHT_DATA_KEY = Buffer.alloc(32, 5).toString("base64");
+delete process.env.PAYMENT_MODE;
+delete process.env.EMAIL_PROVIDER;
+delete process.env.FLIGHTAWARE_API_KEY;
+delete process.env.DUFFEL_API_TOKEN;
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { adminOps, customerOps, paymentOps, publicOps } from "../api";
+import type { CallContext } from "../lib/context";
+import { dispatch } from "../lib/dispatcher";
+import { db } from "../lib/firebase";
+import { watchFlights } from "../flights/monitor";
+import { setFlightProvider } from "../flights/search";
+import { forgetFlightSettings } from "../flights/settings";
+import { forgetSuryaFlights } from "../flights/surya/timetable";
+import { addDays, todayIST, type AdminRole } from "../shared";
+
+let seq = 0;
+const ctx = (uid: string | null, role: AdminRole | null = null, now = Date.now()): CallContext => ({ uid, email: uid ? `${uid}@example.com` : null, emailVerified: true, role, ip: "127.0.0.1", now });
+const call = <T = any>(ops: typeof publicOps, c: CallContext, op: string, data: unknown = {}) => dispatch(ops, c, { op, data }) as Promise<T>;
+const boss = ctx("boss", "super_admin");
+const DAY = addDays(todayIST(), 20);
+const flight = (o: object = {}) => ({ number: "101", from: "BLR", to: "DEL", departTime: "10:00", arriveTime: "12:45", arriveDay: 0, days: [0, 1, 2, 3, 4, 5, 6], firstDate: addDays(todayIST(), -2), lastDate: addDays(todayIST(), 90), aircraft: "Test type", fromTerminal: "1", toTerminal: "", cabins: [{ cabin: "economy", seats: 2, farePaise: 400_000, taxPaise: 50_000, infantPaise: 100_000, checkedBags: 1, cabinBags: 1 }], refund: { allowed: true, feePaise: 100_000, untilHours: 24 }, onSale: true, ...o });
+const save = (o: object = {}, isNew = true, c = boss) => call(adminOps, c, "saveSuryaFlight", { flight: flight(o), isNew });
+const search = async (o: object = {}) => (await call(publicOps, ctx(null), "searchFlights", { slices: [{ from: "BLR", to: "DEL", date: DAY }], adults: 1, ...o })).offers as any[];
+const person = (id = "adult_1", n = "Asha") => ({ offerPassengerId: id, title: "ms", givenName: n, familyName: "Rao", bornOn: "1990-01-01", gender: "f", nationality: "IN", passport: null, travellerId: null });
+const book = async (offer: any, uid = "asha", passengers = [person()]) => (await call(customerOps, ctx(uid), "createFlightBooking", { offerId: offer.id, passengers, contact: { email: "asha@example.com", phone: "+919876543210" }, services: [], acceptedTotalPaise: offer.inr.totalPaise, idempotencyKey: `surya-key-${Date.now()}-${++seq}`, emailUpdates: true })).id as string;
+const pay = (id: string, uid = "asha") => call(paymentOps, ctx(uid), "completeFlightTestPayment", { id, outcome: "success" });
+const doc = async (id: string) => (await db().collection("flightBookings").doc(id).get()).data()!;
+const day = async (date = DAY) => (await call(adminOps, boss, "listSuryaDepartures", { date })).departures[0];
+const update = (o: object, date: string, now = Date.now()) => call(adminOps, ctx("boss", "ops_admin", now), "updateSuryaDeparture", { number: "101", date, step: "SCHEDULED", delayMin: 0, fromTerminal: "1", fromGate: "", toTerminal: "", toGate: "", belt: "", registration: "", ...o });
+
+beforeAll(() => { if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("FIRESTORE_EMULATOR_HOST not set"); });
+beforeEach(async () => {
+  setFlightProvider(null);
+  for (const c of ["suryaFlights", "suryaDepartures", "suryaOrders", "suryaTracks", "flightBookings"]) for (const d of (await db().collection(c).get()).docs) await d.ref.delete();
+  await db().collection("appSettings").doc("flights").set({ salesEnabled: true, rates: {}, rateMaxAgeHours: 72, marginPercent: 10, serviceFeePaise: 10_000 });
+  forgetFlightSettings();
+  forgetSuryaFlights();
+});
+afterAll(() => setFlightProvider(undefined));
+
+describe("the timetable", () => {
+  it("is empty until staff enter it, and then nothing but it is sold", async () => {
+    await expect(search()).rejects.toThrow("not configured");
+    expect((await call(publicOps, ctx(null), "flightConfig")).booking).toMatchObject({ ready: false });
+    await save();
+    const [o, ...rest] = await search();
+    expect(rest).toEqual([]);
+    // Surya's own fare: no margin and no service fee on top.
+    expect(o).toMatchObject({ provider: "surya", owner: { name: "Surya Airlines" }, documentsRequired: false, inr: { totalPaise: 450_000, taxPaise: 50_000, serviceFeePaise: 0 }, slices: [{ segments: [{ flightNumber: "SURYA 101", departLocal: `${DAY}T10:00`, durationMin: 165 }] }] });
+    expect(await search({ slices: [{ from: "DEL", to: "BLR", date: DAY }] })).toEqual([]);
+    expect(await search({ cabin: "business" })).toEqual([]);
+    expect((await call(publicOps, ctx(null), "flightConfig"))).toMatchObject({ booking: { ready: true, canBook: true, onlySurya: true }, tracking: { ready: true, onlySurya: true } });
+  });
+  it("is changed by operations staff only, and refuses impossible times", async () => {
+    await expect(save({}, true, ctx("help", "support"))).rejects.toMatchObject({ code: "permission-denied" });
+    await expect(save({}, true, ctx("asha"))).rejects.toMatchObject({ code: "permission-denied" });
+    await expect(save({ arriveTime: "10:20" })).rejects.toThrow("Check the arrival time");
+    await save();
+    await expect(save()).rejects.toThrow("already exists");
+  });
+  it("keeps the times of a flight that has passengers", async () => {
+    await save();
+    await pay(await book((await search())[0]));
+    await expect(save({ departTime: "11:00", arriveTime: "13:45" }, false)).rejects.toThrow("Passengers are booked");
+    await expect(save({ lastDate: addDays(DAY, -1) }, false)).rejects.toThrow("Passengers are booked");
+    await save({ cabins: [{ ...flight().cabins[0], farePaise: 500_000 }] }, false);
+    expect((await search())[0].inr.totalPaise).toBe(550_000);
+  });
+});
+
+describe("seats and tickets", () => {
+  it("are kept while paying, never sold twice, and confirmed by Surya's own order", async () => {
+    await save();
+    const offer = (await search())[0];
+    const two = (await search({ adults: 2 }))[0];
+    const tries = await Promise.allSettled(["a", "b", "c", "d"].map((u) => book(offer, u)));
+    const ok = tries.filter((t) => t.status === "fulfilled");
+    expect(ok).toHaveLength(2);
+    expect(await search()).toEqual([]);
+    await expect(book(two, "e", [person(), person("adult_2", "Uma")])).rejects.toThrow("not enough seats");
+    const first = (ok[0] as PromiseFulfilledResult<string>).value;
+    // The fare a customer was shown holds while they pay, even if staff raise it.
+    await save({ cabins: [{ ...flight().cabins[0], farePaise: 900_000 }] }, false);
+    expect(await pay(first, (await doc(first)).uid)).toEqual({ status: "CONFIRMED" });
+    const b = await doc(first);
+    expect(b).toMatchObject({ provider: "surya", fare: { totalPaise: 450_000 }, order: { ticketed: true } });
+    expect(b.order.airlinePnr).toMatch(/^[A-Z0-9]{6}$/);
+    expect(b.passengers[0].ticketNumber).toBe(`SURYA-${b.order.airlinePnr}-1`);
+    expect((await day()).cabins[0]).toMatchObject({ sold: 1, held: 1 });
+  });
+  it("come free when the time to pay has passed, and a late payment without seats is refunded", async () => {
+    await save({ cabins: [{ ...flight().cabins[0], seats: 1 }] });
+    const id = await book((await search())[0], "slow");
+    expect(await search()).toEqual([]);
+    const ref = db().collection("suryaDepartures").doc(`101_${DAY}`);
+    const d = (await ref.get()).data()!;
+    await ref.set({ ...d, holds: { [id]: { ...d.holds[id], until: Date.now() - 1 } } });
+    expect(await pay(await book((await search())[0], "quick"), "quick")).toEqual({ status: "CONFIRMED" });
+    expect(await pay(id, "slow")).toEqual({ status: "FAILED" });
+    expect(await doc(id)).toMatchObject({ paymentStatus: "REFUND_PENDING", refund: { amountPaise: 450_000 }, failureReason: expect.stringContaining("seats were sold") });
+  });
+  it("are given back with the refund the fare allows", async () => {
+    await save();
+    const id = await book((await search())[0]);
+    await pay(id);
+    const q = await call(customerOps, ctx("asha"), "quoteFlightCancellation", { id });
+    expect(q.refundPaise).toBe(350_000);
+    expect(await call(customerOps, ctx("asha"), "cancelFlightBooking", { id, quoteId: q.quoteId })).toEqual({ status: "CANCELLED" });
+    expect(await doc(id)).toMatchObject({ status: "CANCELLED", refund: { amountPaise: 350_000 } });
+    expect((await day()).cabins[0]).toMatchObject({ sold: 0, held: 0 });
+  });
+  it("need a passport on a flight abroad", async () => {
+    await save({ number: "201", to: "DXB", departTime: "10:00", arriveTime: "12:30" });
+    const o = (await search({ slices: [{ from: "BLR", to: "DXB", date: DAY }] }))[0];
+    expect(o).toMatchObject({ documentsRequired: true, slices: [{ durationMin: 240 }] });
+    await expect(book(o)).rejects.toThrow("passport");
+  });
+  it("of a cancelled departure are refunded in full, once", async () => {
+    await save();
+    const id = await book((await search())[0]);
+    await pay(id);
+    const gone = () => call(adminOps, boss, "cancelSuryaDeparture", { number: "101", date: DAY, reason: "Aircraft not available", confirm: "CANCEL" });
+    await expect(call(adminOps, ctx("x", "support"), "cancelSuryaDeparture", { number: "101", date: DAY, reason: "no", confirm: "CANCEL" })).rejects.toMatchObject({ code: "permission-denied" });
+    expect(await gone()).toEqual({ refunded: 1, toCheck: [] });
+    await gone();
+    expect(await doc(id)).toMatchObject({ status: "CANCELLED", refund: { amountPaise: 450_000 } });
+    expect((await db().collection("refunds").where("bookingId", "==", id).get()).size).toBe(1);
+    expect(await search()).toEqual([]);
+    expect((await call(publicOps, ctx(null), "trackFlightDetail", { id: `surya-101-${DAY}` })).flight.state).toBe("CANCELLED");
+  });
+});
+
+describe("the day of travel", () => {
+  const today = todayIST();
+  const at = (hhmm: string) => Date.parse(`${today}T${hhmm}:00+05:30`);
+  const track = async (now: number) => (await call(publicOps, ctx(null, null, now), "trackFlight", { flight: "surya 101" })).flights.find((f: any) => f.id === `surya-101-${today}`);
+  it("shows only what staff and the aircraft reported", async () => {
+    await save();
+    expect(await track(at("09:00"))).toMatchObject({ state: "SCHEDULED", position: null });
+    // The clock alone never sends a flight off.
+    expect(await track(at("11:00"))).toMatchObject({ state: "UNKNOWN", statusText: "No report yet", position: null });
+    const place = (lat: number, lon: number, now: number, alt: number | null = 30_000) => call(adminOps, ctx("boss", "ops_admin", now), "reportSuryaPosition", { number: "101", date: today, lat, lon, altitudeFt: alt, speedKt: 430, heading: 5 });
+    await expect(place(14, 77.6, at("10:20"))).rejects.toThrow("left the gate first");
+    await update({ delayMin: 20, fromGate: "7" }, today, at("09:30"));
+    expect(await track(at("09:31"))).toMatchObject({ departureDelayMin: 20, origin: { gate: "7", terminal: "1" }, gateOut: { estimated: at("10:20") } });
+    await update({ step: "LEFT_GATE", fromGate: "7" }, today, at("10:21"));
+    await update({ step: "TOOK_OFF", fromGate: "7" }, today, at("10:33"));
+    await place(14, 77.6, at("10:40"), 20_000);
+    await place(14.2, 77.6, at("10:42"), 24_000);
+    await expect(place(28, 77, at("10:43"))).rejects.toThrow("too far");
+    const d = await call(publicOps, ctx(null, null, at("10:43")), "trackFlightDetail", { id: `surya-101-${today}` });
+    expect(d).toMatchObject({ freshness: "LIVE", source: "Surya Airlines operations", flight: { state: "EN_ROUTE", departureDelayMin: 21, arrivalDelayMin: null, takeOff: { actual: at("10:33") }, position: { lat: 14.2, verticalSpeedFpm: 2000, trend: "climbing", measured: true } } });
+    expect(d.track).toHaveLength(2);
+    expect((await call(publicOps, ctx(null, null, at("10:50")), "trackFlightDetail", { id: `surya-101-${today}` })).freshness).toBe("RECENT");
+    expect((await call(publicOps, ctx(null, null, at("10:43")), "flightsInAir", { airline: "SURYA" })).flights).toHaveLength(1);
+    const board = await call(publicOps, ctx(null, null, at("10:43")), "flightBoard", { airport: "DEL", kind: "arrivals" });
+    expect(board).toMatchObject({ onlySurya: true, flights: [{ flightNumber: "SURYA 101" }] });
+    await expect(call(publicOps, ctx(null), "trackFlight", { flight: "AI101" })).rejects.toThrow("not configured");
+    await expect(place(14.4, 77.6, at("10:44")).then(() => call(adminOps, ctx("asha"), "reportSuryaPosition", { number: "101", date: today, lat: 1, lon: 1, altitudeFt: null, speedKt: null, heading: null }))).rejects.toMatchObject({ code: "permission-denied" });
+  });
+  it("tells passengers about a delay", async () => {
+    await save();
+    const id = await book((await search({ slices: [{ from: "BLR", to: "DEL", date: addDays(today, 1) }] }))[0]);
+    await pay(id);
+    await update({ delayMin: 45 }, addDays(today, 1));
+    const now = Date.parse(`${addDays(today, 1)}T08:00:00+05:30`);
+    await watchFlights(now);
+    await watchFlights(now + 60_000);
+    const told = (await db().collection("flightNotices").where("bookingId", "==", id).get()).docs.map((d) => d.data().news);
+    expect(told.filter((n) => n === "delay")).toHaveLength(1);
+  });
+});

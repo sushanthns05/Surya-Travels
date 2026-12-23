@@ -33,6 +33,7 @@ export function FlightsHomePage() {
       <section className="relative bg-navy-900">
         <div className="absolute inset-x-0 bottom-0 h-24 bg-canvas" aria-hidden />
         <div className="container-page relative pb-6 pt-10">
+          <p className="mb-1 font-semibold text-sun-500">{tr("Surya Flights")}</p>
           <h1 className="text-3xl font-bold text-white sm:text-4xl">{tr("Flights across India and the world")}</h1>
           <p className="mb-6 mt-2 max-w-2xl text-white/80">{tr("Real fares from the airlines. Your seat is confirmed only when the airline confirms it.")}</p>
           <FlightSearchForm key={start.key} initial={start.q} onSearch={go} />
@@ -150,6 +151,7 @@ export function FlightResultsPage() {
           <aside className="card hidden h-fit p-4 lg:block">{filterPanel}</aside>
           <div className="min-w-0 space-y-3">
             {state.answer!.testMode && <Alert kind="warning" title="Airline test system">These are practice results that only staff can see. They are not real flights.</Alert>}
+            {state.answer!.onlySurya && <Alert kind="info">{tr("These are Surya Airlines flights only. Other airlines are not connected right now.")}</Alert>}
             {problem && <Alert kind="warning">{say(problem)}</Alert>}
             <div className="flex flex-wrap items-center gap-2">
               <p className="mr-auto text-sm text-muted" role="status">{tr("{0} of {1} flights", shown.length, offers.length)}</p>

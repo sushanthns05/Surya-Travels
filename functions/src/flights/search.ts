@@ -7,18 +7,27 @@ import type { FlightOffer, FlightSearch } from "../shared/flights";
 import { duffel } from "./booking/duffel";
 import { ProviderError, type FlightBookingProvider } from "./booking/provider";
 import { airport, ensureReference } from "./reference/service";
+import { SURYA_ID, suryaProvider } from "./surya/provider";
+import { hasSuryaFlights } from "./surya/timetable";
 import { flightSettings, rateFor, toPaise, type FlightSettings } from "./settings";
 
 let override: FlightBookingProvider | null | undefined;
-/** Tests replace the supplier. */
+/** Tests replace the outside supplier. */
 export const setFlightProvider = (p: FlightBookingProvider | null | undefined) => { override = p; };
 export const flightProvider = (): FlightBookingProvider | null => (override !== undefined ? override : duffel());
 
+/** Surya's own flights, or the outside supplier, by the id kept with a booking. */
+export const providerById = (id: string): FlightBookingProvider | null => (id === SURYA_ID ? suryaProvider() : flightProvider());
+const ownOffer = (offerId: string) => offerId.startsWith("sa_");
+/** Whoever made this offer. */
+export const providerOfOffer = (ctx: Pick<CallContext, "role"> | null, offerId: string) => (ownOffer(offerId) ? suryaProvider() : providerFor(ctx));
 export function providerFor(ctx: Pick<CallContext, "role"> | null): FlightBookingProvider {
+  return usableFor(ctx) ?? fail("failed-precondition", "The flight booking provider is not configured yet.");
+}
+function usableFor(ctx: Pick<CallContext, "role"> | null): FlightBookingProvider | null {
   const p = flightProvider();
   // Test-mode results are a practice airline, not real flights: never for customers of the live site.
-  if (!p || (!p.live && !demoPaymentsEnabled() && ctx && !ctx.role)) return fail("failed-precondition", "The flight booking provider is not configured yet.");
-  return p;
+  return !p || (!p.live && !demoPaymentsEnabled() && ctx && !ctx.role) ? null : p;
 }
 /** Supplier errors in words a customer can act on. */
 export async function ask<T>(work: Promise<T>): Promise<T> {
@@ -31,6 +40,11 @@ export async function ask<T>(work: Promise<T>): Promise<T> {
 }
 
 export function inRupees(o: FlightOffer, s: FlightSettings, now: number): FlightOffer {
+  // Surya sets its own fares in rupees: no margin, fee or exchange rate on top.
+  if (o.provider === SURYA_ID) {
+    const paise = (p: { amount: string } | null) => Math.round(Number(p?.amount ?? 0) * 100);
+    return { ...o, inr: { totalPaise: paise(o.total), basePaise: paise(o.base), taxPaise: paise(o.tax), serviceFeePaise: 0, rate: 1, rateSetAt: null } };
+  }
   const r = rateFor(s, o.total.currency, now);
   if (!r) return { ...o, inr: null };
   const fee = s.serviceFeePaise * o.passengers.length;
@@ -48,7 +62,9 @@ export function inRupees(o: FlightOffer, s: FlightSettings, now: number): Flight
 
 export async function searchFlights(ctx: CallContext, q: FlightSearch) {
   await ensureReference();
-  const p = providerFor(ctx);
+  const own = await hasSuryaFlights(ctx.now);
+  // With flights of its own, Surya can answer without an outside supplier.
+  const p = own && !usableFor(ctx) ? null : providerFor(ctx);
   // Yesterday in India can still be today further west.
   const today = addDays(todayIST(ctx.now), -1);
   for (const s of q.slices) {
@@ -56,12 +72,18 @@ export async function searchFlights(ctx: CallContext, q: FlightSearch) {
     if (s.date < today) fail("invalid-argument", "Date cannot be in the past");
     if (s.date > addDays(today, 360)) fail("invalid-argument", "Airlines sell flights up to about 11 months ahead");
   }
-  const [offers, settings] = await Promise.all([ask(p.search(q)), flightSettings()]);
-  return { offers: offers.filter((o) => o.expiresAt > ctx.now).map((o) => inRupees(o, settings, ctx.now)).slice(0, 250), searchedAt: ctx.now, source: p.id, testMode: !p.live };
+  let missing = !p;
+  const [mine, others, settings] = await Promise.all([
+    own ? suryaProvider().search(q) : [],
+    p ? ask(p.search(q)).catch((e) => { if (!own) throw e; missing = true; return []; }) : [],
+    flightSettings(),
+  ]);
+  const offers = [...mine, ...others];
+  return { offers: offers.filter((o) => o.expiresAt > ctx.now).map((o) => inRupees(o, settings, ctx.now)).slice(0, 250), searchedAt: ctx.now, source: p?.id ?? SURYA_ID, testMode: !!p && !p.live, onlySurya: missing };
 }
 /** The offer as it is now, straight from the airline: always read again before checkout and before ordering. */
 export async function getFlightOffer(ctx: CallContext, id: string) {
-  const o = await ask(providerFor(ctx).getOffer(id));
+  const o = await ask(providerOfOffer(ctx, id).getOffer(id));
   if (o.expiresAt <= ctx.now) fail("failed-precondition", "This fare has expired. Please search again.");
   return { offer: inRupees(o, await flightSettings(), ctx.now), now: ctx.now };
 }

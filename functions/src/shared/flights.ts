@@ -1,6 +1,6 @@
 /**
- * Flights: types, input rules and pure helpers used by the server and the website. Flights belong to real airlines, so
- * nothing in here makes up a flight, a price or a position: these only describe and sort what a provider returned.
+ * Flights: types, input rules and pure helpers used by the server and the website, for Surya Airlines (suryaFlights.ts)
+ * and for other airlines alike. Nothing in here makes up a flight, a price or a position: these only describe and sort what a provider returned.
  */
 import { z } from "zod";
 
@@ -234,7 +234,7 @@ export const flightContactSchema = z.object({
   phone: z.string().trim().regex(/^\+[1-9]\d{7,14}$/, "Enter the mobile number with its country code, such as +919876543210"),
 });
 export const flightBookingSchema = z.object({
-  offerId: z.string().regex(/^[A-Za-z0-9_-]{6,80}$/),
+  offerId: z.string().regex(/^[A-Za-z0-9_-]{6,160}$/),
   passengers: z.array(flightPassengerSchema).min(1).max(MAX_FLIGHT_PASSENGERS),
   contact: flightContactSchema,
   services: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{6,80}$/), quantity: z.number().int().min(1).max(9) })).max(30).default([]),
@@ -383,6 +383,8 @@ export function freshness(p: Pick<AircraftPosition, "at" | "measured">, now: num
 /** "ai 101" → { airline: "AI", number: "101" }; null when it is not a flight number. */
 export function parseFlightNumber(text: string): { airline: string; number: string } | null {
   const t = text.toUpperCase().replace(/[\s-]/g, "");
+  const own = /^SURYA0*([1-9]\d{0,3})$/.exec(t);
+  if (own) return { airline: "SURYA", number: own[1]! };
   const m = /^([A-Z]{3}|[A-Z][A-Z0-9]|[0-9][A-Z])0*([1-9]\d{0,3}[A-Z]?)$/.exec(t);
   return m ? { airline: m[1]!, number: m[2]! } : null;
 }
@@ -390,8 +392,9 @@ export const minutesText = (min: number) => `${Math.floor(min / 60)}h ${String(M
 
 // ───────────── What is set up ─────────────
 export interface FlightConfig {
-  booking: { provider: string | null; ready: boolean; canBook: boolean; reason: string | null; testMode: boolean };
-  tracking: { provider: string | null; ready: boolean; reason: string | null };
+  booking: { provider: string | null; ready: boolean; canBook: boolean; reason: string | null; testMode: boolean; onlySurya: boolean };
+  /** `onlySurya`: only Surya's own flights can be shown, because no outside source is connected. */
+  tracking: { provider: string | null; ready: boolean; reason: string | null; onlySurya: boolean };
   map: { provider: "openfreemap" | "mapbox"; style: string; mapboxToken: string | null };
   /** Setup steps, sent to staff only. */
   setup: { feature: string; steps: string[] }[];

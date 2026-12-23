@@ -7,6 +7,7 @@ import { fail } from "../lib/errors";
 import { randomCode } from "../lib/ids";
 import { demoPaymentsEnabled, paymentMode } from "../lib/settings";
 import { razorpayCreds, rzp, verifyHmac } from "../payments/service";
+import { providerById } from "./search";
 import { flightRef, loadFlight, ownFlight, recordFlightPayment, type FlightBookingDoc } from "./bookings";
 
 const payable = (b: FlightBookingDoc, now: number) => {
@@ -66,6 +67,8 @@ export async function submitFlightUpi(ctx: CallContext, i: { id: string; utr: st
     tx.set(payRef, { mode: "flight", bookingId: i.id, reference: b.reference, uid: b.uid, provider: "upi_direct", orderId: null, paymentId: `upi_${i.utr}`, utr: i.utr, amountPaise: b.fare.totalPaise, currency: "INR", status: "AWAITING_VERIFICATION", isDemo: false, submittedAt: ctx.now, createdAt: FieldValue.serverTimestamp() });
     tx.update(flightRef(i.id), { status: "PAYMENT_REVIEW", paymentStatus: "AWAITING_VERIFICATION", upiUtr: i.utr, lastPaymentError: null, updatedAt: FieldValue.serverTimestamp() });
   });
+  // Staff may need time to find the money: Surya's own seats stay kept meanwhile. If they are gone, the order step refunds.
+  await providerById(own.provider)?.hold?.(i.id, own.offer.id, ctx.now + 48 * 3600_000).catch((e) => console.warn("[flights] seats not kept", i.id, (e as Error).message));
   await writeAuditAsync(ctx, { action: "flight.payment.submit", entityType: "flightBooking", entityId: i.id, after: { utr: i.utr, amountPaise: own.fare.totalPaise } });
   return { status: "PAYMENT_REVIEW" };
 }
@@ -86,7 +89,9 @@ export async function reviewFlightUpi(ctx: CallContext, i: { id: string; decisio
       // The fare may already be gone, so the customer gets time to correct the reference only while it still holds.
       tx.update(flightRef(i.id), { status: b.offer.expiresAt > ctx.now + 120_000 ? "AWAITING_PAYMENT" : "EXPIRED", paymentStatus: "FAILED", lastPaymentError: reason, expiresAt: Math.max(ctx.now, b.offer.expiresAt - 60_000), updatedAt: FieldValue.serverTimestamp() });
     });
-    return { status: (await loadFlight(i.id)).status };
+    const after = await loadFlight(i.id);
+    if (after.status === "EXPIRED") await providerById(b.provider)?.release?.(i.id, b.offer.id);
+    return { status: after.status };
   }
   await pay.set({ reviewedBy: ctx.uid, reviewedAt: ctx.now }, { merge: true });
   return recordFlightPayment(i.id, { provider: "upi_direct", orderId: null, paymentId: `upi_${b.upiUtr}`, amountPaise: b.fare.totalPaise, method: "upi" }, ctx.now);

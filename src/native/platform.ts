@@ -72,6 +72,8 @@ export interface LocationFix {
   accuracy: number;
   speed: number | null;
   heading: number | null;
+  /** Metres above sea level, on devices that measure it. */
+  altitude?: number | null;
 }
 
 /**
@@ -106,6 +108,7 @@ export async function watchLocation(
         accuracy: pos.coords.accuracy,
         speed: pos.coords.speed ?? null,
         heading: pos.coords.heading ?? null,
+        altitude: pos.coords.altitude ?? null,
       });
     });
     return () => void Geolocation.clearWatch({ id });
@@ -123,6 +126,7 @@ export async function watchLocation(
         accuracy: pos.coords.accuracy,
         speed: pos.coords.speed,
         heading: pos.coords.heading,
+        altitude: pos.coords.altitude,
       }),
     (err) => onError(err.message || "Location permission denied.", err.code === err.PERMISSION_DENIED),
     opts,

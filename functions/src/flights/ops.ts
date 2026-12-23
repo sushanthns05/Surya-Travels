@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { op, type OpMap } from "../lib/dispatcher";
 import type { AdminRole } from "../shared";
+import { departureUpdateSchema, positionReportSchema, suryaFlightSchema, suryaNumber } from "../shared/suryaFlights";
 import { flightBookingSchema, flightSearchSchema } from "../shared/flights";
 import * as admin from "./admin";
 import * as bookings from "./bookings";
@@ -9,6 +10,8 @@ import * as pay from "./payments";
 import { countryList, ensureReference, airport, importReference, listAirlines, listAirports, referenceInfo, searchAirports } from "./reference/service";
 import { getFlightOffer, searchFlights } from "./search";
 import { flightConfig, flightSettingsSchema, updateFlightSettings } from "./settings";
+import * as surya from "./surya/desk";
+import { saveSuryaFlight, suryaDay, suryaFlights } from "./surya/timetable";
 import * as tracking from "./tracking/service";
 import { deleteTraveller, listTravellers, saveTraveller, travellerSchema } from "./travellers";
 import { usageReport } from "./usage";
@@ -16,9 +19,10 @@ import { usageReport } from "./usage";
 const ALL: AdminRole[] = ["super_admin", "ops_admin", "support"];
 const OPS: AdminRole[] = ["super_admin", "ops_admin"];
 const SUPER: AdminRole[] = ["super_admin"];
-const id = z.string().regex(/^[A-Za-z0-9_-]{6,80}$/);
-const code = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{2,4}$/);
+const id = z.string().regex(/^[A-Za-z0-9_-]{6,160}$/);
+const code = z.string().trim().toUpperCase().regex(/^([A-Z0-9]{2,4}|SURYA)$/);
 const per = (limit: number, windowSec = 60) => ({ limit, windowSec });
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date");
 const none = z.object({}).optional();
 const lat = z.number().min(-90).max(90);
 const lon = z.number().min(-180).max(180);
@@ -31,7 +35,7 @@ export const flightPublicOps: OpMap = {
   listAirlines: op({ schema: z.object({ text: z.string().trim().max(60).optional() }), access: "public", rate: per(60), handler: async (_c, i) => (await ensureReference(), { airlines: listAirlines(i.text).slice(0, 300), info: referenceInfo() }) }),
   searchFlights: op({ schema: flightSearchSchema, access: "public", rate: per(20, 600), handler: searchFlights }),
   getFlightOffer: op({ schema: z.object({ offerId: id }), access: "public", rate: per(60, 600), handler: (ctx, i) => getFlightOffer(ctx, i.offerId) }),
-  trackFlight: op({ schema: z.object({ flight: z.string().trim().min(3).max(10) }), access: "public", rate: per(40), handler: (ctx, i) => tracking.flightsByNumber(i.flight, ctx.now) }),
+  trackFlight: op({ schema: z.object({ flight: z.string().trim().min(3).max(12) }), access: "public", rate: per(40), handler: (ctx, i) => tracking.flightsByNumber(i.flight, ctx.now) }),
   trackFlightDetail: op({ schema: z.object({ id: z.string().min(6).max(80) }), access: "public", rate: per(40), handler: (ctx, i) => tracking.flightDetail(i.id, ctx.now) }),
   flightsInAir: op({ schema: z.object({ airline: code.optional(), airport: code.optional(), box: z.tuple([lat, lon, lat, lon]).optional() }), access: "public", rate: per(20), handler: (ctx, i) => tracking.flightsInAir(i, ctx.now) }),
   flightBoard: op({ schema: z.object({ airport: code, kind: z.enum(["departures", "arrivals"]), airline: code.optional() }), access: "public", rate: per(30), handler: (ctx, i) => tracking.airportBoard(i.airport, i.kind, ctx.now, i.airline) }),
@@ -70,6 +74,12 @@ export const flightAdminOps: OpMap = {
   getAviationReport: op({ schema: z.object({ from: z.number().int(), to: z.number().int() }), access: ALL, handler: (_c, i) => admin.aviationReport(i) }),
   getAviationLog: op({ schema: none, access: ALL, handler: (ctx) => admin.aviationLog(ctx) }),
   getAviationUsage: op({ schema: none, access: ALL, handler: () => usageReport() }),
+  listSuryaFlights: op({ schema: none, access: ALL, handler: async () => ({ flights: await suryaFlights(true) }) }),
+  saveSuryaFlight: op({ schema: z.object({ flight: suryaFlightSchema, isNew: z.boolean() }), access: OPS, handler: saveSuryaFlight }),
+  listSuryaDepartures: op({ schema: z.object({ date: day }), access: ALL, handler: (ctx, i) => suryaDay(i.date, ctx.now) }),
+  updateSuryaDeparture: op({ schema: departureUpdateSchema, access: OPS, handler: surya.updateDeparture }),
+  cancelSuryaDeparture: op({ schema: z.object({ number: suryaNumber, date: day, reason: z.string().trim().min(3).max(200), confirm: z.literal("CANCEL") }), access: OPS, handler: surya.cancelDeparture }),
+  reportSuryaPosition: op({ schema: positionReportSchema, access: OPS, rate: per(20), handler: surya.reportPosition }),
   updateFlightSettings: op({ schema: flightSettingsSchema, access: SUPER, handler: updateFlightSettings }),
   importFlightReference: op({ schema: z.object({ confirm: z.literal("IMPORT") }), access: SUPER, rate: per(3, 600), handler: (ctx) => importReference(ctx) }),
 };

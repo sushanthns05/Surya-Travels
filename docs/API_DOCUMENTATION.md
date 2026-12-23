@@ -124,8 +124,13 @@ Same `{op, data}` calls as above. Amounts are integer paise; `offerId` and `id` 
 | `adminApi` | `getAviationOverview`, `listAviationBookings`, `getAviationBooking`, `listAviationPassengers`, `getAviationReport`, `getAviationLog`, `getAviationUsage` | ALL_ADMINS | filters | read only |
 | | `listAviationMoney`, `reviewFlightUpi`, `quoteAviationCancellation`, `cancelAviationBooking` | OPS | `{id, …}` | payments, UPI check, cancellation |
 | | `resolveFlightBooking` | OPS | `{id, action: "sync" \| "refund" \| "settle", amountPaise?, note?}` | asks the airline again, refunds, or settles an airline's own cancellation. There is no action that marks a booking confirmed |
+| | `listSuryaFlights`, `listSuryaDepartures` | ALL_ADMINS | — · `{date}` | Surya Airlines timetable; a day's departures with seats sold and held |
+| | `saveSuryaFlight` | OPS | `{flight, isNew}` | adds or changes a Surya flight; audited |
+| | `updateSuryaDeparture`, `reportSuryaPosition` | OPS | step, delay, gates · `{number, date, lat, lon, altitudeFt, speedKt, heading}` | a position is refused if the aircraft could not have flown there since the last one |
+| | `cancelSuryaDeparture` | OPS | `{number, date, reason, confirm: "CANCEL"}` | cancels the departure and refunds its bookings in full |
 | | `updateFlightSettings`, `importFlightReference` | SUPER | settings · `{confirm: "IMPORT"}` | audited |
 
+- Surya Airlines flights come through the same search, booking and tracking calls. Their offer ids start with `sa_`.
 - `POST /webhooks/duffel` verifies `X-Duffel-Signature` with `DUFFEL_WEBHOOK_SECRET`, then reads the order from Duffel
   itself; nothing in the message is trusted. Repeated events are ignored.
 - Every 5 minutes the server expires unpaid flight bookings, looks up orders whose answer was lost, and checks flights

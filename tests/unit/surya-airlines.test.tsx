@@ -1,0 +1,37 @@
+/** Surya Airlines in the browser: its form asks for every decision, and the 3D map aircraft follows reports only. */
+import { describe, expect, it } from "vitest";
+import { suryaFlightSchema } from "@shared/suryaFlights";
+import { parseFlightNumber } from "@shared/flights";
+import { bearing, between, type Spot } from "@/components/flights/three/mapPlane";
+import { sunHeight } from "@/components/flights/three/sun";
+
+const spot = (lat: number, lon: number, heading: number | null = null): Spot => ({ lat, lon, heading, trend: null });
+describe("the aircraft on the map", () => {
+  it("starts and ends at the reported places, on the shortest way between them", () => {
+    const [a, b] = [spot(12.95, 77.67, 350), spot(28.57, 77.1, 10)];
+    expect(between(a, b, 0)).toMatchObject({ lat: expect.closeTo(12.95, 5), lon: expect.closeTo(77.67, 5), heading: 350 });
+    expect(between(a, b, 1)).toMatchObject({ lat: expect.closeTo(28.57, 5), lon: expect.closeTo(77.1, 5), heading: 10 });
+    // Turning from 350° to 10° goes through north, not all the way round.
+    expect(between(a, b, 0.5).heading).toBeCloseTo(0, 5);
+  });
+  it("points along its way when no heading was reported", () => {
+    expect(bearing(spot(0, 0), spot(0, 10))).toBeCloseTo(90);
+    expect(between(spot(0, 0), spot(10, 0), 0.5).heading).toBeCloseTo(0);
+  });
+});
+it("knows day from night", () => {
+  expect(sunHeight(Date.UTC(2027, 2, 21, 6, 45), 12.97, 77.6)).toBeGreaterThan(70); // about noon in Bengaluru
+  expect(sunHeight(Date.UTC(2027, 2, 21, 18, 45), 12.97, 77.6)).toBeLessThan(-60);
+});
+describe("a Surya flight", () => {
+  const cabin = { cabin: "economy", seats: 180, farePaise: 400_000, taxPaise: 50_000, infantPaise: 0, checkedBags: 1, cabinBags: 1 };
+  const flight = { number: "101", from: "BLR", to: "DEL", departTime: "10:00", arriveTime: "12:45", arriveDay: 0, days: [1, 1, 0], firstDate: "2026-12-25", lastDate: "2027-03-31", cabins: [cabin], refund: { allowed: true, feePaise: 0, untilHours: 24 }, onSale: true };
+  it("needs its seats, fare, days and dates from staff", () => {
+    expect(suryaFlightSchema.parse(flight).days).toEqual([0, 1]);
+    for (const bad of [{ cabins: [] }, { cabins: [{ ...cabin, seats: undefined }] }, { cabins: [{ ...cabin, farePaise: 0 }] }, { cabins: [cabin, cabin] }, { days: [] }, { departTime: "25:00" }, { to: "BLR" }, { lastDate: "2026-12-24" }]) expect(suryaFlightSchema.safeParse({ ...flight, ...bad }).success, JSON.stringify(bad)).toBe(false);
+  });
+  it("is found by its number, however it is typed", () => {
+    for (const t of ["SURYA 101", "surya101", "Surya-0101"]) expect(parseFlightNumber(t)).toEqual({ airline: "SURYA", number: "101" });
+    expect(parseFlightNumber("AI 101")).toEqual({ airline: "AI", number: "101" });
+  });
+});

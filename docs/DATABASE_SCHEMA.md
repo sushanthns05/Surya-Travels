@@ -42,6 +42,10 @@ dates are `YYYY-MM-DD` in IST; amounts are integer **paise**.
 | `flightApiUsage/{id}` | `<provider>_<date>` | calls, errors, estimated cost, calls by operation | server only |
 | `flightReference/{id}` | `current`, `<builtAt>_airports_<n>`, `<builtAt>_airlines_<n>` | airport and airline directory after an admin import (until then the copy shipped with the server is used) | server only |
 | `appSettings/flights` | — | sales open or closed, exchange rates with the time each was set, margin, service fee | server only |
+| `suryaFlights/{number}` | flight number | Surya Airlines timetable: airports, times, days, dates, cabins with seats and fares, refund rule, on sale or not | server only |
+| `suryaDepartures/{id}` | `<number>_<date>` | seats held while paying and seats sold, by cabin; steps reported by staff with their times, delay, gates, last position, cancellation | server only |
+| `suryaOrders/{id}` | booking id | PNR, ticket numbers, seats, amounts, cancellation | server only |
+| `suryaTracks/{id}` | `<number>_<date>` | reported positions, at most one a minute | server only |
 | `rateLimits/{id}` | key | window counters (server only) | none |
 
 Flight payments and refunds use the same `payments` and `refunds` collections, with `mode: "flight"`.

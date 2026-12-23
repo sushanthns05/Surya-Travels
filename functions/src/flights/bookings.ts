@@ -1,5 +1,5 @@
 /**
- * Flight bookings (flightBookings), kept apart from Surya's own trains and buses because the seat belongs to an airline.
+ * Flight bookings (flightBookings), kept apart from trains and buses: a seat belongs to Surya Airlines or to another airline.
  *
  *   AWAITING_PAYMENT → PAYMENT_REVIEW (UPI) → PAYMENT_RECEIVED → ORDERING → CONFIRMED
  *
@@ -19,7 +19,7 @@ import { todayIST, formatINR } from "../shared";
 import { passengerProblems, type FlightBookingInput, type FlightBookingStatus, type FlightBookingView, type FlightOffer, type FlightPassengerInput, type FlightSearch, type PaxType, type Price } from "../shared/flights";
 import { ProviderError, type OrderPassenger, type ProviderOrder } from "./booking/provider";
 import { notifyFlight } from "./notify";
-import { ask, flightProvider, inRupees, providerFor } from "./search";
+import { ask, inRupees, providerById, providerOfOffer } from "./search";
 import { flightSettings } from "./settings";
 import { travellerPassport } from "./travellers";
 import { maskDocument, seal, unseal, vaultReady } from "./vault";
@@ -106,7 +106,7 @@ export async function createFlightBooking(ctx: CallContext, input: FlightBooking
   const existing = await col().doc(id).get();
   if (existing.exists) return { id, reference: (existing.data() as unknown as FlightBookingDoc).reference };
 
-  const p = providerFor({ role: null });
+  const p = providerOfOffer({ role: null }, input.offerId);
   const settings = await flightSettings(true);
   if (!settings.salesEnabled) fail("failed-precondition", "Flight booking has not opened yet. You can compare flights now.");
   if (!vaultReady()) fail("failed-precondition", "Secure passenger storage is not configured yet, so flights cannot be booked.");
@@ -152,6 +152,8 @@ export async function createFlightBooking(ctx: CallContext, input: FlightBooking
     createdAtMs: ctx.now,
     emailUpdates: input.emailUpdates,
   };
+  // Surya's own seats are kept from now until a little after the time to pay is over.
+  if (p.hold) await ask(p.hold(id, offer.id, doc.expiresAt + 10 * 60_000));
   const sealed = seal(passengers.map(({ travellerId: _t, ...x }) => x), `booking:${id}`);
   await db().runTransaction(async (tx) => {
     if ((await tx.get(col().doc(id))).exists) return;
@@ -250,7 +252,7 @@ export async function placeOrder(id: string, now = Date.now()): Promise<{ status
   if (!claimed) return { status: (await loadFlight(id)).status };
   const b = claimed;
   const stop = (reason: string, code: string) => failAndRefund(id, reason, code, ["ORDERING"]);
-  const p = flightProvider();
+  const p = providerById(b.provider);
   if (!p || p.id !== b.provider) return stop("The airline connection is not available. A full refund has been opened.", "PROVIDER_NOT_AVAILABLE");
   // A test payment must never buy a real ticket, and real money must never buy a practice one.
   if (p.live !== b.providerLive || p.live === (b.payment!.provider === "demo")) return stop("The payment and the airline connection do not match. A full refund has been opened.", "MODE_MISMATCH");
@@ -258,8 +260,9 @@ export async function placeOrder(id: string, now = Date.now()): Promise<{ status
   let offer: FlightOffer | null;
   let request;
   try {
-    offer = await p.getOffer(b.offer.id).catch((e) => { if (e instanceof ProviderError) return null; throw e; });
-    if (offer && (offer.expiresAt <= Date.now() + 5_000 || !sameFlights(b.offer, offer))) offer = null;
+    // Surya's own fare was fixed when the seats were kept; an outside airline's has to be read again.
+    offer = p.hold ? b.offer : await p.getOffer(b.offer.id).catch((e) => { if (e instanceof ProviderError) return null; throw e; });
+    if (!p.hold && offer && (offer.expiresAt <= Date.now() + 5_000 || !sameFlights(b.offer, offer))) offer = null;
     // Paid late (UPI payments are checked by hand): look for exactly the same flights at the same price or less.
     if (!offer && !b.services.length) offer = (await p.search(searchOf(b.offer))).find((o) => o.expiresAt > Date.now() + 60_000 && sameFlights(b.offer, o)) ?? null;
     if (!offer) return await stop("The fare changed or expired before the airline could be booked. A full refund has been opened.", "FARE_NO_LONGER_AVAILABLE");
@@ -309,7 +312,7 @@ function orderPassengers(from: FlightOffer, to: FlightOffer, people: FlightPasse
 }
 
 /** The only place a booking becomes CONFIRMED: from an order the supplier returned for this very booking. */
-export async function applyOrder(id: string, o: ProviderOrder, now = Date.now()): Promise<{ status: FlightBookingStatus }> {
+export async function applyOrder(id: string, o: ProviderOrder, now = Date.now(), quiet = false): Promise<{ status: FlightBookingStatus }> {
   const news = await db().runTransaction(async (tx) => {
     const b = (await tx.get(col().doc(id))).data() as unknown as FlightBookingDoc;
     if (o.metadata.surya_booking !== id || o.live !== b.providerLive || (b.order && b.order.id !== o.id)) return fail("failed-precondition", "This airline order belongs to another booking.");
@@ -334,14 +337,14 @@ export async function applyOrder(id: string, o: ProviderOrder, now = Date.now())
     if (o.scheduleChange && !b.scheduleChange) return "schedule";
     return ticketed && !b.order?.ticketed ? "ticketed" : null;
   });
-  if (news) await notifyFlight(id, news);
+  if (news && !quiet) await notifyFlight(id, news);
   return { status: (await loadFlight(id)).status };
 }
 
 /** Finds out what really happened to a booking whose order answer was lost. Never orders again. */
 export async function reconcileFlight(id: string): Promise<{ status: FlightBookingStatus; found: boolean | null }> {
   const b = await loadFlight(id);
-  const p = flightProvider();
+  const p = providerById(b.provider);
   if (!p || !["NEEDS_REVIEW", "ORDERING", "CONFIRMED"].includes(b.status)) return { status: b.status, found: null };
   try {
     const o = b.order ? await p.getOrder(b.order.id) : await p.findOrder(id, b.passengers[0]!.familyName);
@@ -356,7 +359,7 @@ export async function reconcileFlight(id: string): Promise<{ status: FlightBooki
 
 export const AIRLINE_CANCELLED = "cancelled_by_airline";
 /** Staff: what the customer gets back for a flight the airline cancelled itself. 0 closes the case without a refund. */
-async function settleAirlineCancellation(ctx: CallContext, id: string, amountPaise: number, note: string) {
+export async function settleAirlineCancellation(ctx: CallContext, id: string, amountPaise: number, note: string) {
   await db().runTransaction(async (tx) => {
     const b = (await tx.get(col().doc(id))).data() as unknown as FlightBookingDoc | undefined;
     if (!b || b.status !== "CANCELLED" || b.review?.code !== AIRLINE_CANCELLED || b.refund || !b.payment) return fail("failed-precondition", "This booking has no airline cancellation to settle.");
@@ -390,11 +393,12 @@ export async function resolveFlight(ctx: CallContext, i: { id: string; action: "
 }
 
 // ───────────── cancelling ─────────────
+const supplierOf = (b: FlightBookingDoc) => providerById(b.provider) ?? fail("failed-precondition", "The flight booking provider is not configured yet.");
 export async function quoteFlightCancellation(ctx: CallContext, id: string, asStaff = false) {
   const b = asStaff ? await loadFlight(id) : await ownFlight(ctx, id);
   if (b.status !== "CONFIRMED" || !b.order) return fail("failed-precondition", "Only confirmed bookings can be cancelled.");
   if (b.departEpoch <= ctx.now) return fail("failed-precondition", "This trip has already started.");
-  const c = await ask(providerFor(null).quoteCancellation(b.order.id));
+  const c = await ask(supplierOf(b).quoteCancellation(b.order.id));
   if (!c.refund) return fail("failed-precondition", "The airline did not say how much it will refund. Please contact support.");
   if (c.refund.currency !== b.offer.total.currency) return fail("failed-precondition", "The airline refunds this fare in another way. Please contact support.");
   // The airline's refund at the rate the customer paid; our service fee is not part of the airline fare.
@@ -414,7 +418,7 @@ export async function cancelFlight(ctx: CallContext, i: { id: string; quoteId: s
     await flightRef(i.id).update({ cancelRequest: { at: ctx.now, refundPaise: q.refundPaise }, ...stamp() });
     let c;
     try {
-      c = await ask(providerFor(null).confirmCancellation(q.id));
+      c = await ask(supplierOf(b).confirmCancellation(q.id));
     } catch (e) {
       // The airline may have cancelled although its answer was lost, or at an earlier try: look before saying no.
       if ((await reconcileFlight(i.id)).status === "CANCELLED") return { status: "CANCELLED" as const };

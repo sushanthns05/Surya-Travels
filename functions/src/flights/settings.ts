@@ -6,6 +6,7 @@ import { writeAuditAsync } from "../lib/audit";
 import { db } from "../lib/firebase";
 import { demoPaymentsEnabled } from "../lib/settings";
 import type { FlightConfig } from "../shared/flights";
+import { hasSuryaFlights } from "./surya/timetable";
 import { vaultReady } from "./vault";
 
 export const env = (k: string) => (process.env[k] ?? "").trim();
@@ -73,8 +74,10 @@ export async function flightConfig(ctx: CallContext): Promise<FlightConfig> {
   const s = await flightSettings();
   const staff = !!ctx.role;
   // A test token returns Duffel's practice airline, which must never be shown to customers as real flights.
-  const usable = !!d && (d.live || demoPaymentsEnabled() || staff);
-  const moneyMatches = !!d && d.live === !demoPaymentsEnabled();
+  const outside = !!d && (d.live || demoPaymentsEnabled() || staff);
+  const own = await hasSuryaFlights(ctx.now);
+  const usable = outside || own;
+  const moneyMatches = own || (!!d && d.live === !demoPaymentsEnabled());
   const reason = !usable ? NOT_SET : !s.salesEnabled ? "Flight booking has not opened yet. You can compare flights now." : !vaultReady() ? "Secure passenger storage is not configured yet, so flights cannot be booked." : !moneyMatches ? "Flights cannot be booked while the airline connection is in test mode." : null;
   const setup: FlightConfig["setup"] = [];
   if (staff) {
@@ -84,14 +87,15 @@ export async function flightConfig(ctx: CallContext): Promise<FlightConfig> {
     else if (!d.live) setup.push({ feature: "Flight booking", steps: ["The Duffel token is a test token, so only staff see its results. Replace it with the live token to sell."] });
     if (!vaultReady()) setup.push({ feature: "Passenger data", steps: ["Create a key with: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"", "In Render, set FLIGHT_DATA_KEY to it and keep a safe copy. Without the same key, stored passports cannot be read again."] });
     if (!aeroKey()) setup.push({ feature: "Live tracking and flight status", steps: ["Subscribe to FlightAware AeroAPI, Standard plan or higher. The Personal plan does not allow a customer website.", "In Render, set FLIGHT_TRACKING_PROVIDER=flightaware and FLIGHTAWARE_API_KEY."] });
+    if (!own) setup.push({ feature: "Surya Airlines flights", steps: ["Before selling: the air operator certificate and route permissions from DGCA, and an airline code from ICAO and IATA.", "Enter each flight with its route, days, times, seats and fares in Admin, Aviation, Surya Airlines."] });
     if (!s.salesEnabled) setup.push({ feature: "Sales", steps: ["Turn on flight sales in Admin, Aviation, Settings, when everything above is ready."] });
     if (d && !Object.keys(s.rates).length) setup.push({ feature: "Prices in rupees", steps: ["Enter the exchange rate for each currency Duffel charges you in, in Admin, Aviation, Settings."] });
   }
   const token = env("MAPBOX_ACCESS_TOKEN");
   const mapbox = env("MAP_PROVIDER").toLowerCase() === "mapbox" && token.startsWith("pk.");
   return {
-    booking: { provider: d ? "Duffel" : null, ready: usable, canBook: usable && !reason, reason, testMode: !!d && !d.live && usable },
-    tracking: { provider: aeroKey() ? "FlightAware" : null, ready: !!aeroKey(), reason: aeroKey() ? null : "The flight tracking provider is not configured yet." },
+    booking: { provider: [own && "Surya Airlines", d && "Duffel"].filter(Boolean).join(", ") || null, ready: usable, canBook: usable && !reason, reason, testMode: !!d && !d.live && outside, onlySurya: own && !outside },
+    tracking: { provider: [own && "Surya Airlines", aeroKey() && "FlightAware"].filter(Boolean).join(", ") || null, ready: own || !!aeroKey(), reason: own || aeroKey() ? null : "The flight tracking provider is not configured yet.", onlySurya: own && !aeroKey() },
     // Only a public (pk.) Mapbox token may reach the browser; a secret one is ignored.
     map: { provider: mapbox ? "mapbox" : "openfreemap", style: "https://tiles.openfreemap.org/styles/positron", mapboxToken: mapbox ? token : null },
     setup,

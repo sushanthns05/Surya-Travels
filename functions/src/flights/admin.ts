@@ -68,7 +68,7 @@ export async function aviationReport(q: { from: number; to: number }) {
 }
 export async function aviationLog(ctx: CallContext) {
   const [audit, notices, events, tickets] = await Promise.all([
-    ctx.role === "support" ? null : db().collection("adminAuditLogs").where("entityType", "in", ["flightBooking", "flightSettings", "flightReference"]).get(),
+    ctx.role === "support" ? null : db().collection("adminAuditLogs").where("entityType", "in", ["flightBooking", "flightSettings", "flightReference", "suryaFlight", "suryaDeparture"]).get(),
     db().collection("flightNotices").orderBy("at", "desc").limit(100).get(),
     db().collection("flightWebhookEvents").orderBy("createdAt", "desc").limit(50).get(),
     db().collection("supportTickets").orderBy("createdAt", "desc").limit(300).get(),

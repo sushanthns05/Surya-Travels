@@ -2,6 +2,7 @@ import { useState } from "react";
 import { clsx } from "clsx";
 import { BriefcaseBusiness, ChevronDown, Luggage, Plane } from "lucide-react";
 import { Badge, Button, Money } from "@/components/common/ui";
+import { formatINR } from "@shared";
 import { layovers, stopsOf, type FlightOffer, type OfferCondition, type OfferSlice } from "@shared/flights";
 import { dateLocale, sayDuration, tr } from "@/i18n";
 import { AirlineLogo } from "./bits";
@@ -20,7 +21,7 @@ export function OfferPrice({ offer, className }: { offer: FlightOffer; className
 export function conditionText(c: OfferCondition, yes: string, no: string, unknown: string): string {
   if (c.allowed === null) return unknown;
   if (!c.allowed) return no;
-  return c.penalty && Number(c.penalty.amount) > 0 ? tr("{0}, fee {1} {2}", yes, c.penalty.currency, c.penalty.amount) : yes;
+  return c.penalty && Number(c.penalty.amount) > 0 ? tr("{0}, fee {1}", yes, c.penalty.currency === "INR" ? formatINR(Math.round(Number(c.penalty.amount) * 100)) : `${c.penalty.currency} ${c.penalty.amount}`) : yes;
 }
 export const refundText = (o: FlightOffer) => conditionText(o.refund, tr("Refundable"), tr("Not refundable"), tr("Refunds: ask the airline"));
 export const changeText = (o: FlightOffer) => conditionText(o.change, tr("Changes allowed"), tr("No changes"), tr("Changes: ask the airline"));

@@ -15,7 +15,7 @@ const { FlightResultsPage } = await import("@/pages/flights/SearchPages");
 const { FlightStatusPage, LiveTrackerPage } = await import("@/pages/flights/TrackingPages");
 
 const airport = (iata: string) => ({ iata, icao: null, name: `${iata} airport`, city: iata, countryCode: "IN", country: "India", lat: 0, lon: 0, elevationFt: null, timeZone: "Asia/Kolkata", size: "large" });
-const config = (o: Partial<FlightConfig> = {}): FlightConfig => ({ booking: { provider: null, ready: false, canBook: false, reason: "x", testMode: false }, tracking: { provider: null, ready: false, reason: "x" }, map: { provider: "openfreemap", style: "s", mapboxToken: null }, setup: [], ...o });
+const config = (o: Partial<FlightConfig> = {}): FlightConfig => ({ booking: { provider: null, ready: false, canBook: false, reason: "x", testMode: false, onlySurya: false }, tracking: { provider: null, ready: false, onlySurya: false, reason: "x" }, map: { provider: "openfreemap", style: "s", mapboxToken: null }, setup: [], ...o });
 const offer = (id: string, rupees: number, airline: string): FlightOffer => {
   const p = (iata: string) => ({ iata, name: iata, city: iata, countryCode: "IN", terminal: null });
   const c = { iata: airline, name: `Airline ${airline}`, logo: null };
@@ -68,10 +68,10 @@ describe("without providers", () => {
 });
 
 describe("results", () => {
-  beforeEach(() => { cfg = config({ booking: { provider: "Duffel", ready: true, canBook: true, reason: null, testMode: false } }); });
+  beforeEach(() => { cfg = config({ booking: { provider: "Duffel", ready: true, canBook: true, reason: null, testMode: false, onlySurya: false } }); });
   it("filter by the airlines that are really there, and ask the airline again before going on", async () => {
     const [a, b] = [offer("off_a", 5000, "AA"), offer("off_b", 4000, "BB")];
-    extra = (op, d) => (op === "searchFlights" ? { offers: [a, b], searchedAt: 1, source: "duffel", testMode: false } : op === "getFlightOffer" ? { offer: { ...(d.offerId === "off_a" ? a : b), inr: { ...a.inr!, totalPaise: 510_000 } }, now: 1 } : {});
+    extra = (op, d) => (op === "searchFlights" ? { offers: [a, b], searchedAt: 1, source: "duffel", testMode: false, onlySurya: false } : op === "getFlightOffer" ? { offer: { ...(d.offerId === "off_a" ? a : b), inr: { ...a.inr!, totalPaise: 510_000 } }, now: 1 } : {});
     show(<FlightResultsPage />, RESULTS, [{ path: "/flights/book/:id", element: <p>booking page</p> }]);
     expect(await screen.findAllByRole("article")).toHaveLength(2);
     await userEvent.click(screen.getByRole("checkbox", { name: /Airline AA/ }));

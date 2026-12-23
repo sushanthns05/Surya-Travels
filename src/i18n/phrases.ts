@@ -122,6 +122,11 @@ export const PHRASES: string[] = [
   "Tatkal is not offered in {0} on this train.",
   // Flights
   "Flight booking has not opened yet. You can compare flights now.",
+  "There are not enough seats left on this flight. Please choose another.",
+  "This flight has closed for booking. Please search again.",
+  "This flight is cancelled. Please search again.",
+  "The seats were sold before the payment arrived. A full refund has been opened.",
+  "This flight is cancelled. A full refund has been opened.",
   "Secure passenger storage is not configured yet, so flights cannot be booked.",
   "This fare has expired. Please search again.",
   "This fare is no longer available. Please search again.",

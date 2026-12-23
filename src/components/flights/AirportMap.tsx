@@ -8,7 +8,7 @@ const FlightMap = lazy(() => import("./FlightMap"));
 export function AirportMap({ airport, map }: { airport: Airport; map: FlightConfig["map"] }) {
   const [noMapbox, setNoMapbox] = useState(false);
   if (map.provider === "mapbox" && map.mapboxToken && !noMapbox) return <MapboxIndoor airport={airport} token={map.mapboxToken} onFail={() => setNoMapbox(true)} />;
-  return <Suspense fallback={<Spinner />}><FlightMap style={map.style} className="h-96 overflow-hidden rounded-xl border border-line" airports={[{ code: airport.iata, name: airport.name, lat: airport.lat, lon: airport.lon }]} focus={{ key: airport.iata, points: [[airport.lon - 0.03, airport.lat - 0.02], [airport.lon + 0.03, airport.lat + 0.02]] }} /></Suspense>;
+  return <Suspense fallback={<Spinner />}><FlightMap tilt style={map.style} className="h-96 overflow-hidden rounded-xl border border-line" airports={[{ code: airport.iata, name: airport.name, lat: airport.lat, lon: airport.lon }]} focus={{ key: airport.iata, points: [[airport.lon - 0.03, airport.lat - 0.02], [airport.lon + 0.03, airport.lat + 0.02]] }} /></Suspense>;
 }
 function MapboxIndoor({ airport, token, onFail }: { airport: Airport; token: string; onFail: () => void }) {
   const el = useRef<HTMLDivElement>(null);

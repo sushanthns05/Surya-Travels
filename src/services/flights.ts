@@ -23,11 +23,11 @@ export async function loadAirports(codes: string[]): Promise<Airport[]> {
   return codes.map((c) => airports.get(c)).filter((a): a is Airport => !!a);
 }
 
-export interface SearchAnswer { offers: FlightOffer[]; searchedAt: number; source: string; testMode: boolean }
+export interface SearchAnswer { offers: FlightOffer[]; searchedAt: number; source: string; testMode: boolean; onlySurya: boolean }
 export const searchFlights = (q: FlightSearch) => publicApi<SearchAnswer>("searchFlights", q);
 export const getOffer = (offerId: string) => publicApi<{ offer: FlightOffer; now: number }>("getFlightOffer", { offerId });
 
-export interface LiveAnswer { fetchedAt: number; stale: boolean; source: string; now: number }
+export interface LiveAnswer { fetchedAt: number; stale: boolean; source: string; now: number; onlySurya?: boolean }
 export interface FlightDetail extends LiveAnswer { flight: TrackedFlight; freshness: Freshness | null; track: AircraftPosition[]; route: { name: string; lat: number; lon: number }[] }
 export const trackByNumber = (flight: string) => publicApi<LiveAnswer & { flights: TrackedFlight[] }>("trackFlight", { flight });
 export const trackDetail = (id: string) => publicApi<FlightDetail>("trackFlightDetail", { id });

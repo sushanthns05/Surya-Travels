@@ -10,6 +10,7 @@ import { writeAuditAsync } from "../../lib/audit";
 import { db } from "../../lib/firebase";
 import { fail } from "../../lib/errors";
 import type { AirlineRef, Airport } from "../../shared/flights";
+import { SURYA_AIRLINE } from "../../shared/suryaFlights";
 import { AIRLINES_URL, AIRPORTS_URL, buildAirlines, buildAirports, buildCountries, COUNTRIES_URL, type AirlineRow, type AirportRow } from "./build";
 
 interface Data { builtAt: number; airports: AirportRow[]; countries: Record<string, string>; airlines: AirlineRow[] }
@@ -55,7 +56,7 @@ export async function ensureReference(): Promise<void> {
 }
 
 export const airport = (code: string | null | undefined): Airport | null => (code ? (current.airports.get(code) ?? current.byIcao.get(code) ?? null) : null);
-export const airline = (code: string | null | undefined): AirlineRef | null => (code ? (current.airlines.get(code) ?? current.airlinesByIcao.get(code) ?? null) : null);
+export const airline = (code: string | null | undefined): AirlineRef | null => (code ? (code === SURYA.iata ? SURYA : (current.airlines.get(code) ?? current.airlinesByIcao.get(code) ?? null)) : null);
 export const referenceInfo = () => ({ airports: current.airports.size, airlines: current.airlines.size, countries: Object.keys(current.data.countries).length, updatedAt: current.data.builtAt, sources: ["OurAirports (public domain)", "Wikidata (CC0)"] });
 export const countryList = () => Object.entries(current.data.countries).map(([code, name]) => ({ code, name })).sort((a, b) => a.name.localeCompare(b.name));
 
@@ -77,9 +78,10 @@ export function listAirports(q: { country?: string; text?: string; page: number;
   all.sort((a, b) => SIZES.indexOf(a.size) - SIZES.indexOf(b.size) || a.city.localeCompare(b.city));
   return { total: all.length, airports: all.slice(q.page * q.pageSize, (q.page + 1) * q.pageSize) };
 }
+const SURYA: AirlineRef = { ...SURYA_AIRLINE, icao: null, countryCode: "IN" };
 export function listAirlines(text = ""): AirlineRef[] {
   const t = plain(text).trim();
-  return [...current.airlines.values()].filter((a) => !t || plain(a.name).includes(t) || a.iata === t.toUpperCase() || a.icao === t.toUpperCase());
+  return [SURYA, ...current.airlines.values()].filter((a) => !t || plain(a.name).includes(t) || a.iata === t.toUpperCase() || a.icao === t.toUpperCase());
 }
 
 /** Admin import: downloads the public data and stores it as a new copy. The copy in use changes only if all of it is there. */

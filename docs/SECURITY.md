@@ -26,6 +26,8 @@
 | Passport data | Encrypted with AES-256-GCM in `flightVault` under `FLIGHT_DATA_KEY`, tied to its record; pages, admin screens, logs and emails get the last three characters only; sent in full only to the airline supplier |
 | Flight confirmed without an airline | Confirmation is written only from a supplier order that carries this booking's id, a PNR and the right mode. No admin action can set it; a test payment cannot reach a live supplier |
 | Paid twice, ordered twice | One payment record per payment id; ordering starts inside a transaction; an unclear answer is looked up, never sent again |
+| Surya Airlines seats sold twice | Holding, selling and freeing seats is one database transaction on the departure record; the price is read from the timetable, never from the browser |
+| False aircraft positions | Only operations staff can report them; readings the aircraft could not have reached are refused; every position shows its time and source |
 | Forged supplier messages | `X-Duffel-Signature` checked in constant time; the order is then read from Duffel |
 | Runaway tracking cost | Shared cache, one call for many viewers, per-visitor limits, and a daily spending limit (`FLIGHTAWARE_DAILY_BUDGET_USD`) |
 | Admin audit | `adminAuditLogs` written by the server for every admin mutation (before/after), readable by ops admins, never writable |

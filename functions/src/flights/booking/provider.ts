@@ -1,4 +1,4 @@
-/** What a flight supplier must be able to do. Duffel is the first; an Indian domestic supplier would be a second. */
+/** What a flight supplier must be able to do. Duffel sells other airlines; surya/provider.ts is Surya Airlines itself. */
 import type { FlightOffer, FlightSearch, Price } from "../../shared/flights";
 
 export interface ProviderOrder {
@@ -52,6 +52,9 @@ export interface FlightBookingProvider {
   findOrder(bookingId: string, familyName: string): Promise<ProviderOrder | null>;
   quoteCancellation(orderId: string): Promise<Cancellation>;
   confirmCancellation(id: string): Promise<Cancellation>;
+  /** Only for a supplier whose seats are ours: keeps the seats, at the price shown, while the customer pays. */
+  hold?(bookingId: string, offerId: string, until: number): Promise<void>;
+  release?(bookingId: string, offerId: string): Promise<void>;
 }
 
 /** `uncertain`: the supplier may have done it, so it must be checked and never simply repeated. */
