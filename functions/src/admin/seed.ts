@@ -60,6 +60,7 @@ async function replacePlaceholderContent(db: Firestore): Promise<number> {
 async function syncCatalogTrains(db: Firestore, trains: ReturnType<typeof buildDemoTrains>): Promise<{ inserted: number; updated: number }> {
   let inserted = 0;
   let updated = 0;
+  const now = Date.now();
   // One read of the whole collection (cheaper than per-document reads, and a few requests on Supabase).
   const current = new Map((await db.collection("trains").get()).docs.map((d) => [d.id, d] as const));
   for (let i = 0; i < trains.length; i += 100) {
@@ -78,8 +79,11 @@ async function syncCatalogTrains(db: Firestore, trains: ReturnType<typeof buildD
       const d = s.data();
       if (!d || d.provider !== "surya" || d.updatedBy) return; // not Surya's, or edited by an admin
       const end = t.serviceEndDate ?? null;
-      if (JSON.stringify(d.stops) === JSON.stringify(t.stops) && JSON.stringify(d.classes) === JSON.stringify(t.classes) && (d.serviceEndDate ?? null) === end) return;
-      batch.update(s.ref, { stops: t.stops, stationCodes: t.stationCodes, classes: t.classes, serviceEndDate: end, updatedAt: FieldValue.serverTimestamp() });
+      if (JSON.stringify(d.stops) === JSON.stringify(t.stops) && JSON.stringify(d.classes) === JSON.stringify(t.classes) && (d.serviceEndDate ?? null) === end && d.type === t.type) return;
+      // New stations: runs that have already left finish with the stops they started with.
+      const codes = (x: { code: string }[] | undefined) => (x ?? []).map((y) => y.code).join();
+      const earlier = codes(d.stops) === codes(t.stops) ? {} : { earlier: { until: now, stops: d.stops, classes: d.classes } };
+      batch.update(s.ref, { stops: t.stops, stationCodes: t.stationCodes, classes: t.classes, type: t.type, ...earlier, serviceEndDate: end, updatedAt: FieldValue.serverTimestamp() });
       updated++;
       writes++;
     });

@@ -79,6 +79,37 @@ describe("Timetable on real distances", () => {
     expect((await settings().get()).data()!.realFrom).toBe(from);
   });
 
+  it("gives a train new stations from the next run on; runs already gone keep the old ones, and tickets move along", async () => {
+    const ref = db().collection("trains").doc("st-96001");
+    const old = ["SBC", "KGI", "MYA", "MYS"];
+    const full = (await ref.get()).data()!;
+    expect(full.stationCodes).toEqual(["SBC", "KGI", "BID", "RMGM", "CPT", "MAD", "MYA", "PANP", "MYS"]);
+    const stops = full.stops.filter((x: { code: string }) => old.includes(x.code));
+    await ref.update({ stops, stationCodes: old, type: "Intercity", earlier: null, serviceStartDate: addDays(todayIST(), -5) }); // in service since before today
+    const j = { trainId: "st-96001", trainNumber: "96001", trainName: "Hourly", from: "SBC", to: "MYS", startDate: day, journeyDate: day, departure: "05:00", arrival: "06:30", departureEpoch: istToEpoch(day, "05:00"), arrivalEpoch: istToEpoch(day, "06:30"), distanceKm: 137 };
+    await db().collection("bookings").doc("real-next").set({ ...ticket(day), reference: "REAL-MYS", journey: j });
+    const before = await call<{ tickets: number }>(adminOps, ctx("super_admin"), "getRealTimetable", undefined);
+    expect(before.tickets).toBe(1);
+
+    const r = await call<{ retimed: { moved: number } }>(adminOps, ctx("super_admin"), "seedDemoCatalog", { confirm: "LOAD_TIMETABLE" });
+    expect(r.retimed.moved).toBe(1);
+    const now = (await ref.get()).data()!;
+    expect(now).toMatchObject({ type: "Express", stationCodes: full.stationCodes, earlier: { stops } });
+    const moved = (await db().collection("bookings").doc("real-next").get()).data()!.journey;
+    expect(moved.departure).toBe("05:00");
+
+    const stopsOn = async (date: string) => (await getTrainTrackingProvider().getLiveStatus("96001", date, Date.now())).stops.map((x) => x.code);
+    expect(await stopsOn(addDays(todayIST(), -1))).toEqual(old);
+    expect(await stopsOn(day)).toEqual(full.stationCodes);
+    // A new station can be booked on the coming runs.
+    const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "BID", to: "PANP", date: day });
+    expect(s.results.some((x) => x.number === "96001")).toBe(true);
+    expect(s.results.some((x) => x.number === "142002")).toBe(false);
+    const gone = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "BID", to: "PANP", date: todayIST() });
+    expect(Array.isArray(gone.results)).toBe(true);
+    await ref.update({ earlier: null, serviceStartDate: full.serviceStartDate });
+  });
+
   it("shows the real distances and substations on tracking", async () => {
     const st = await getTrainTrackingProvider().getLiveStatus("592006", day, Date.now());
     expect(st.totalDistanceKm).toBe(622);

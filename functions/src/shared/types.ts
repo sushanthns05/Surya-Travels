@@ -59,6 +59,11 @@ export interface Train {
   coachOrder?: string[] | null;
   /** Stations where the train leaves in the opposite direction, so its coaches stand the other way round afterwards. */
   reversesAt?: string[] | null;
+  /**
+   * The stops and fares it had before its stations were changed: runs that left their first station before `until`
+   * (epoch ms) finish on them.
+   */
+  earlier?: { until: number; stops: TrainStop[]; classes: Partial<Record<TrainClass, TrainClassConfig>> } | null;
   /** A Surya flagship train: shown first in search, marked Featured, and planned first on the line. */
   featured?: boolean;
 }

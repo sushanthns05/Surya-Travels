@@ -837,10 +837,11 @@ describe("Substations on tracking", () => {
     Object.assign(process.env, { TRAIN_TRACKING_PROVIDER: "timetable", ALLOW_TIMETABLE_ESTIMATES: "true" });
     const { getTrainTrackingProvider } = await import("../tracking/train.provider");
     const date = addDays(DATE, 4);
-    // 90117 runs KSR Bengaluru – Kengeri – Mandya – Mysuru without stopping at the halts in between.
-    const live = await getTrainTrackingProvider().getLiveStatus("90117", date, Date.now());
+    // The OneTime Superfast runs KSR Bengaluru – Kengeri – Channapatna – Mandya – Mysuru, through the halts and smaller stations in between.
+    const live = await getTrainTrackingProvider().getLiveStatus("142002", date, Date.now());
     const kgi = live.stops.find((x) => x.code === "KGI")!;
-    expect(kgi.passThrough!.map((h) => h.code)).toEqual(["HJL", "BID", "MAD"]);
+    expect(kgi.passThrough!.map((h) => h.code)).toEqual(["HJL", "BID"]);
+    expect(live.stops.find((x) => x.code === "CPT")!.passThrough!.map((h) => h.code)).toEqual(["MAD"]);
     const bid = kgi.passThrough![1]!;
     expect(bid.passed).toBe(false);
     expect(bid.expectedPass!).toBeGreaterThan(kgi.expectedDeparture!);

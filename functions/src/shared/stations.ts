@@ -20,6 +20,8 @@ export interface Station {
   custom?: boolean;
   /** A substation (halt): only Surya Local trains stop here; Express and Superfast trains run through. */
   halt?: boolean;
+  /** A smaller town's station: only trains timetabled for it call there; others run through, as at a halt. */
+  minor?: boolean;
   /** Where a halt lies: between two stations, as a fraction of the distance from the first (for the map). */
   between?: [from: string, to: string, fraction: number];
 }
@@ -31,8 +33,6 @@ const S = (state: string, rows: Row[]): Station[] => rows.map(([code, name, city
 type HaltRow = [code: string, name: string, city: string, between: [string, string, number]];
 const HALT_ROWS: HaltRow[] = [
   ["HJL", "Hejjala", "Ramanagara", ["KGI", "RMGM", 0.303]],
-  ["BID", "Bidadi", "Bidadi", ["KGI", "RMGM", 0.636]],
-  ["MAD", "Maddur", "Maddur", ["CPT", "MYA", 0.432]],
   ["SRGP", "Srirangapatna", "Srirangapatna", ["MYA", "MYS", 0.689]],
   ["CBV", "Chikkabanavara", "Bengaluru", ["YPR", "TK", 0.141]],
   ["DBS", "Dobbspet", "Dobbspet", ["YPR", "TK", 0.688]],
@@ -67,6 +67,14 @@ const HALT_ROWS: HaltRow[] = [
   ["SNGM", "Shantigrama", "Hassan", ["CNPT", "HAS", 0.5]],
 ];
 const HALTS: Station[] = HALT_ROWS.map(([code, name, city, between]) => ({ code, name: `${name} Halt`, city, state: "Karnataka", halt: true, between }));
+/** Towns on the Bengaluru – Mysuru line where the Express trains of that line stop (places from OpenStreetMap). */
+const MINOR_STATIONS: Station[] = (
+  [
+    ["BID", "Bidadi", "Bidadi", 12.8006, 77.3902],
+    ["MAD", "Maddur", "Maddur", 12.6047, 77.0497],
+    ["PANP", "Pandavapura", "Pandavapura", 12.4638, 76.6811],
+  ] as const
+).map(([code, name, city, lat, lng]) => ({ code, name, city, state: "Karnataka", lat, lng, minor: true }));
 /** Substations at real railway stations across the network (scripts/pick-substations.mjs). */
 const SUBSTATIONS: Station[] = SUBSTATION_ROWS.map(([code, name, state, lat, lng]) => ({ code, name: `${name} Halt`, city: name, state: SUBSTATION_STATES[state]!, lat, lng, halt: true }));
 
@@ -257,6 +265,7 @@ export const STATIONS: Station[] = [
   ...S("Meghalaya", [["MEND", "Mendipathar", "Mendipathar"]]),
   ...S("Sikkim", [["RNPR", "Rangpo", "Rangpo"]]),
   ...S("Puducherry", [["PDY", "Puducherry", "Puducherry"]]),
+  ...MINOR_STATIONS,
   ...HALTS,
   ...SUBSTATIONS,
 ];
@@ -297,6 +306,13 @@ export function stationLabel(code: string): string {
 /** Other names people search a station by (old names and common spellings), lower case. */
 const STATION_ALIASES: Record<string, string[]> = {
   KLBG: ["gulbarga", "kalburgi", "kalburagi", "gulburga"],
+  MAQ: ["mangalore central", "manglore central", "mangaluru", "mangalore", "manglore"],
+  MAJN: ["mangalore junction", "manglore junction", "mangaluru junction", "mangalore jn", "manglore jn"],
+  SBC: ["bangalore", "bengaluru", "ksr bangalore", "bangalore city"],
+  YPR: ["bangalore", "yeshwanthpur", "yeshwantpur", "yesvanthpur"],
+  SMVB: ["bangalore", "smvt bangalore"],
+  MYS: ["mysore", "mysuru junction", "mysore junction"],
+  PANP: ["pandavpura"],
 };
 
 /** Case-insensitive autocomplete across code, name, city and other names; the main city station ranks first. */

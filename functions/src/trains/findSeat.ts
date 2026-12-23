@@ -31,9 +31,11 @@ async function calendarNow(q: { trainId: string; from: string; to: string; class
   const dates = Array.from({ length: CALENDAR_DAYS }, (_, i) => addDays(q.start, i));
   const days = dates.map((date) => {
     const train = trainForJourney(base, q.from, date, retimeFrom);
-    const seg = segment(train, q.from, q.to)!;
-    const times = journeyTimes(train, seg.a, seg.b, date);
-    return { date, train, times, runs: runsOn(train, times.startDate), wanted: date <= lastBookable && times.departureEpoch > now };
+    // A run from before the train's stations changed may not call at both.
+    const seg = segment(train, q.from, q.to);
+    const any = seg ?? segment(base, q.from, q.to)!;
+    const times = journeyTimes(train, any.a, any.b, date);
+    return { date, train, times, runs: !!seg && runsOn(train, times.startDate), wanted: date <= lastBookable && times.departureEpoch > now };
   });
   const open = days.filter((d) => d.runs && d.wanted);
   const [invs, schedules] = await Promise.all([

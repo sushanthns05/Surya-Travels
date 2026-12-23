@@ -4,6 +4,7 @@ import { AlertTriangle, Bus, Clock, Copy, Gauge, MapPin, RefreshCw, Share2, Navi
 import { busDriveAt, busPointAtKm, busRoadPointAtKm, roadCum, type RoadMark } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker, type MapRoadMark } from "@/components/tracking/TrackingMap";
+import type { MapBusStand } from "@/components/tracking/busStand3d";
 import { DayStrip } from "@/components/tracking/DayStrip";
 import { TimeCell } from "@/components/tracking/TimeCell";
 import { useAuth } from "@/contexts/AuthContext";
@@ -203,10 +204,32 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
         sublabel: `${say(live.event?.text ?? "")}${live.speed !== null ? ` · ${live.speed} km/h` : ""}`,
         kind,
         heading: live.heading ?? undefined,
+        stand: live.atStop !== null ? loc.stops[live.atStop]?.id : undefined,
       });
     }
     return list;
-  }, [loc, live.lat, live.lng, live.speed, live.heading, live.event?.text]);
+  }, [loc, live.lat, live.lng, live.speed, live.heading, live.atStop, live.event?.text]);
+
+  // Every stop as a place beside the road: big stations, town bus stands and roadside shelters.
+  const busStands = useMemo<MapBusStand[]>(() => {
+    if (!loc) return [];
+    const poly = loc.routePolyline;
+    const legStarts = loc.routeLegStarts;
+    const km = loc.stops.map((s) => s.distanceKmFromStart);
+    const last = loc.stops.length - 1;
+    const road = legStarts && legStarts.length === last && poly.length >= 2 ? { legStarts, cum: roadCum(poly) } : null;
+    const at = (k: number) => (road ? busRoadPointAtKm(poly, road.cum, road.legStarts, km, k) : busPointAtKm(loc.stops.map((s, i) => ({ km: km[i]!, lat: s.lat, lng: s.lng })), k));
+    return loc.stops.map((s, i) => {
+      const place = at(km[i]!);
+      const [a, b] = [at(Math.max(0, km[i]! - 0.05)), at(Math.min(km[last]!, km[i]! + 0.05))];
+      const times = [i > 0 && s.scheduledArrival ? tr("Arrives {0}", formatTimeIST(s.scheduledArrival)) : "", i < last && s.scheduledDeparture ? tr("leaves {0}", formatTimeIST(s.scheduledDeparture)) : ""].filter(Boolean).join(" · ");
+      return {
+        id: s.id, name: s.name, times, ...place,
+        heading: (Math.atan2((b.lng - a.lng) * Math.cos((place.lat * Math.PI) / 180), b.lat - a.lat) * 180) / Math.PI,
+        size: /majestic|satellite|ksrtc|suburban|ttmc|central/i.test(s.name) ? "MAIN" : /bus (stand|station)/i.test(s.name) ? "STOP" : "SHELTER",
+      };
+    });
+  }, [loc]);
 
   // Signals, bumps, tolls and crossings where they are on this road (the map shows them when zoomed in).
   const roadMarks = useMemo<MapRoadMark[]>(() => {
@@ -338,6 +361,7 @@ export function BusTrackingDetailPage({ shareMode = false }: { shareMode?: boole
             polyline={loc.routePolyline}
             markers={markers}
             roadMarks={roadMarks}
+            busStands={busStands}
             redMark={live.on?.waiting ? `${live.on.kind}${live.on.km}` : null}
             dataMode={loc.dataMode === "LIVE" ? "LIVE" : undefined}
             focusPoint={live.lat !== null && live.lng !== null ? [live.lat, live.lng] : null}

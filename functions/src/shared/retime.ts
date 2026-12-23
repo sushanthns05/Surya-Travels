@@ -88,11 +88,20 @@ export const setRealTimetable = (r: RealTimetable | null): void => {
 };
 const onReal = (t: Pick<Train, "stops">, startDate: string) => !!real && istToEpoch(startDate, t.stops[0]?.departure ?? "00:00", 0) >= real.from;
 
+/** The train with the stops it had before its stations changed, or itself when they never did. */
+const before = <T extends Train>(t: T): T => (t.earlier ? { ...t, stops: t.earlier.stops, stationCodes: t.earlier.stops.map((s) => s.code), classes: t.earlier.classes, earlier: null } : t);
+/** Whether the run starting `startDate` left before the train's stations changed. */
+const ranBefore = (t: Train, startDate: string) => !!t.earlier && istToEpoch(startDate, t.earlier.stops[0]?.departure ?? "00:00", 0) < t.earlier.until;
+
+/** The train as the run starting `startDate` knows it: with its earlier stops when it left before they changed. */
+export const asStarted = <T extends Train>(t: T, startDate: string): T => (ranBefore(t, startDate) ? before(t) : t);
+
 /**
  * The train as it runs on the trip starting `startDate`. `retimeFrom` is the first start date on the faster
  * timetable (null while the faster timetable is switched off).
  */
 export function trainOn<T extends Train>(train: T, startDate: string, retimeFrom: string | null): T {
+  train = asStarted(train, startDate);
   const now = onReal(train, startDate) ? real!.train(train) : null;
   if (now) return now;
   if (!retimeFrom || startDate < retimeFrom || !isRetimedType(train)) return train;
@@ -104,6 +113,10 @@ export function trainOn<T extends Train>(train: T, startDate: string, retimeFrom
  * The trip is on the faster timetable when, on that timetable, it starts on or after `retimeFrom`.
  */
 export function trainForJourney<T extends Train>(train: T, boardCode: string, journeyDate: string, retimeFrom: string | null): T {
+  if (train.earlier) {
+    const board = (real?.train(train) ?? train).stops.find((s) => s.code === boardCode);
+    if (!board || ranBefore(train, addDays(journeyDate, -board.dayOffset))) train = before(train);
+  }
   const next = real?.train(train);
   const at = next?.stops.find((s) => s.code === boardCode);
   if (next && at && onReal(next, addDays(journeyDate, -at.dayOffset))) return next;

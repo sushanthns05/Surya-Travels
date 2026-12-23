@@ -88,7 +88,8 @@ const DAILY = [0, 1, 2, 3, 4, 5, 6];
  * Stations and distances are real; timings, classes and availability are SIMULATED.
  */
 const CORRIDORS: Corridor[] = [
-  { cc: 1, stops: [["SBC", 0, 0], ["KGI", 12, 20], ["MYA", 93, 90], ["MYS", 138, 140]], services: [
+  // Bengaluru – Mysuru: the 9 stops of every train of this line except the Locals and the OneTime Superfast.
+  { cc: 1, stops: [["SBC", 0, 0], ["KGI", 12, 20], ["BID", 29, 38], ["RMGM", 43, 54], ["CPT", 55, 68], ["MAD", 73, 86], ["MYA", 92, 105], ["PANP", 111, 124], ["MYS", 137, 150]], services: [
     ["Surya Palace City Express", "Surya Garden City Express", "Express", "06:00", "15:30", ["CC", "2S"], 1.0],
     ["Surya Mysuru Superfast", "Surya Bengaluru Superfast", "Superfast", "09:45", "18:10", ["EC", "CC", "2S"], 0.85],
     ["Surya Sandalwood Intercity", "Surya Silk City Intercity", "Intercity", "14:20", "06:30", ["CC", "SL", "2S"], 1.05],
@@ -417,7 +418,7 @@ const LOCAL_CORRIDORS: Corridor[] = [
   // Surya Local (MEMU) lines: the only trains that stop at the substations (halts); Express and Superfast
   // trains on the same lines run through them.
   // Bengaluru–Mysuru Local: stops at every station and halt on the way.
-  { cc: 50, stops: [["SBC", 0, 0], ["KGI", 12, 17], ["HJL", 22, 31], ["BID", 33, 46], ["RMGM", 45, 63], ["CPT", 56, 78], ["MAD", 72, 101], ["MYA", 93, 130], ["SRGP", 124, 174], ["MYS", 138, 193]], services: [
+  { cc: 50, stops: [["SBC", 0, 0], ["KGI", 12, 17], ["HJL", 22, 31], ["BID", 33, 46], ["RMGM", 45, 63], ["CPT", 56, 78], ["MAD", 72, 101], ["MYA", 93, 130], ["PANP", 111, 156], ["SRGP", 124, 174], ["MYS", 138, 193]], services: [
     ["Surya Bengaluru–Mysuru Local 1", "Surya Bengaluru–Mysuru Local 1", "Local", "05:30", "05:45", ["2S"], 1.0],
     ["Surya Bengaluru–Mysuru Local 2", "Surya Bengaluru–Mysuru Local 2", "Local", "08:00", "08:15", ["2S"], 1.0],
     ["Surya Bengaluru–Mysuru Local 3", "Surya Bengaluru–Mysuru Local 3", "Local", "10:30", "11:00", ["2S"], 1.0],
@@ -527,12 +528,17 @@ interface FeaturedSpec {
   serviceStartDate?: string | null;
 }
 
+/** First day of the OneTime Superfast and of the Kengeri – Mysuru and Bengaluru – Mangaluru trains below. */
+export const MYSURU_MANGALURU_DATE = "2026-12-24";
+
 /** Surya NS SuperFast Express: Kengeri – Yesvantpur – Kunigal – … – Subrahmanya Road – … – Karwar. */
 const NS_SUPERFAST_KM: [string, number][] = [
   ["KGI", 0], ["YPR", 17], ["KNGL", 84], ["CNPT", 158], ["HAS", 191], ["SKLR", 233], ["SBHR", 343], ["PUT", 386],
   ["BANT", 410], ["SL", 448], ["MULK", 460], ["UD", 506], ["BKJ", 529], ["KUDA", 551], ["BYNR", 598], ["BTJL", 620], ["MRDW", 641],
   ["HNA", 677], ["KT", 697], ["GOK", 723], ["ANKL", 734], ["KAWR", 774],
 ];
+/** Surya OneTime Mysuru Superfast Express: once a day each way, the fewest stops on the Mysuru line. */
+const ONETIME_MYSURU_KM: [string, number][] = [["SBC", 0], ["KGI", 12], ["CPT", 55], ["MYA", 92], ["MYS", 137]];
 const reverseKm = (stops: [string, number][]): [string, number][] => {
   const total = stops[stops.length - 1]![1];
   return [...stops].reverse().map(([c, k]) => [c, Math.round((total - k) * 10) / 10]);
@@ -541,6 +547,8 @@ const reverseKm = (stops: [string, number][]): [string, number][] => {
 export const FEATURED_TRAINS: FeaturedSpec[] = [
   { number: "592006", name: "Surya NS SuperFast Express", type: "Superfast", start: "18:40", classes: ["1A", "2A", "3A", "3E", "SL", "2S"], stops: NS_SUPERFAST_KM },
   { number: "592005", name: "Surya NS SuperFast Express", type: "Superfast", start: "18:20", classes: ["1A", "2A", "3A", "3E", "SL", "2S"], stops: reverseKm(NS_SUPERFAST_KM) },
+  { number: "142002", name: "Surya OneTime Mysuru Superfast Express", type: "Superfast", start: "07:30", classes: ["EC", "CC", "2S"], stops: ONETIME_MYSURU_KM, serviceStartDate: MYSURU_MANGALURU_DATE },
+  { number: "142003", name: "Surya OneTime Mysuru Superfast Express", type: "Superfast", start: "18:30", classes: ["EC", "CC", "2S"], stops: reverseKm(ONETIME_MYSURU_KM), serviceStartDate: MYSURU_MANGALURU_DATE },
 ];
 
 function buildFeaturedTrain(f: FeaturedSpec): Train {
@@ -614,9 +622,29 @@ const KENGERI_TRAINS: [number: string, name: string, type: string, start: string
   ["93818", "Surya Konkan Kengeri Night Express", "Night Express", "22:30", ["1A", "2A", "3A", "SL", "2S"], 1],
 ];
 
+/** Bengaluru ↔ Mysuru, the stops of its Express trains. The Kengeri trains have the same ones from Kengeri on. */
+const MYSURU_KM: [string, number][] = [["SBC", 0], ["KGI", 12], ["BID", 29], ["RMGM", 43], ["CPT", 55], ["MAD", 73], ["MYA", 92], ["PANP", 111], ["MYS", 137]];
+const KENGERI_MYSURU_KM = MYSURU_KM.slice(1).map(([c, k]): [string, number] => [c, k - 12]);
+/** Kengeri ↔ Mysuru: 4 Express trains each way, half an hour after the hourly trains. */
+const KENGERI_MYSURU_STARTS = ["06:30", "10:30", "14:30", "18:30"];
+
+/** KSR Bengaluru ↔ Mangaluru by Hassan and the Shiradi ghat: a day and a night train each way to each of its two stations. */
+const MANGALURU_JN_KM: [string, number][] = [["SBC", 0], ["YPR", 6], ["KNGL", 73], ["CNPT", 147], ["HAS", 183], ["SKLR", 225], ["MAJN", 336]];
+const MANGALURU_CENTRAL_KM: [string, number][] = [...MANGALURU_JN_KM, ["MAQ", 341]];
+const MANGALURU_TRAINS: [number: string, name: string, type: string, start: string, classes: TrainClass[], stops: [string, number][], dir: 0 | 1][] = [
+  ["90921", "Surya Mangaluru Junction Express", "Express", "06:20", ["EC", "CC", "2S"], MANGALURU_JN_KM, 0],
+  ["90922", "Surya Mangaluru Junction Express", "Express", "14:15", ["EC", "CC", "2S"], MANGALURU_JN_KM, 1],
+  ["90923", "Surya Mangaluru Junction Night Express", "Night Express", "23:45", ["1A", "2A", "3A", "SL", "2S"], MANGALURU_JN_KM, 0],
+  ["90924", "Surya Mangaluru Junction Night Express", "Night Express", "23:30", ["1A", "2A", "3A", "SL", "2S"], MANGALURU_JN_KM, 1],
+  ["90925", "Surya Mangaluru Central Express", "Express", "13:20", ["EC", "CC", "2S"], MANGALURU_CENTRAL_KM, 0],
+  ["90926", "Surya Mangaluru Central Express", "Express", "06:45", ["EC", "CC", "2S"], MANGALURU_CENTRAL_KM, 1],
+  ["90927", "Surya Mangaluru Central Night Express", "Night Express", "22:45", ["1A", "2A", "3A", "SL", "2S"], MANGALURU_CENTRAL_KM, 0],
+  ["90928", "Surya Mangaluru Central Night Express", "Night Express", "22:20", ["1A", "2A", "3A", "SL", "2S"], MANGALURU_CENTRAL_KM, 1],
+];
+
 /** The busiest routes: a train every hour, 05:00 to 22:00, each way. */
 const HOURLY_ROUTES: [label: string, stops: [string, number][], classes: TrainClass[]][] = [
-  ["Bengaluru–Mysuru", [["SBC", 0], ["KGI", 12], ["MYA", 93], ["MYS", 138]], ["CC", "2S"]],
+  ["Bengaluru–Mysuru", MYSURU_KM, ["CC", "2S"]],
   ["Bengaluru–Shivamogga", [["SBC", 0], ["TK", 70], ["ASK", 165], ["SMET", 275]], ["CC", "EC", "2S"]],
   ["Bengaluru–Chennai", [["SBC", 0], ["KJM", 12], ["BWT", 70], ["JTJ", 145], ["KPD", 220], ["AJJ", 290], ["MAS", 362]], ["CC", "EC", "2S"]],
   ["Mumbai–Pune", [["CSMT", 0], ["DR", 9], ["TNA", 34], ["KYN", 54], ["LNL", 128], ["SVJR", 189], ["PUNE", 192]], ["CC", "EC", "2S"]],
@@ -636,7 +664,7 @@ function newTimetableTrains(): FeaturedSpec[] {
         out.push({
           number: String(96000 + r * 100 + k * 2 + 1 + dir),
           name: `Surya ${a}–${b} Hourly ${h}`,
-          type: "Intercity",
+          type: stops === MYSURU_KM ? "Express" : "Intercity",
           start: h,
           classes,
           stops: dir === 0 ? stops : reverseKm(stops),
@@ -647,7 +675,22 @@ function newTimetableTrains(): FeaturedSpec[] {
       }
     });
   });
+  KENGERI_MYSURU_STARTS.forEach((start, k) => {
+    for (const dir of [0, 1] as const)
+      out.push({ number: String(93821 + k * 2 + dir), name: `Surya Kengeri–Mysuru Express ${start}`, type: "Express", start, classes: ["CC", "2S"], stops: dir === 0 ? KENGERI_MYSURU_KM : reverseKm(KENGERI_MYSURU_KM), featured: false, routeId: "st-route-train-kengeri-mysuru", serviceStartDate: MYSURU_MANGALURU_DATE });
+  });
+  for (const [number, name, type, start, classes, stops, dir] of MANGALURU_TRAINS)
+    out.push({ number, name, type, start, classes, stops: dir === 0 ? stops : reverseKm(stops), featured: false, routeId: `st-route-train-bengaluru-${stops === MANGALURU_JN_KM ? "majn" : "maq"}`, serviceStartDate: MYSURU_MANGALURU_DATE });
   return out;
+}
+
+/**
+ * Every train has a partner that runs the same route the other way: 96105 goes out and 96106 comes back. The odd
+ * number is the first of the pair, except for the OneTime Superfast (142002 and 142003).
+ */
+export function partnerNumber(number: string): string {
+  if (number === "142002" || number === "142003") return number === "142002" ? "142003" : "142002";
+  return String(Number(number) + (Number(number) % 2 ? 1 : -1));
 }
 
 const minutesOf = (time: string) => timeToMinutes(time);
@@ -661,7 +704,8 @@ const isDayDeparture = (time: string) => minutesOf(time) >= 5 * 60 && minutesOf(
 /**
  * The trains that keep running from TIMETABLE_CHANGE_DATE. On each route and direction: the day train leaving
  * nearest 08:00 and the night train nearest 21:00 (or the next best when a route has only day or only night
- * trains). Local trains, featured trains and routes with a single train keep all their trains.
+ * trains), and the partner of each of them. Local trains, featured trains and routes with a single train keep all
+ * their trains.
  */
 function keptFromChange(trains: Train[]): Set<string> {
   const keep = new Set<string>();
@@ -694,6 +738,8 @@ function keptFromChange(trains: Train[]): Set<string> {
     while (picks.length < 2 && rest.length) picks.push(rest.shift()!);
     for (const t of picks) keep.add(t.id);
   }
+  // A train never runs without the one that comes back.
+  for (const t of trains) if (keep.has(`st-${partnerNumber(t.number)}`)) keep.add(t.id);
   return keep;
 }
 
@@ -750,7 +796,7 @@ export function haltsBetween(a: string, b: string): { code: string; fraction: nu
     const ka = c.stops[i]![1];
     const kb = c.stops[j]![1];
     for (const s of c.stops.slice(Math.min(i, j) + 1, Math.max(i, j))) {
-      if (getStation(s[0])?.halt) found.set(s[0], (s[1] - ka) / (kb - ka));
+      if (getStation(s[0])?.halt || getStation(s[0])?.minor) found.set(s[0], (s[1] - ka) / (kb - ka));
     }
   }
   out = [...found].map(([code, fraction]) => ({ code, fraction })).sort((x, y) => x.fraction - y.fraction);
@@ -855,7 +901,7 @@ export function buildDemoTrains(serviceStartDate: string | null = null): Train[]
   const keep = keptFromChange(trains);
   for (const t of trains) if (!keep.has(t.id)) t.serviceEndDate = LAST_DAY_BEFORE_CHANGE;
   const changeStart = serviceStartDate && serviceStartDate > TIMETABLE_CHANGE_DATE ? serviceStartDate : TIMETABLE_CHANGE_DATE;
-  for (const f of newTimetableTrains()) trains.push(buildFeaturedTrain({ ...f, serviceStartDate: changeStart }));
+  for (const f of newTimetableTrains()) trains.push(buildFeaturedTrain({ ...f, serviceStartDate: f.serviceStartDate! > changeStart ? f.serviceStartDate : changeStart }));
   return trains;
 }
 

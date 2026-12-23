@@ -256,7 +256,8 @@ export async function buildResults(
   for (const match of matches) {
     // Times as this trip runs (the faster Express timetable once it is switched on for the trip's start date).
     const m = { ...match, train: trainForJourney(match.train, match.from, journeyDate, retimeFrom) };
-    const seg = segment(m.train, m.from, m.to)!;
+    const seg = segment(m.train, m.from, m.to);
+    if (!seg) continue; // a run from before the train got one of these stations
     const times = journeyTimes(m.train, seg.a, seg.b, journeyDate);
     if (!runsOn(m.train, times.startDate)) continue;
     rows.push({ m, times, seg });

@@ -32,6 +32,10 @@ describe("substations (halts)", () => {
     expect(haltsBetween("MYA", "KGI").map((h) => h.code)).toEqual(["MAD", "BID", "HJL"]);
     for (const h of haltsBetween("KGI", "MYA")) expect(h.fraction).toBeGreaterThan(0);
     expect(haltsBetween("KGI", "HJL")).toEqual([]);
+    // The OneTime Superfast runs through the smaller Express stations too.
+    expect(haltsBetween("KGI", "CPT").map((h) => h.code)).toEqual(["HJL", "BID"]);
+    expect(haltsBetween("CPT", "MYA").map((h) => h.code)).toEqual(["MAD"]);
+    expect(haltsBetween("MYS", "MYA").map((h) => h.code)).toEqual(["SRGP", "PANP"]);
   });
 
   it("puts 1 to 5 halts on each Local line", () => {

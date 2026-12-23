@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { Crosshair, Maximize2, Minimize2, Route as RouteIcon } from "lucide-react";
 import { COACH_KM, trackPointAt, TRAIN_COACHES, TRAIN_KM } from "@shared";
 import type { DataMode } from "@/services/tracking";
+import { bayPlace, drawStand, STAND_ZOOM, standScale, standSvg, type MapBusStand } from "./busStand3d";
 import { boardPoint, drawnHead, drawStation, platformRange, stationBoard, type MapStation } from "./station3d";
 
 export interface MapMarker {
@@ -19,6 +20,8 @@ export interface MapMarker {
   pulse?: boolean;
   /** Direction of travel in degrees from north: close up, a bus is drawn from above, pointing along the road. */
   heading?: number;
+  /** The bus stand it is halted at (its id): close up, the bus is drawn in its bay. */
+  stand?: string;
 }
 
 /**
@@ -75,6 +78,8 @@ interface TrackingMapProps {
   trackSpans?: { kind: "BR" | "TU"; path: [number, number][] }[];
   /** Stations along the train's track: drawn as buildings when zoomed in. */
   stations?: MapStation[];
+  /** Bus stands along the road: drawn with their bays, canopy and building when zoomed in. */
+  busStands?: MapBusStand[];
 }
 
 const lamp = (color: string, on: boolean) => `<span style="width:6px;height:6px;border-radius:50%;background:${on ? color : "#475569"};${on ? `box-shadow:0 0 5px ${color}` : ""}"></span>`;
@@ -118,11 +123,13 @@ function createSpeedIcon(badge?: string): L.DivIcon {
 }
 
 /** A bus seen from above, its front towards the top; the map turns it along the road. */
-const BUS_TOP = `<svg width="20" height="46" viewBox="0 0 20 46" style="filter:drop-shadow(0 2px 3px rgba(15,39,68,.5))"><rect x="1" y="1" width="18" height="44" rx="4" fill="#059669" stroke="#fff" stroke-width="1.6"/><path d="M3.4 6.5Q10 3.2 16.6 6.5L15.6 11H4.4Z" fill="#0f2744"/><rect x="4" y="40" width="12" height="2.6" rx="1" fill="#0f2744"/><rect x="5.5" y="15" width="9" height="6" rx="1.5" fill="#d1fae5"/><rect x="5.5" y="25" width="9" height="9" rx="1.5" fill="#34d399"/><circle cx="4" cy="3.4" r="1.2" fill="#fde68a"/><circle cx="16" cy="3.4" r="1.2" fill="#fde68a"/></svg>`;
-function createBusTopIcon(heading: number): L.DivIcon {
+const BUS_TOP = `<svg width="20" height="46" viewBox="0 0 20 46"><rect x="1" y="1" width="18" height="44" rx="4" fill="#059669" stroke="#fff" stroke-width="1.6"/><path d="M3.4 6.5Q10 3.2 16.6 6.5L15.6 11H4.4Z" fill="#0f2744"/><rect x="4" y="40" width="12" height="2.6" rx="1" fill="#0f2744"/><rect x="5.5" y="15" width="9" height="6" rx="1.5" fill="#d1fae5"/><rect x="5.5" y="25" width="9" height="9" rx="1.5" fill="#34d399"/><circle cx="4" cy="3.4" r="1.2" fill="#fde68a"/><circle cx="16" cy="3.4" r="1.2" fill="#fde68a"/></svg>`;
+/** The bus's side, below its roof: the same shape again and again, a pixel lower each time. */
+const BUS_SIDES = `${Array.from({ length: 6 }, (_, i) => `drop-shadow(0 1px 0 ${i < 2 ? "#064e3b" : "#047857"})`).join(" ")} drop-shadow(0 3px 3px rgba(15,39,68,.45))`;
+function createBusTopIcon(heading: number, scale: number, halted: boolean): L.DivIcon {
   return L.divIcon({
     className: "surya-tracking-marker",
-    html: `<div style="position:relative;width:46px;height:46px;display:grid;place-items:center"><span class="surya-pulse" style="position:absolute;inset:6px;border-radius:9999px;border:3px solid #10b981"></span><div class="surya-heading" style="position:relative;height:46px;transform:rotate(${heading}deg);transition:transform .8s linear">${BUS_TOP}</div></div>`,
+    html: `<div style="position:relative;width:46px;height:46px;display:grid;place-items:center;transform:scale(${scale}) translateY(-5px);filter:${BUS_SIDES}">${halted ? "" : `<span class="surya-pulse" style="position:absolute;inset:6px;border-radius:9999px;border:3px solid #10b981"></span>`}<div class="surya-heading" style="position:relative;height:46px;transform:rotate(${heading}deg);transition:transform .8s linear">${BUS_TOP}</div></div>`,
     iconSize: [46, 46],
     iconAnchor: [23, 23],
   });
@@ -173,6 +180,7 @@ export function TrackingMap({
   train,
   trackSpans,
   stations,
+  busStands,
 }: TrackingMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -215,6 +223,9 @@ export function TrackingMap({
     map.createPane("train").style.zIndex = "450";
     map.createPane("station").style.zIndex = "440";
     map.createPane("stationRoof").style.zIndex = "460";
+    // A bus stand's canopy is above the bus standing under it.
+    map.createPane("standRoof").style.zIndex = "610";
+    map.getPane("standRoof")!.style.pointerEvents = "none";
     for (const pane of ["train", "station", "stationRoof"]) map.getPane(pane)!.style.pointerEvents = "none";
     spansRef.current = L.layerGroup().addTo(map);
     marksRef.current = L.layerGroup().addTo(map);
@@ -237,8 +248,9 @@ export function TrackingMap({
   const fittedRef = useRef<string | null>(null);
   const dotsRef = useRef(new Map<string, L.Marker>());
   const shownStations = useRef(new Map<string, L.LayerGroup>());
+  const shownStands = useRef(new Map<string, L.LayerGroup>());
   const shownMarks = useRef(new Map<string, { marker: L.Marker; key: string }>());
-  const vehiclesRef = useRef(new Map<string, { marker: L.Marker; anim: number | null; key: string }>());
+  const vehiclesRef = useRef(new Map<string, { marker: L.Marker; anim: number | null; key: string; to?: L.LatLng }>());
 
   useEffect(() => {
     const map = mapRef.current;
@@ -255,7 +267,7 @@ export function TrackingMap({
       if (!Number.isFinite(m.lat) || !Number.isFinite(m.lng)) continue;
       const marker = L.marker([m.lat, m.lng], { icon: createIcon(m.kind) }).addTo(layer);
       dotsRef.current.set(m.id, marker);
-      if (stations?.some((x) => x.id === m.id)) marker.on("click", () => openRef.current(m.id));
+      if (stations?.some((x) => x.id === m.id) || busStands?.some((x) => x.id === m.id)) marker.on("click", () => openRef.current(m.id));
       else marker.bindPopup(`<strong>${m.label}</strong>${m.sublabel ? `<br/><span style="color:#475569;font-size:12px;">${m.sublabel}</span>` : ""}`);
       if (onMarkerClick) marker.on("click", () => onMarkerClick(m.id));
       bounds.push([m.lat, m.lng]);
@@ -329,6 +341,19 @@ export function TrackingMap({
   const openRef = useRef<(id: string) => void>(() => undefined);
   openRef.current = (id) => {
     const map = mapRef.current;
+    const stand = busStands?.find((x) => x.id === id);
+    if (map && stand) {
+      if (openStation === id && zoom >= STAND_ZOOM) {
+        setOpenStation(null);
+        return;
+      }
+      setOpenStation(id);
+      setFollow(false);
+      const z = Math.max(map.getZoom(), 17);
+      if (z !== map.getZoom()) zoomingRef.current = true;
+      map.setView(map.unproject(map.project([stand.lat, stand.lng], z).add(standSvg(stand, z, true, false).middle), z), z, { animate: true });
+      return;
+    }
     const st = stations?.find((x) => x.id === id);
     if (!map || !st || !train) return;
     if (openStation === id && asRails) {
@@ -388,6 +413,44 @@ export function TrackingMap({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asRails, zoom, stationsKey, poly, cum, staticKey, openStation]);
+
+  // Bus stands close up, in place of the dots.
+  const standsKey = JSON.stringify(busStands ?? []);
+  const nearStands = zoom >= STAND_ZOOM;
+  const haltedAt = movingMarkers.find((m) => m.kind === "bus" && m.stand)?.stand ?? null;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !nearStands || !busStands?.length) return;
+    const shown = shownStands.current;
+    const dots = dotsRef.current;
+    const draw = () => {
+      const view = map.getBounds().pad(0.6);
+      for (const s of busStands) {
+        const seen = view.contains([s.lat, s.lng]);
+        const open = s.id === openStation;
+        // Gone from the screen: its roof goes back on.
+        if (open && !seen && !zoomingRef.current) setOpenStation(null);
+        const have = shown.get(s.id);
+        if (seen === Boolean(have)) continue;
+        if (have) {
+          have.remove();
+          shown.delete(s.id);
+          continue;
+        }
+        dots.get(s.id)?.setOpacity(0);
+        shown.set(s.id, drawStand(s, zoom, open, s.id === haltedAt, () => openRef.current(s.id)).addTo(map));
+      }
+    };
+    draw();
+    map.on("moveend", draw);
+    return () => {
+      map.off("moveend", draw);
+      for (const g of shown.values()) g.remove();
+      shown.clear();
+      for (const d of dots.values()) d.setOpacity(1);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nearStands, zoom, standsKey, staticKey, openStation, haltedAt]);
 
   // The train itself, to scale: an engine and its coaches, each laid on the track, moving evenly between positions.
   useEffect(() => {
@@ -471,10 +534,14 @@ export function TrackingMap({
       seen.add(m.id);
       const fromAbove = close && m.kind === "bus" && m.heading !== undefined;
       const toScale = asRails && m.kind === "train";
+      // Halted at a stand: in its bay, facing the platform.
+      const stand = fromAbove && m.stand ? busStands?.find((s) => s.id === m.stand) : undefined;
+      const bay = stand ? bayPlace(stand, zoom, metresPerPixel(stand.lat, zoom)) : null;
+      const heading = bay?.heading ?? m.heading ?? 0;
       // The speed sits over the front of the train as it is drawn.
-      const front = toScale && train ? (trackPointAt(train.poly, train.cum, Math.min(train.cum[train.cum.length - 1] ?? 0, drawnHead(train.head))) as [number, number]) : ([m.lat, m.lng] as [number, number]);
-      const icon = () => (toScale ? createSpeedIcon(m.badge) : fromAbove ? createBusTopIcon(m.heading!) : createIcon(m.kind, m.badge, m.pulse));
-      const key = `${m.kind}|${m.badge ?? ""}|${m.pulse ? 1 : 0}|${toScale ? 2 : fromAbove ? 1 : 0}`;
+      const front = toScale && train ? (trackPointAt(train.poly, train.cum, Math.min(train.cum[train.cum.length - 1] ?? 0, drawnHead(train.head))) as [number, number]) : bay ? ([bay.lat, bay.lng] as [number, number]) : ([m.lat, m.lng] as [number, number]);
+      const icon = () => (toScale ? createSpeedIcon(m.badge) : fromAbove ? createBusTopIcon(heading, standScale(zoom), Boolean(bay)) : createIcon(m.kind, m.badge, m.pulse));
+      const key = `${m.kind}|${m.badge ?? ""}|${m.pulse ? 1 : 0}|${toScale ? 2 : fromAbove ? 1 : 0}|${fromAbove ? standScale(zoom) : ""}`;
       const popup = `<strong>${m.label}</strong>${m.sublabel ? `<br/><span style="color:#475569;font-size:12px;">${m.sublabel}</span>` : ""}`;
       let v = vehiclesRef.current.get(m.id);
       if (!v) {
@@ -493,7 +560,7 @@ export function TrackingMap({
         if (el) {
           // Turn the short way round (359° to 1° is two degrees, not a full circle).
           const was = Number(/-?[\d.]+/.exec(el.style.transform)?.[0] ?? 0);
-          el.style.transform = `rotate(${was + ((((m.heading! - was) % 360) + 540) % 360) - 180}deg)`;
+          el.style.transform = `rotate(${was + ((((heading - was) % 360) + 540) % 360) - 180}deg)`;
         }
       }
       v.marker.setPopupContent(popup);
@@ -501,6 +568,10 @@ export function TrackingMap({
       const to = L.latLng(front);
       if (followRef.current && !zoomingRef.current && (m.kind === "bus" || m.kind === "train") && !map.getBounds().pad(-0.3).contains(to)) map.panTo(to, { animate: true, duration: 0.8 });
       if (from.equals(to)) continue;
+      // Already turning into this bay.
+      if (bay && v.anim !== null && v.to?.equals(to)) continue;
+      v.to = to;
+      const glideMs = bay ? 2400 : ANIMATION_MS;
       if (v.anim !== null) cancelAnimationFrame(v.anim);
       const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       if (reduce || from.distanceTo(to) > 50_000) {
@@ -510,7 +581,7 @@ export function TrackingMap({
       const start = performance.now();
       const entry = v;
       const step = (t: number) => {
-        const k = Math.min(1, (t - start) / ANIMATION_MS);
+        const k = Math.min(1, (t - start) / glideMs);
         entry.marker.setLatLng([from.lat + (to.lat - from.lat) * k, from.lng + (to.lng - from.lng) * k]);
         entry.anim = k < 1 ? requestAnimationFrame(step) : null;
       };
@@ -522,7 +593,7 @@ export function TrackingMap({
       v.marker.remove();
       vehiclesRef.current.delete(id);
     }
-  }, [movingMarkers, onMarkerClick, close, asRails, train]);
+  }, [movingMarkers, onMarkerClick, close, asRails, train, zoom, busStands]);
 
   useEffect(() => {
     const vehicles = vehiclesRef.current;
@@ -608,7 +679,9 @@ export function TrackingMap({
                 ))
             : onTrack
               ? "Click a station to see inside, or zoom in to see the train"
-              : "Zoom in to see signals and speed bumps"}
+              : busStands?.length
+                ? "Click a bus stand to see inside, or zoom in to see signals and speed bumps"
+                : "Zoom in to see signals and speed bumps"}
         </div>
       )}
 

@@ -96,7 +96,9 @@ describe("demo train catalogue", () => {
       pairs.set(k, (pairs.get(k) ?? 0) + 1);
     }
     // dedicated single-train services
-    const direct = new Set(["SBC-MRDW", "MRDW-SBC", "SMVB-KAWR", "KAWR-SMVB", "SMVB-HNA", "HNA-SMVB", "SMVB-MRDW", "MRDW-SMVB", "KGI-KAWR", "KAWR-KGI"]);
+    const direct = new Set(["SBC-MRDW", "MRDW-SBC", "SMVB-KAWR", "KAWR-SMVB", "SMVB-HNA", "HNA-SMVB", "SMVB-MRDW", "MRDW-SMVB", "KGI-KAWR", "KAWR-KGI",
+      // 4 a day each way from Kengeri to Mysuru, 2 to each Mangaluru station
+      "KGI-MYS", "MYS-KGI", "SBC-MAJN", "MAJN-SBC", "SBC-MAQ", "MAQ-SBC",]);
     for (const [k, n] of pairs) if (!direct.has(k)) expect(n).toBeGreaterThanOrEqual(5);
     expect(pairs.get("SBC-MRDW")).toBe(1);
     expect(pairs.get("SBC-KAWR")).toBe(21); // 10 via the coast corridor + 1 direct + 5 via Subrahmanya Road + 5 via Kengeri–Mysuru
@@ -183,7 +185,9 @@ describe("Surya catalogue and layouts", () => {
       // Featured trains are in service already and carry their own 6-digit numbers.
       // Trains added in the 22 Dec 2026 timetable change start on that date.
       const added = t.number.startsWith("96") || t.routeId === "st-route-train-kengeri-karwar";
-      expect(t.serviceStartDate).toBe(t.featured ? null : added ? "2026-12-22" : "2026-12-20");
+      // The OneTime Superfast and the Kengeri – Mysuru and Bengaluru – Mangaluru trains start on 24 Dec 2026.
+      const newest = t.number.startsWith("14200") || /^st-route-train-(kengeri-mysuru|bengaluru-ma)/.test(t.routeId ?? "");
+      expect(t.serviceStartDate).toBe(newest ? "2026-12-24" : t.featured ? null : added ? "2026-12-22" : "2026-12-20");
       expect(t.number).toMatch(t.featured ? /^\d{6}$/ : /^[6789]\d{4}$/);
       expect(t.stops[0].departure).not.toBeNull();
       expect(t.stops[t.stops.length - 1].arrival).not.toBeNull();
@@ -384,10 +388,10 @@ describe("Tatkal charge, Smart Fare and Surya running times", () => {
   it("runs Surya trains at 75% of conventional time with 2-minute halts except at major stations", async () => {
     const { MAJOR_STATIONS, timeToMinutes } = await import("../shared").then(async (s) => ({ ...s, ...(await import("../catalog/demoCatalog")) }));
     const trains = buildDemoTrains("2026-12-20");
-    const t = trains.find((x) => x.number === "90101")!; // Bengaluru – Mysuru, pace 1.0: conventional 140 min
+    const t = trains.find((x) => x.number === "90101")!; // Bengaluru – Mysuru, pace 1.0: conventional 150 min with its 9 stops
     const dep = timeToMinutes(t.stops[0]!.departure!);
     const arr = timeToMinutes(t.stops.at(-1)!.arrival!) + t.stops.at(-1)!.dayOffset * 1440;
-    expect(arr - dep).toBe(105); // 140 × 0.75
+    expect(arr - dep).toBe(115); // 150 × 0.75, to the next 5 minutes
     for (const tr of trains) {
       for (let i = 1; i < tr.stops.length - 1; i++) {
         const s = tr.stops[i]!;

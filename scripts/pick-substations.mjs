@@ -54,7 +54,7 @@ for (const f of readdirSync(DIR)) {
 }
 console.log(`${real.size} real stations to choose from`);
 // Surya's own stations and older halts too: where they stand on the traced lines.
-const suryas = Object.entries(TRACKS.stations).filter(([c]) => used.has(c)).map(([code, at]) => ({ code, at, surya: true, halt: !!getStation(code)?.halt }));
+const suryas = Object.entries(TRACKS.stations).filter(([c]) => used.has(c)).map(([code, at]) => ({ code, at, surya: true, halt: !!(getStation(code)?.halt || getStation(code)?.minor) }));
 const cells = new Map();
 for (const s of [...real.values(), ...suryas]) {
   const k = `${Math.floor(s.at[0] * 5)}_${Math.floor(s.at[1] * 5)}`;
@@ -190,7 +190,14 @@ for (const t of routes.values()) {
 }
 
 // ---------- Which substations each stretch of any train runs past ----------
-const passing = {};
+// ONLY_PASSING=1 keeps the substations and Local lines as they are and adds what is missing here (new stretches).
+const ONLY_PASSING = process.env.ONLY_PASSING === "1";
+const PASSING_FILE = new URL("../functions/src/catalog/passingHalts.json", import.meta.url);
+const passing = ONLY_PASSING ? JSON.parse(readFileSync(PASSING_FILE, "utf8")) : {};
+if (ONLY_PASSING) {
+  chosen.clear();
+  for (const s of STATIONS.filter(isPicked)) chosen.set(s.code, { code: s.code, at: [s.lat, s.lng] });
+}
 for (const t of trains) {
   for (let i = 1; i < t.stops.length; i++) {
     const [a, b] = [t.stops[i - 1].code, t.stops[i].code].sort();
@@ -198,7 +205,7 @@ for (const t of trains) {
     if (k in passing || !TRACKS.pairs[k]) continue;
     const { km, on } = stretch(a, b);
     const hits = new Map(on.filter(([s]) => (s.surya ? s.halt : chosen.has(s.code))).map(([s, at]) => [s.code, at / km]));
-    const known = haltsBetween(a, b).map((h) => h.code).filter((c) => getStation(c)?.halt && !isPicked(getStation(c)));
+    const known = haltsBetween(a, b).map((h) => h.code).filter((c) => (getStation(c)?.halt || getStation(c)?.minor) && !isPicked(getStation(c)));
     // The older halts keep to the lines they belong to; where the map has not found one, its share of the way stays.
     for (const c of [...hits.keys()]) if (!chosen.has(c) && !known.includes(c)) hits.delete(c);
     for (const h of haltsBetween(a, b)) if (known.includes(h.code) && !hits.has(h.code)) hits.set(h.code, h.fraction);
@@ -215,6 +222,11 @@ for (const t of trains) {
 }
 
 // ---------- Writing ----------
+if (ONLY_PASSING) {
+  writeFileSync(PASSING_FILE, `{\n${Object.keys(passing).sort().map((k) => `  ${JSON.stringify(k)}: ${JSON.stringify(passing[k])}`).join(",\n")}\n}\n`);
+  console.log(`${Object.keys(passing).length} stretches`);
+  process.exit(0);
+}
 const full = STATIONS.filter((s) => !s.halt && TRACKS.stations[s.code]);
 const stateOf = (at) => full.reduce((b, s) => {
   const d = kmBetween(TRACKS.stations[s.code], at);
@@ -227,7 +239,7 @@ writeFileSync(
   `/** Substations (halts) at real railway stations, from OpenStreetMap (© OpenStreetMap contributors, ODbL). Written by scripts/pick-substations.mjs. */\nexport const SUBSTATION_STATES = ${JSON.stringify(states)};\n/** [code, name, state (number in the list above), latitude, longitude] */\nexport const SUBSTATION_ROWS: [string, string, number, number, number][] = [\n${rows.map((s) => `  ${JSON.stringify([s.code, s.name, states.indexOf(stateOf(s.at)), +s.at[0].toFixed(4), +s.at[1].toFixed(4)])},`).join("\n")}\n];\n`,
 );
 writeFileSync(
-  new URL("../functions/src/catalog/passingHalts.json", import.meta.url),
+  PASSING_FILE,
   `{\n${Object.keys(passing).sort().map((k) => `  ${JSON.stringify(k)}: ${JSON.stringify(passing[k])}`).join(",\n")}\n}\n`,
 );
 writeFileSync(new URL("../functions/src/catalog/localLines.json", import.meta.url), `[\n${lines.map((l) => `  ${JSON.stringify(l)}`).join(",\n")}\n]\n`);

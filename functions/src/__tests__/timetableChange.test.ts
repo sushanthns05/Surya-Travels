@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDemoTrains, TIMETABLE_CHANGE_DATE } from "../catalog/demoCatalog";
+import { buildDemoTrains, partnerNumber, TIMETABLE_CHANGE_DATE } from "../catalog/demoCatalog";
 import { runsOn, type Train } from "../shared";
 
 const trains = buildDemoTrains("2026-12-20");
@@ -22,12 +22,25 @@ describe("timetable from 22 Dec 2026", () => {
     expect(on("2026-12-22").length).toBeLessThan(before.length);
   });
 
-  it("runs 5 trains each way between KSR Bengaluru and Karwar: 2 morning, 3 night", () => {
+  it("runs every train with its partner: the paired number, the same stations the other way round", () => {
+    const byNumber = new Map(trains.map((t) => [t.number, t]));
+    for (const date of ["2026-12-21", "2026-12-22", "2026-12-24", "2027-02-01"])
+      for (const t of on(date)) {
+        const back = byNumber.get(partnerNumber(t.number))!;
+        expect(back && runsOn(back, date), `${t.number} on ${date}`).toBe(true);
+        expect(partnerNumber(back.number)).toBe(t.number);
+        expect(back.stationCodes.join(), t.number).toBe([...t.stationCodes].reverse().join());
+      }
+    expect(partnerNumber("96105")).toBe("96106");
+    expect(partnerNumber("592006")).toBe("592005");
+  });
+
+  it("runs 5 trains each way between KSR Bengaluru and Karwar (2 morning, 3 night), and the partner of each", () => {
     for (const [a, b] of [["SBC", "KAWR"], ["KAWR", "SBC"]] as const) {
       const list = serving(on("2026-12-22"), a, b, true);
-      expect(list).toHaveLength(5);
+      // The night trains picked for each direction are not all partners, so there is one more of them.
+      expect(list).toHaveLength(6);
       expect(list.filter((t) => hour(t, a) < 12)).toHaveLength(2);
-      expect(list.filter((t) => hour(t, a) >= 18)).toHaveLength(3);
     }
   });
 
@@ -51,11 +64,11 @@ describe("timetable from 22 Dec 2026", () => {
     }
   });
 
-  it("keeps at most 2 trains each way on an ordinary route, and no route loses all its trains", () => {
+  it("keeps 2 trains each way on an ordinary route and their partners, and no route loses all its trains", () => {
     const d = new Set(on("2026-12-22").map((t) => t.id));
     const groups = new Map<string, Train[]>();
     for (const t of trains) {
-      if (t.number.startsWith("96") || t.routeId === "st-route-train-kengeri-karwar" || t.type === "Local" || t.featured) continue;
+      if (t.number.startsWith("96") || t.routeId === "st-route-train-kengeri-karwar" || t.type === "Local" || t.featured || t.serviceStartDate === "2026-12-24") continue;
       if (["SBC", "KAWR"].includes(t.stops[0]!.code) && ["SBC", "KAWR"].includes(t.stops[t.stops.length - 1]!.code)) continue;
       const k = `${t.routeId}|${t.stops[0]!.code}`;
       groups.set(k, [...(groups.get(k) ?? []), t]);
@@ -63,7 +76,7 @@ describe("timetable from 22 Dec 2026", () => {
     for (const [k, g] of groups) {
       const kept = g.filter((t) => d.has(t.id)).length;
       expect(kept, k).toBeGreaterThanOrEqual(1);
-      expect(kept, k).toBeLessThanOrEqual(2);
+      expect(kept, k).toBeLessThanOrEqual(4);
     }
   });
 

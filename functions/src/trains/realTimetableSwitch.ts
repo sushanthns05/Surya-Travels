@@ -9,7 +9,8 @@ import type { CallContext } from "../lib/context";
 import { getRealFrom, getRetimeFrom, setRealFromCache } from "../lib/timetable";
 import { invalidateCaches } from "../lib/catalogCache";
 import { realTrain } from "../catalog/realTimetable";
-import { addDays, CHART_LEAD_MS, istToEpoch, todayIST, type Train } from "../shared";
+import { buildDemoTrains } from "../catalog/demoCatalog";
+import { addDays, asStarted, CHART_LEAD_MS, istToEpoch, todayIST, type Train } from "../shared";
 import { createNotification } from "../notifications/service";
 import { deliverTicket } from "../notifications/messages";
 import { loadTrain } from "./service";
@@ -28,8 +29,17 @@ interface Move {
   chartAt: number;
 }
 
-/** Tickets still to travel whose times differ on the new timetable. */
-async function ticketsToMove(now: number, from: number): Promise<Move[]> {
+/** The train as loading the Surya timetable leaves it: the catalogue's stops, unless an admin has edited it. */
+async function afterLoading(id: string): Promise<Train> {
+  const t = await loadTrain(id);
+  const next = catalogue().get(id);
+  return next && t.provider === "surya" && !(t as { updatedBy?: string }).updatedBy ? { ...t, stops: next.stops, classes: next.classes, type: next.type } : t;
+}
+let built: Map<string, Train> | null = null;
+const catalogue = () => (built ??= new Map(buildDemoTrains().map((t) => [t.id, t])));
+
+/** Tickets on runs still to leave whose times differ on the new timetable. */
+async function ticketsToMove(now: number, from: number, load: (id: string) => Promise<Train> = loadTrain): Promise<Move[]> {
   const snap = await db().collection("bookings").where("mode", "==", "train").get();
   const trains = new Map<string, Promise<Train | null>>();
   const out: Move[] = [];
@@ -38,10 +48,10 @@ async function ticketsToMove(now: number, from: number): Promise<Move[]> {
     if (b.status !== "CONFIRMED" && b.status !== "PENDING_PAYMENT") continue;
     const j = b.journey;
     if (!j?.trainId || !j.startDate || j.startDate < addDays(todayIST(now), -1)) continue;
-    if (!trains.has(j.trainId)) trains.set(j.trainId, loadTrain(j.trainId).catch(() => null));
+    if (!trains.has(j.trainId)) trains.set(j.trainId, load(j.trainId).catch(() => null));
     const own = await trains.get(j.trainId)!;
-    if (!own || istToEpoch(j.startDate, own.stops[0]?.departure ?? "00:00", 0) < from) continue;
-    const t = realTrain(own);
+    if (!own || istToEpoch(j.startDate, own.stops[0]?.departure ?? "00:00", 0) < Math.max(from, now)) continue;
+    const t = realTrain(asStarted(own, j.startDate));
     const a = t?.stops.find((s) => s.code === j.from);
     const z = t?.stops.find((s) => s.code === j.to);
     if (!t || !a?.departure || !z?.arrival) continue;
@@ -81,11 +91,10 @@ async function ticketsToMove(now: number, from: number): Promise<Move[]> {
   return out;
 }
 
-/** For the admin page: since when the new timetable has applied, or how many tickets would move if it started now. */
+/** For the admin page: since when real distances have applied, and how many tickets loading the timetable now would move. */
 export async function realTimetableStatus(now: number): Promise<{ from: number | null; tickets: number }> {
   await getRetimeFrom();
-  const from = getRealFrom();
-  return { from, tickets: from === null ? (await ticketsToMove(now, now)).length : 0 };
+  return { from: getRealFrom(), tickets: (await ticketsToMove(now, now, afterLoading)).length };
 }
 
 /** Starts the new timetable now, or finishes moving the tickets if that was interrupted. Safe to run again. */

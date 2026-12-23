@@ -29,6 +29,8 @@ for (const t of trains)
     const [p, q] = a.code < b.code ? [a.code, b.code] : [b.code, a.code];
     if (!pairs.has(`${p}>${q}`)) pairs.set(`${p}>${q}`, b.distanceKm - a.distanceKm);
   }
+// Neighbours before Pandavapura became a stop: runs that left earlier, and trains until the timetable is loaded.
+if (!pairs.has("MYA>SRGP")) pairs.set("MYA>SRGP", 31);
 const codes = new Set([...pairs.keys()].flatMap((k) => k.split(">")));
 for (const k of pairs.keys()) for (const h of haltsBetween(...k.split(">"))) codes.add(h.code);
 
