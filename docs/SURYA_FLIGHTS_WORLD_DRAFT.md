@@ -9,12 +9,13 @@ to check.** Nothing can be booked until you load it in Admin and open it for boo
 - 178 countries and territories, one airport each: 356 flight numbers and 852 departures a week. That includes Hong
   Kong, Taiwan and Kosovo.
 - The busiest destinations are daily, the others twice a week.
-- This needs **at least 63 aircraft** flying at the same moment: 50 long-range jets, 12 smaller jets and 1 turboprop.
+- This needs **at least 64 aircraft** in use at the same moment: 51 long-range jets, 12 smaller jets and 1 turboprop.
   Spare aircraft and maintenance come on top. Open only the countries your fleet can serve.
 - Most flights start in Bengaluru. Latin America and the Caribbean are too far to fly there directly, so those flights
   start in Madrid. Small Pacific islands start in Nadi (Fiji), Timor-Leste and Palau in Singapore, Dominica in Barbados.
-  Customers book such a trip with **multi-city** search, for example Bengaluru to Madrid, then Madrid to Lima. A plain
-  search from Bengaluru to Lima finds nothing yet.
+  One search finds the whole trip, for example Bengaluru to Lima through Madrid, and sells it as one ticket.
+- **If you loaded the draft before this change:** press "Change" on SURYA 4040 (Barbados to Madrid) and set it to leave
+  at 17:00 and arrive at 06:10 the next date. Otherwise the flight from Dominica misses it.
 
 ## Countries left out
 
@@ -217,7 +218,7 @@ Times are local at each airport. "+1 day" is the next date. Fares are one way in
 | 4033, 4034 | Madrid to St John's, Antigua and Barbuda (ANU) | 15:00 to 18:00 | Mon, Thu | 20:00 to 09:00 (+1 day) | Mon, Thu | 270 + 30 | ₹29,499 |
 | 4035, 4036 | Madrid to Vieux Fort, Saint Lucia (UVF) | 15:30 to 18:45 | Tue, Fri | 20:45 to 10:00 (+1 day) | Tue, Fri | 270 + 30 | ₹30,499 |
 | 4037, 4038 | Madrid to Kingstown, Saint Vincent and the Grenadines (SVD) | 16:00 to 19:20 | Wed, Sat | 21:20 to 10:40 (+1 day) | Wed, Sat | 270 + 30 | ₹30,499 |
-| 4039, 4040 | Madrid to Bridgetown, Barbados (BGI) | 07:50 to 11:00 | Mon, Thu | 13:00 to 02:10 (+1 day) | Mon, Thu | 270 + 30 | ₹29,999 |
+| 4039, 4040 | Madrid to Bridgetown, Barbados (BGI) | 07:50 to 11:00 | Mon, Thu | 17:00 to 06:10 (+1 day) | Mon, Thu | 270 + 30 | ₹29,999 |
 | 4041, 4042 | Madrid to Saint George's, Grenada (GND) | 16:30 to 20:00 | Sun, Wed | 22:00 to 11:30 (+1 day) | Sun, Wed | 270 + 30 | ₹30,999 |
 | 4043, 4044 | Madrid to Port of Spain, Trinidad and Tobago (POS) | 17:00 to 20:35 | Mon, Fri | 22:35 to 12:10 (+1 day) | Mon, Fri | 270 + 30 | ₹31,499 |
 | 4045, 4046 | Madrid to Bogota, Colombia (BOG) | 17:30 to 21:50 | Tue, Sat | 23:50 to 16:10 (+1 day) | Tue, Sat | 270 + 30 | ₹37,499 |

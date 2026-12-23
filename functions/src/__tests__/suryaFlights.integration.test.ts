@@ -106,7 +106,10 @@ describe("the timetable", () => {
     const numbers = (await call(adminOps, boss, "listSuryaFlights")).flights.map((f: any) => f.number);
     expect(await call(adminOps, boss, "openSuryaFlights", { numbers, open: true })).toEqual({ changed: 356 });
     expect(await find()).toMatchObject([{ documentsRequired: true, freeCancelHours: 48, slices: [{ segments: [{ flightNumber: "SURYA 2061" }] }] }]);
-    // Peru is reached through Madrid, on one booking.
+    // Peru is reached through Madrid, by one search.
+    const lima = (await Promise.all([1, 2, 3, 4, 5, 6, 7].map((n) => search({ slices: [{ from: "BLR", to: "LIM", date: addDays(date, n - 1) }] })))).flat();
+    expect(lima.length).toBeGreaterThan(0);
+    expect(lima[0].slices[0].segments.map((g: any) => g.to.iata)).toEqual(["MAD", "LIM"]);
     const trip = (await Promise.all([1, 2, 3, 4, 5, 6, 7].map((n) => search({ slices: [{ from: "BLR", to: "MAD", date: addDays(date, n - 1) }, { from: "MAD", to: "LIM", date: addDays(date, n) }] })))).flat();
     expect(trip.length).toBeGreaterThan(0);
     expect(await call(adminOps, boss, "openSuryaFlights", { numbers: ["2061", "2062"], open: false })).toEqual({ changed: 2 });
@@ -181,6 +184,34 @@ describe("seats and tickets", () => {
     expect(await doc(a)).toMatchObject({ refund: { amountPaise: 450_000 } });
     await db().collection("suryaOrders").doc(`srf_${b}`).update({ freeCancelUntil: Date.now() - 1 });
     expect((await call(customerOps, ctx("ravi"), "quoteFlightCancellation", { id: b })).refundPaise).toBe(0);
+  });
+  it("with a change are one ticket: all its flights are held, sold, refunded and given back together", async () => {
+    const seats = (n: number, farePaise: number, more: object[] = []) => [{ ...flight().cabins[0], seats: n, farePaise, taxPaise: 0 }, ...more];
+    const date = addDays(todayIST(), 10);
+    await save({ number: "11", from: "IXE", to: "BLR", departTime: "08:00", arriveTime: "09:10", cabins: seats(5, 300_000) });
+    await save({ number: "12", from: "BLR", to: "LHR", departTime: "12:00", arriveTime: "17:00", cabins: seats(1, 3_000_000, [{ ...flight().cabins[0], cabin: "business", seats: 4, farePaise: 9_000_000, taxPaise: 0 }]), refund: { allowed: true, feePaise: 500_000, untilHours: 48 } });
+    await save({ number: "13", from: "BLR", to: "LHR", departTime: "09:50", arriveTime: "14:50", lastDate: date, cabins: seats(9, 1_000_000) }); // only 40 minutes to change
+    const find = (o: object = {}) => search({ slices: [{ from: "IXE", to: "LHR", date }], ...o });
+    const [o, ...rest] = await find();
+    expect(rest).toEqual([]);
+    expect(o).toMatchObject({ inr: { totalPaise: 3_300_000 }, documentsRequired: true, refund: { penalty: { amount: "5000.00" } }, slices: [{ from: { iata: "IXE" }, to: { iata: "LHR" }, segments: [{ flightNumber: "SURYA 11" }, { flightNumber: "SURYA 12" }] }] });
+    expect(await find({ maxStops: 0 })).toEqual([]);
+    // Business where there is one, economy on the way to it.
+    expect((await find({ cabin: "business" }))[0]).toMatchObject({ inr: { totalPaise: 9_300_000 }, slices: [{ segments: [{ cabin: "economy" }, { cabin: "business" }] }] });
+    const passport = { number: "Z1234567", issuingCountry: "IN", expiresOn: addDays(todayIST(), 900) };
+    const id = await book(o, "asha", [{ ...person(), passport } as any]);
+    const left = async (n: string) => (await call(adminOps, boss, "listSuryaDepartures", { date })).departures.find((d: any) => d.number === n).cabins[0];
+    expect([await left("11"), await left("12")]).toMatchObject([{ held: 1, sold: 0 }, { held: 1, sold: 0 }]);
+    // The long flight is full now, so the whole trip is gone, although the short one has seats.
+    expect(await find()).toEqual([]);
+    expect(await pay(id)).toEqual({ status: "CONFIRMED" });
+    expect([await left("11"), await left("12")]).toMatchObject([{ held: 0, sold: 1 }, { held: 0, sold: 1 }]);
+    const { booking } = await call(customerOps, ctx("asha"), "getFlightBooking", { id });
+    expect(booking).toMatchObject({ ticketed: true, freeCancelUntil: null, passengers: [{ ticketNumber: expect.stringContaining("SURYA-") }] });
+    const q = await call(customerOps, ctx("asha"), "quoteFlightCancellation", { id });
+    expect(q.refundPaise).toBe(2_800_000); // one charge for the journey, not one for each flight
+    await call(customerOps, ctx("asha"), "cancelFlightBooking", { id, quoteId: q.quoteId });
+    expect([await left("11"), await left("12")]).toMatchObject([{ held: 0, sold: 0 }, { held: 0, sold: 0 }]);
   });
   it("can be booked today for a first day that is still to come", async () => {
     const first = addDays(todayIST(), 2);

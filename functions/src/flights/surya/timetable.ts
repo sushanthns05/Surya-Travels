@@ -78,7 +78,7 @@ export function taken(d: Departure | undefined, cabin: string, now: number, exce
   return { sold: sum(Object.values(d?.orders ?? {})), held: sum(Object.entries(d?.holds ?? {}).filter(([id, h]) => id !== except && h.until > now).map(([, h]) => h)) };
 }
 
-const km = (a: Airport, b: Airport) => {
+export const km = (a: Airport, b: Airport) => {
   const r = Math.PI / 180;
   return 12_742 * Math.asin(Math.sqrt(Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2));
 };

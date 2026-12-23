@@ -28,6 +28,8 @@ const offset = (zone) => { const t = Date.UTC(2027, 0, 15, 12); const p = Object
 const five = (n) => Math.round(n / 5) * 5;
 const block = (d, kind) => five(kind === "T" ? 25 + (d / 480) * 60 : 40 + (d / 830) * 60);
 const TURN = { T: 45, N: 60, W: 120 };
+/** The flight home from Barbados waits for the one from Dominica. */
+const WAIT_AT = { BGI: 360 };
 const day = (m) => Math.floor(m / 1440);
 const hm = (m) => { const x = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`; };
 const clock = (m) => ((m % 1440) + 1440) % 1440;
@@ -63,6 +65,7 @@ for (const j of order) {
     if (!best || cost < best.cost) best = { cost, dep, arr, back, home };
   }
   if (!best) throw new Error(`No time for ${j.from}-${j.to}`);
+  if (WAIT_AT[j.to]) { best.back = best.arr + WAIT_AT[j.to]; best.home = best.back + fly - shift; }
   used.set(`${j.from}${Math.floor(best.dep / 30)}`, (used.get(`${j.from}${Math.floor(best.dep / 30)}`) ?? 0) + days.length / 2);
   const starts = hub?.starts ?? 0;
   if (HUB_FIRST.includes(j.to)) landed.set(j.to, { at: clock(best.arr), days: days.map((d) => (d + day(best.arr)) % 7), starts: starts + day(best.arr) });

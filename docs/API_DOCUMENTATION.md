@@ -111,7 +111,7 @@ Same `{op, data}` calls as above. Amounts are integer paise; `offerId` and `id` 
 | --- | --- | --- | --- | --- |
 | `publicApi` | `flightConfig` | public | — | what is connected (booking, tracking, map); set-up steps for staff only |
 | | `searchAirports`, `getAirports`, `listAirports`, `listAirlines` | public | `{q}` · `{codes}` · `{country?, text?, page?}` · `{text?}` | directory entries with source and update time |
-| | `searchFlights` | public | `{slices[{from, to, date}], adults, childAges[], infants, cabin, maxStops?}` | current offers, with rupee totals; 120 a minute per caller, and an outside airline is asked at most 20 times in 10 minutes |
+| | `searchFlights` | public | `{slices[{from, to, date}], adults, childAges[], infants, cabin, maxStops?}` | current offers, with rupee totals; Surya trips may have up to two changes on one ticket; 120 a minute per caller, and an outside airline is asked at most 20 times in 10 minutes |
 | | `getFlightOffer` | public | `{offerId}` | the offer read again from the airline |
 | | `trackFlight`, `trackFlightDetail` | public | `{flight}` · `{id}` | flights with status, position, time measured, source, `stale` |
 | | `flightsInAir`, `flightBoard`, `flightsOnRoute`, `aircraftType` | public | `{airline?, airport?, box?}` · `{airport, kind, airline?}` · `{from, to}` · `{code}` | live lists and boards |

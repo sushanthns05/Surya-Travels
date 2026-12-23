@@ -10,6 +10,7 @@ import { demoPaymentsEnabled } from "../../lib/settings";
 import { isInternational, type Cabin, type FlightOffer, type FlightSearch, type OfferPoint, type OfferSlice, type Price } from "../../shared/flights";
 import { FREE_CANCEL_HOURS, hasFreeCancel, SURYA_AIRLINE, suryaFlightName, type SuryaFlight } from "../../shared/suryaFlights";
 import { ProviderError, type Cancellation, type FlightBookingProvider, type OrderRequest, type ProviderOrder } from "../booking/provider";
+import { best, canChange, trips } from "./connect";
 import { departures, departuresCol, emptyDeparture, keyOf, runOf, runsOn, suryaFlights, taken, type Departure, type Run } from "./timetable";
 
 export const SURYA_ID = "surya";
@@ -41,38 +42,48 @@ export interface SuryaOrder {
 }
 export const ordersCol = () => db().collection("suryaOrders");
 
-interface Leg { number: string; date: string; cabin: Cabin }
+/** One flight of a trip. `joins` marks a flight the traveller changes to on the way, on the same ticket. */
+interface Leg { number: string; date: string; cabin: Cabin; joins?: boolean }
+/** Flights on one ticket. The seats of all of them are written in one transaction. */
+const MAX_LEGS = 8;
 interface Party { adults: number; childAges: number[]; infants: number }
 /** The offer id says what was chosen; every price and seat is read again from the timetable each time it is used. */
-export const offerId = (legs: Leg[], p: Party) => `sa_${legs.map((l) => `${l.number}-${l.date.replace(/-/g, "")}${LETTER[l.cabin]}`).join("-")}_${p.adults}-${p.childAges.map((a) => String(a).padStart(2, "0")).join("")}-${p.infants}`;
+export const offerId = (legs: Leg[], p: Party) => `sa_${legs.map((l) => `${l.joins ? "C" : ""}${l.number}-${l.date.replace(/-/g, "")}${LETTER[l.cabin]}`).join("-")}_${p.adults}-${p.childAges.map((a) => String(a).padStart(2, "0")).join("")}-${p.infants}`;
 export function readOfferId(id: string): { legs: Leg[]; party: Party } | null {
-  const m = /^sa_((?:[1-9]\d{0,3}-\d{8}[epbf]-?){1,6})_([1-9])-((?:\d\d){0,8})-([0-4])$/.exec(id);
+  const m = /^sa_([1-9]\d{0,3}-\d{8}[epbf](?:-C?[1-9]\d{0,3}-\d{8}[epbf]){0,7})_([1-9])-((?:\d\d){0,8})-([0-4])$/.exec(id);
   if (!m) return null;
   return {
-    legs: [...m[1]!.matchAll(/(\d{1,4})-(\d{4})(\d\d)(\d\d)([epbf])/g)].map((x) => ({ number: x[1]!, date: `${x[2]}-${x[3]}-${x[4]}`, cabin: CABIN[x[5]!]! })),
+    legs: [...m[1]!.matchAll(/(C?)(\d{1,4})-(\d{4})(\d\d)(\d\d)([epbf])/g)].map((x) => ({ number: x[2]!, date: `${x[3]}-${x[4]}-${x[5]}`, cabin: CABIN[x[6]!]!, ...(x[1] ? { joins: true } : {}) })),
     party: { adults: Number(m[2]), childAges: (m[3]!.match(/\d\d/g) ?? []).map(Number), infants: Number(m[4]) },
   };
 }
 
 const point = (a: Run["from"], terminal: string): OfferPoint => ({ iata: a.iata, name: a.name, city: a.city, countryCode: a.countryCode, terminal: terminal || null });
-function slice(r: Run, cabin: Cabin): OfferSlice {
+function segment(r: Run, cabin: Cabin) {
   const c = r.f.cabins.find((x) => x.cabin === cabin)!;
-  const [from, to] = [point(r.from, r.f.fromTerminal), point(r.to, r.f.toTerminal)];
-  const durationMin = Math.round((r.arriveEpoch - r.departEpoch) / 60_000);
   const carrier = { ...SURYA_AIRLINE, logo: LOGO };
-  const id = keyOf(r.f.number, r.date);
-  return { id, from, to, durationMin, fareBrand: null, segments: [{ id, from, to, departLocal: r.departLocal, arriveLocal: r.arriveLocal, departEpoch: r.departEpoch, arriveEpoch: r.arriveEpoch, durationMin, marketing: carrier, operating: carrier, flightNumber: suryaFlightName(r.f.number), aircraft: r.f.aircraft || null, cabin, checkedBags: c.checkedBags, cabinBags: c.cabinBags }] };
+  return { id: keyOf(r.f.number, r.date), from: point(r.from, r.f.fromTerminal), to: point(r.to, r.f.toTerminal), departLocal: r.departLocal, arriveLocal: r.arriveLocal, departEpoch: r.departEpoch, arriveEpoch: r.arriveEpoch, durationMin: Math.round((r.arriveEpoch - r.departEpoch) / 60_000), marketing: carrier, operating: carrier, flightNumber: suryaFlightName(r.f.number), aircraft: r.f.aircraft || null, cabin, checkedBags: c.checkedBags, cabinBags: c.cabinBags };
 }
-function build(runs: Run[], cabins: Cabin[], p: Party, now: number): FlightOffer {
+interface Part { run: Run; cabin: Cabin }
+function slice(parts: Part[]): OfferSlice {
+  const segments = parts.map((p) => segment(p.run, p.cabin));
+  const [first, last] = [segments[0]!, segments[segments.length - 1]!];
+  return { id: segments.map((g) => g.id).join("-"), from: first.from, to: last.to, durationMin: Math.round((last.arriveEpoch - first.departEpoch) / 60_000), fareBrand: null, segments };
+}
+/** Flights in the order they are flown, grouped into the journeys the customer asked for. */
+const journeys = <T,>(items: T[], legs: { joins?: boolean }[]): T[][] => items.reduce<T[][]>((out, x, i) => { if (legs[i]!.joins) out[out.length - 1]!.push(x); else out.push([x]); return out; }, []);
+
+function build(trip: Part[][], p: Party, now: number): FlightOffer {
   const seats = p.adults + p.childAges.length;
-  const picks = runs.map((r, i) => r.f.cabins.find((c) => c.cabin === cabins[i])!);
+  const runs = trip.flat().map((x) => x.run);
+  const picks = trip.flat().map((x) => x.run.f.cabins.find((c) => c.cabin === x.cabin)!);
   const base = picks.reduce((n, c) => n + c.farePaise * seats + c.infantPaise * p.infants, 0);
   const tax = picks.reduce((n, c) => n + c.taxPaise * seats, 0);
-  const slices = runs.map((r, i) => slice(r, cabins[i]!));
-  const rule = strictest(runs.map((r) => r.f));
+  const slices = trip.map(slice);
+  const rule = strictest(trip.map((t) => t.map((x) => x.run.f)));
   const abroad = isInternational({ slices });
   return {
-    id: offerId(runs.map((r, i) => ({ number: r.f.number, date: r.date, cabin: cabins[i]! })), p),
+    id: offerId(trip.flatMap((t) => t.map((x, i) => ({ number: x.run.f.number, date: x.run.date, cabin: x.cabin, joins: i > 0 }))), p),
     provider: SURYA_ID,
     live: !demoPaymentsEnabled(),
     expiresAt: Math.min(now + 30 * 60_000, runs[0]!.departEpoch - CLOSE_MS),
@@ -96,8 +107,8 @@ function build(runs: Run[], cabins: Cabin[], p: Party, now: number): FlightOffer
     services: [],
   };
 }
-/** For a trip on several flights: refundable only if each one is, with all their fees and the longest notice. */
-const strictest = (fs: SuryaFlight[]) => ({ allowed: fs.every((f) => f.refund.allowed), feePaise: fs.reduce((n, f) => n + f.refund.feePaise, 0), untilHours: Math.max(...fs.map((f) => f.refund.untilHours)) });
+/** Refundable only if every flight is, with the longest notice. A journey with a change costs one fee, the highest of its flights. */
+const strictest = (trip: SuryaFlight[][]) => ({ allowed: trip.flat().every((f) => f.refund.allowed), feePaise: trip.reduce((n, t) => n + Math.max(...t.map((f) => f.refund.feePaise)), 0), untilHours: Math.max(...trip.flat().map((f) => f.refund.untilHours)) });
 const free = (r: Run, cabin: Cabin, d: Departure | undefined, now: number, mine?: string) => {
   const t = taken(d, cabin, now, mine);
   return (r.f.cabins.find((c) => c.cabin === cabin)?.seats ?? 0) - t.sold - t.held;
@@ -113,6 +124,8 @@ async function runsFor(id: string, now: number, fresh = false, paid = false): Pr
     return runOf(f, l.date);
   });
   if (runs[0]!.departEpoch - (paid ? 0 : CLOSE_MS) <= now || runs.some((r, i) => i > 0 && r.departEpoch <= runs[i - 1]!.arriveEpoch)) refuse("This flight has closed for booking. Please search again.", "closed");
+  // The times may have changed since the search: a change of flights must still be possible.
+  if (runs.some((r, i) => o.legs[i]!.joins && !canChange(runs[i - 1]!, r))) refuse("This fare is no longer available. Please search again.", "no_connection");
   return { runs, legs: o.legs, party: o.party };
 }
 const key = (l: Leg) => keyOf(l.number, l.date);
@@ -123,21 +136,29 @@ export const suryaProvider = (): FlightBookingProvider => ({
   async search(q: FlightSearch) {
     const now = Date.now();
     const need = q.adults + q.childAges.length;
-    const onSale = (await suryaFlights()).filter((f) => f.onSale);
-    const byLeg = q.slices.map((s) => onSale.filter((f) => f.from === s.from && f.to === s.to && runsOn(f, s.date) && f.cabins.some((c) => c.cabin === q.cabin)).map((f) => runOf(f, s.date)));
-    if (byLeg.some((l) => !l.length)) return [];
-    const recs = await departures(byLeg.flat());
-    const open = byLeg.map((l) => l.filter((r) => { const d = recs.get(keyOf(r.f.number, r.date)); return r.departEpoch - CLOSE_MS > now + 5 * 60_000 && !d?.cancelled && free(r, q.cabin, d, now) >= need; }));
-    let trips: Run[][] = [[]];
-    for (const l of open) trips = trips.flatMap((t) => l.filter((r) => !t.length || r.departEpoch > t[t.length - 1]!.arriveEpoch).map((r) => [...t, r])).slice(0, MAX_OFFERS);
-    return trips.map((t) => build(t, t.map(() => q.cabin), q, now));
+    // On the way to a long flight a cabin may be missing: that part is then flown in economy.
+    const cabinOf = (f: SuryaFlight): Cabin | null => (f.cabins.some((c) => c.cabin === q.cabin) ? q.cabin : f.cabins.some((c) => c.cabin === "economy") ? "economy" : null);
+    const flights = (await suryaFlights()).filter((f) => f.onSale && cabinOf(f));
+    const found = q.slices.map((s) => trips(flights, s.from, s.to, s.date, Math.min(2, q.maxStops ?? 2)).filter((t) => t.some((r) => cabinOf(r.f) === q.cabin)));
+    if (found.some((l) => !l.length)) return [];
+    const runs = [...new Map(found.flat(2).map((r) => [keyOf(r.f.number, r.date), r])).values()];
+    const recs = await departures(runs);
+    const open = new Set(runs.filter((r) => { const d = recs.get(keyOf(r.f.number, r.date)); return !d?.cancelled && free(r, cabinOf(r.f)!, d, now) >= need; }).map((r) => keyOf(r.f.number, r.date)));
+    const choices = found.map((l) => {
+      const can = l.filter((t) => t[0]!.departEpoch - CLOSE_MS > now + 5 * 60_000 && t.every((r) => open.has(keyOf(r.f.number, r.date))));
+      const direct = can.filter((t) => t.length === 1);
+      return direct.length ? direct : best(can, 12);
+    });
+    let whole: Run[][][] = [[]];
+    for (const l of choices) whole = whole.flatMap((t) => l.filter((x) => !t.length || x[0]!.departEpoch > t[t.length - 1]!.at(-1)!.arriveEpoch).map((x) => [...t, x])).slice(0, MAX_OFFERS);
+    return whole.filter((t) => t.flat().length <= MAX_LEGS).map((t) => build(t.map((l) => l.map((run) => ({ run, cabin: cabinOf(run.f)! }))), q, now));
   },
   async getOffer(id) {
     const now = Date.now();
     const { runs, legs, party } = await runsFor(id, now);
     const recs = await departures(runs);
     if (runs.some((r) => recs.get(keyOf(r.f.number, r.date))?.cancelled)) refuse("This flight is cancelled. Please search again.", "cancelled");
-    return build(runs, legs.map((l) => l.cabin), party, now);
+    return build(journeys(runs.map((run, i) => ({ run, cabin: legs[i]!.cabin })), legs), party, now);
   },
   async hold(bookingId, id, until) {
     const now = Date.now();
@@ -186,7 +207,7 @@ export const suryaProvider = (): FlightBookingProvider => ({
         // Seats held for this booking are its own; if the hold has lapsed there must still be room.
         if (free(runs[i]!, legs[i]!.cabin, d, now, bookingId) < seats) refuse("The seats were sold before the payment arrived.", "sold_out");
       });
-      const order: SuryaOrder = { bookingId, pnr: randomCode(6), live: !demoPaymentsEnabled(), legs: legs.map((l, i) => ({ ...l, key: key(l), departEpoch: runs[i]!.departEpoch })), seats, passengers: r.passengers.map((p) => ({ id: p.id, givenName: p.givenName, familyName: p.familyName })), total: r.total, metadata: r.metadata, refund: strictest(runs.map((x) => x.f)), freeCancelUntil: hasFreeCancel(bookedAt, runs[0]!.date, abroad) ? now + FREE_CANCEL_HOURS * 3600_000 : null, cancelledAt: null, createdAtMs: now };
+      const order: SuryaOrder = { bookingId, pnr: randomCode(6), live: !demoPaymentsEnabled(), legs: legs.map((l, i) => ({ number: l.number, date: l.date, cabin: l.cabin, key: key(l), departEpoch: runs[i]!.departEpoch })), seats, passengers: r.passengers.map((p) => ({ id: p.id, givenName: p.givenName, familyName: p.familyName })), total: r.total, metadata: r.metadata, refund: strictest(journeys(runs.map((x) => x.f), legs)), freeCancelUntil: hasFreeCancel(bookedAt, runs[0]!.date, abroad) ? now + FREE_CANCEL_HOURS * 3600_000 : null, cancelledAt: null, createdAtMs: now };
       docs.forEach((d, i) => {
         const { [bookingId]: _mine, ...holds } = live(d.holds, now);
         tx.set(refs[i]!, { ...d, holds, orders: { ...d.orders, [orderId]: { cabin: legs[i]!.cabin, seats } } });
