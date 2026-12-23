@@ -1,8 +1,9 @@
 /**
- * The train's horn on the tracking page: when it is blown, and its sound. The sound is made here from tones (an air
- * horn is a chord of three trumpets), so there is no recording to load.
+ * The train's horn on the tracking page: when it is blown, and its sound: one blast of a recorded train horn,
+ * held for as long as needed and ending in the recording's own echo.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import hornUrl from "@/assets/train-horn.mp3";
 
 /** The horn sounds this long before the train moves off, and stops as it does. */
 export const DEPARTURE_HORN_MS = 7000;
@@ -34,78 +35,61 @@ export function hornPlaceAhead(places: readonly HornPlace[], km: number, speedKm
   return places.filter((p) => p.km > km && p.km - km <= ON_THE_WAY[p.kind].ahead).sort((a, b) => a.km - b.km)[0] ?? null;
 }
 
-/** Builds one blast on `ctx`, from `start` (seconds) for `seconds`; returns a function that ends it early. */
-export function buildBlast(ctx: BaseAudioContext, start: number, seconds: number): () => void {
+/** Seconds into the recording: the blast begins; its steady part, which is repeated to hold it; its end and echo. */
+const REC = { begin: 0.42, holdFrom: 1.6, holdTo: 6.15, end: 6.2, last: 7.5 } as const;
+/** Seconds over which one piece of the recording blends into the next. */
+const BLEND = 0.35;
+const LET_GO = 0.12;
+
+/** Plays one blast of `rec` on `ctx`, from `start` (seconds) for `seconds`; returns a function that ends it early. */
+export function playBlast(ctx: BaseAudioContext, rec: AudioBuffer, start: number, seconds: number): () => void {
   const end = start + seconds;
-  const out = ctx.createGain();
-  out.gain.setValueAtTime(0, start);
-  out.gain.linearRampToValueAtTime(1, start + 0.14);
-  out.gain.setValueAtTime(1, end);
-  out.gain.exponentialRampToValueAtTime(0.001, end + 0.45);
-  const tone = ctx.createBiquadFilter();
-  tone.type = "lowpass";
-  tone.frequency.setValueAtTime(700, start);
-  tone.frequency.linearRampToValueAtTime(2600, start + 0.22);
-  const body = ctx.createBiquadFilter();
-  body.type = "peaking";
-  body.frequency.value = 850;
-  body.Q.value = 0.9;
-  body.gain.value = 7;
+  // Without the rumble of the engine under it, which only takes room from the horn.
+  const horn = ctx.createBiquadFilter();
+  horn.type = "highpass";
+  horn.frequency.value = 260;
   const limit = ctx.createDynamicsCompressor();
-  limit.threshold.value = -14;
+  limit.threshold.value = -20;
   limit.knee.value = 6;
-  limit.ratio.value = 14;
-  limit.attack.value = 0.004;
+  limit.ratio.value = 12;
+  limit.attack.value = 0.003;
   const loud = ctx.createGain();
-  loud.gain.value = 1.08;
-  // The echo of open country.
-  const echo = ctx.createDelay(1);
-  echo.delayTime.value = 0.31;
-  const again = ctx.createGain();
-  again.gain.value = 0.2;
-  tone.connect(body).connect(out);
-  out.connect(limit);
-  out.connect(echo);
-  echo.connect(again).connect(echo);
-  again.connect(limit);
-  limit.connect(loud).connect(ctx.destination);
-  const sources: (OscillatorNode | AudioBufferSourceNode)[] = [];
-  for (const hz of [311.1, 370, 466.2])
-    for (const cents of [-5, 5]) {
-      const o = ctx.createOscillator();
-      o.type = "sawtooth";
-      o.detune.value = cents;
-      // The note rises as the air comes up, and sags as it goes.
-      o.frequency.setValueAtTime(hz * 0.93, start);
-      o.frequency.exponentialRampToValueAtTime(hz, start + 0.2);
-      o.frequency.setValueAtTime(hz, end);
-      o.frequency.exponentialRampToValueAtTime(hz * 0.95, end + 0.45);
-      const g = ctx.createGain();
-      g.gain.value = 0.16;
-      o.connect(g).connect(tone);
-      sources.push(o);
+  loud.gain.value = 1.32;
+  horn.connect(limit).connect(loud).connect(ctx.destination);
+  const sources: AudioBufferSourceNode[] = [];
+  const piece = (at: number, from: number, length: number, fadeIn: number, fadeOut: number) => {
+    const src = ctx.createBufferSource();
+    src.buffer = rec;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(1, at + fadeIn);
+    g.gain.setValueAtTime(1, at + length - fadeOut);
+    g.gain.linearRampToValueAtTime(0, at + length);
+    src.connect(g).connect(horn);
+    src.start(at, from, length);
+    sources.push(src);
+  };
+  let at = start;
+  let from: number = REC.begin;
+  let fadeIn = 0.01;
+  for (;;) {
+    const most = REC.holdTo - from;
+    if (end - at <= most) {
+      piece(at, from, Math.max(end - at, fadeIn + LET_GO), fadeIn, LET_GO);
+      break;
     }
-  // The rush of air.
-  const air = ctx.createBufferSource();
-  const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-  const samples = noise.getChannelData(0);
-  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
-  air.buffer = noise;
-  air.loop = true;
-  const hiss = ctx.createGain();
-  hiss.gain.value = 0.035;
-  air.connect(hiss).connect(tone);
-  sources.push(air);
-  for (const s of sources) {
-    s.start(start);
-    s.stop(end + 0.5);
+    // Longer than the recorded blast: carry on from its steady part.
+    piece(at, from, most, fadeIn, BLEND);
+    at += most - BLEND;
+    from = REC.holdFrom;
+    fadeIn = BLEND;
   }
+  piece(end - LET_GO, REC.end, REC.last - REC.end, LET_GO, 0.3);
   return () => {
     const t = ctx.currentTime;
-    if (t >= end) return;
-    out.gain.cancelScheduledValues(t);
-    out.gain.setTargetAtTime(0, t, 0.08);
-    for (const s of sources) s.stop(t + 0.5);
+    loud.gain.cancelScheduledValues(t);
+    loud.gain.setTargetAtTime(0, t, 0.08);
+    for (const src of sources) src.stop(t + 0.5);
   };
 }
 
@@ -116,6 +100,19 @@ function openAudio(): AudioContext | null {
   if (typeof window === "undefined" || typeof window.AudioContext === "undefined") return null;
   audio ??= new AudioContext();
   return audio;
+}
+
+/** The recording, fetched once when the page may first make sound. */
+let recording: Promise<AudioBuffer> | null = null;
+function loadRecording(ctx: AudioContext): Promise<AudioBuffer> {
+  recording ??= fetch(hornUrl)
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`Horn sound: ${r.status}`))))
+    .then((bytes) => ctx.decodeAudioData(bytes))
+    .catch((e: unknown) => {
+      recording = null;
+      throw e;
+    });
+  return recording;
 }
 
 /**
@@ -137,22 +134,29 @@ export function useTrainHorn({ movesAt, from, km, speed, places }: { movesAt: nu
   /** When a tap first let the page make sound: that tap on the horn button must not also turn the horn off. */
   const unlockedAt = useRef(0);
   const silence = useRef<() => void>(() => undefined);
+  /** The latest horn asked for: one still loading when a newer one starts is dropped. */
+  const latest = useRef(0);
   const hornRef = useRef<Horn | null>(null);
   hornRef.current = horn;
 
-  const sound = useCallback((until: number) => {
+  const hush = useCallback(() => {
+    latest.current++;
     silence.current();
     silence.current = () => undefined;
+  }, []);
+  const sound = useCallback((until: number) => {
+    hush();
     if (!onRef.current || document.visibilityState === "hidden") return;
     const ctx = openAudio();
     if (!ctx) return;
-    const blast = () => {
+    const mine = latest.current;
+    // Until the first tap on the page the browser keeps it silent; the tap starts it (below).
+    void ctx.resume().catch(() => undefined);
+    void loadRecording(ctx).then((rec) => {
       const left = (until - Date.now()) / 1000;
-      if (left > 0.3 && onRef.current && ctx.state === "running") silence.current = buildBlast(ctx, ctx.currentTime + 0.02, left);
-    };
-    if (ctx.state === "running") blast();
-    else void ctx.resume().then(blast, () => undefined);
-  }, []);
+      if (mine === latest.current && left > 0.3 && ctx.state === "running") silence.current = playBlast(ctx, rec, ctx.currentTime + 0.02, left);
+    }, () => undefined);
+  }, [hush]);
   const blow = useCallback((h: Horn) => {
     setHorn(h);
     sound(h.until);
@@ -177,9 +181,14 @@ export function useTrainHorn({ movesAt, from, km, speed, places }: { movesAt: nu
     } else for (const e of ["pointerdown", "keydown"]) window.addEventListener(e, unlock);
     return () => {
       for (const e of ["pointerdown", "keydown"]) window.removeEventListener(e, unlock);
-      silence.current();
+      hush();
     };
-  }, [sound]);
+  }, [sound, hush]);
+
+  // Fetched ahead, so the horn is on time.
+  useEffect(() => {
+    if (allowed && on && audio) void loadRecording(audio).catch(() => undefined);
+  }, [allowed, on]);
 
   // Before moving off: seven seconds, ending as the train starts.
   useEffect(() => {
@@ -195,11 +204,11 @@ export function useTrainHorn({ movesAt, from, km, speed, places }: { movesAt: nu
       clearTimeout(id);
       // Held after all: the horn stops too.
       if (blown && movesAt - Date.now() > 1000) {
-        silence.current();
+        hush();
         setHorn(null);
       }
     };
-  }, [movesAt, from, blow]);
+  }, [movesAt, from, blow, hush]);
 
   // On the way: once for each place, with some quiet in between.
   const last = useRef({ id: "", at: 0 });
@@ -230,10 +239,10 @@ export function useTrainHorn({ movesAt, from, km, speed, places }: { movesAt: nu
     } catch {
       /* not remembered */
     }
-    if (!next) silence.current();
+    if (!next) hush();
     // Turned on: the horn being blown now, or a short blast to hear that it works.
     else sound(hornRef.current?.until ?? Date.now() + 1300);
-  }, [sound]);
+  }, [sound, hush]);
 
   return { horn, on, allowed, toggle };
 }
