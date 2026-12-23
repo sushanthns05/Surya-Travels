@@ -1,6 +1,7 @@
 # Flights: delivery report
 
-Written on 23 December 2026. The flight section is built into the existing site. **It is not published**, and no airline,
+Written on 23 December 2026. The flight section is built into the existing site and was
+published on 23 December 2026. No airline,
 tracking or indoor map account exists yet, so no real flight has been searched, booked or tracked.
 
 **Surya Airlines, Surya's own flights, needs no airline account.** Staff enter the timetable, seats and fares in Admin →
