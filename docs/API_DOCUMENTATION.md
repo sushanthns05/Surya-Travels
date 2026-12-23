@@ -102,3 +102,31 @@ Roles: **SUPER** = super_admin · **OPS** = super_admin, ops_admin · **ALL_ADMI
 - `razorpayWebhook` (POST) verifies `X-Razorpay-Signature` with `RAZORPAY_WEBHOOK_SECRET` and handles
   `payment.captured`, `payment.failed`, `refund.processed` and `refund.failed` idempotently.
 - `releaseExpiredSeatHolds` runs every 5 minutes (IST) and releases expired holds and unpaid bookings.
+
+## Flights
+
+Same `{op, data}` calls as above. Amounts are integer paise; `offerId` and `id` are strings.
+
+| Function | op | access | input | returns |
+| --- | --- | --- | --- | --- |
+| `publicApi` | `flightConfig` | public | — | what is connected (booking, tracking, map); set-up steps for staff only |
+| | `searchAirports`, `getAirports`, `listAirports`, `listAirlines` | public | `{q}` · `{codes}` · `{country?, text?, page?}` · `{text?}` | directory entries with source and update time |
+| | `searchFlights` | public | `{slices[{from, to, date}], adults, childAges[], infants, cabin, maxStops?}` | the supplier's current offers, with rupee totals |
+| | `getFlightOffer` | public | `{offerId}` | the offer read again from the airline |
+| | `trackFlight`, `trackFlightDetail` | public | `{flight}` · `{id}` | flights with status, position, time measured, source, `stale` |
+| | `flightsInAir`, `flightBoard`, `flightsOnRoute`, `aircraftType` | public | `{airline?, airport?, box?}` · `{airport, kind, airline?}` · `{from, to}` · `{code}` | live lists and boards |
+| `customerApi` | `createFlightBooking` | signed in | `{offerId, passengers[], contact, services[], acceptedTotalPaise, idempotencyKey, emailUpdates}` | `{id}`; the price is recomputed and must match |
+| | `listFlightBookings`, `getFlightBooking` | owner | — · `{id}` | bookings with masked documents |
+| | `quoteFlightCancellation`, `cancelFlightBooking` | owner | `{id}` · `{id, quoteId}` | the airline's refund, then the cancellation |
+| | `listFlightTravellers`, `saveFlightTraveller`, `deleteFlightTraveller` | owner | saved traveller | masked passport only |
+| `paymentApi` | `createFlightPaymentOrder`, `verifyFlightPayment`, `submitFlightUpi` | owner | `{id, …}` | payment state |
+| | `completeFlightTestPayment` | owner | `{id, outcome}` | local emulators only |
+| `adminApi` | `getAviationOverview`, `listAviationBookings`, `getAviationBooking`, `listAviationPassengers`, `getAviationReport`, `getAviationLog`, `getAviationUsage` | ALL_ADMINS | filters | read only |
+| | `listAviationMoney`, `reviewFlightUpi`, `quoteAviationCancellation`, `cancelAviationBooking` | OPS | `{id, …}` | payments, UPI check, cancellation |
+| | `resolveFlightBooking` | OPS | `{id, action: "sync" \| "refund" \| "settle", amountPaise?, note?}` | asks the airline again, refunds, or settles an airline's own cancellation. There is no action that marks a booking confirmed |
+| | `updateFlightSettings`, `importFlightReference` | SUPER | settings · `{confirm: "IMPORT"}` | audited |
+
+- `POST /webhooks/duffel` verifies `X-Duffel-Signature` with `DUFFEL_WEBHOOK_SECRET`, then reads the order from Duffel
+  itself; nothing in the message is trusted. Repeated events are ignored.
+- Every 5 minutes the server expires unpaid flight bookings, looks up orders whose answer was lost, and checks flights
+  close to departure when tracking is connected.

@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { ArrowRight, BadgeCheck, Bus, CircleHelp, Clock, CreditCard, Headphones, LockKeyhole, MapPinned, Search, ShieldCheck, Ticket, Train, Armchair, Smartphone } from "lucide-react";
+import { ArrowRight, BadgeCheck, Bus, CircleHelp, Clock, CreditCard, Headphones, LockKeyhole, MapPinned, Plane, Search, ShieldCheck, Ticket, Train, Armchair, Smartphone } from "lucide-react";
 import { SearchWidget } from "@/components/booking/SearchWidget";
 import { useAsync } from "@/hooks/useAsync";
 import { getFaqs, getPublicSettings } from "@/services/content";
@@ -54,7 +54,7 @@ export function HomePage() {
       </section>
 
       <LiveActivity />
-      <section className="container-page mt-8 grid gap-4 sm:grid-cols-2">
+      <section className="container-page mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Link
           to="/tracking/trains"
           className="card flex items-center justify-between gap-4 border-line bg-white p-5 transition hover:border-navy-900"
@@ -84,6 +84,18 @@ export function HomePage() {
             </div>
           </div>
           <ArrowRight className="size-4 shrink-0 text-emerald-700" aria-hidden />
+        </Link>
+        <Link to="/flights" className="card flex items-center justify-between gap-4 border-line bg-white p-5 transition hover:border-royal-600 sm:col-span-2 lg:col-span-1">
+          <div className="flex items-center gap-3">
+            <span className="grid size-11 place-items-center rounded-xl bg-royal-600 text-white">
+              <Plane className="size-5" aria-hidden />
+            </span>
+            <div>
+              <h2 className="font-semibold text-navy-900">{tr("Flights")}</h2>
+              <p className="text-xs text-muted">{tr("Flights across India and the world")}</p>
+            </div>
+          </div>
+          <ArrowRight className="size-4 shrink-0 text-royal-700" aria-hidden />
         </Link>
       </section>
 

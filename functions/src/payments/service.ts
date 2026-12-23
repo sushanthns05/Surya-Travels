@@ -14,14 +14,14 @@ import { formatINR } from "../shared";
 
 const RZP_API = "https://api.razorpay.com/v1";
 
-function razorpayCreds() {
+export function razorpayCreds() {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const secret = process.env.RAZORPAY_KEY_SECRET;
   if (!keyId || !secret) return fail("failed-precondition", "Online payments are not configured yet. Please try again later.");
   return { keyId, secret };
 }
 
-async function rzp<T>(path: string, init: { method: "GET" | "POST"; body?: unknown }): Promise<T> {
+export async function rzp<T>(path: string, init: { method: "GET" | "POST"; body?: unknown }): Promise<T> {
   const { keyId, secret } = razorpayCreds();
   const res = await fetch(`${RZP_API}${path}`, {
     method: init.method,
@@ -260,11 +260,14 @@ export async function handleRazorpayWebhook(rawBody: Buffer, signature: string |
     return q.empty ? null : q.docs[0];
   };
 
+  // Loaded when needed: the flight payments use this file too.
+  const flightEvent = async (event: string, p: NonNullable<RazorpayWebhookBody["payload"]["payment"]>["entity"]) => (await import("../flights/payments")).flightRazorpayEvent(event, p);
+
   switch (body.event) {
     case "payment.captured": {
       const p = body.payload.payment!.entity;
       const booking = await bookingForOrder(p.order_id);
-      if (!booking) return { status: 200, message: "no booking" };
+      if (!booking) return { status: 200, message: (await flightEvent(body.event, p)) ? "ok" : "no booking" };
       await finalizeBooking(booking.id, { provider: "razorpay", orderId: p.order_id, paymentId: p.id, amountPaise: p.amount, method: p.method ?? null });
       return { status: 200, message: "ok" };
     }
@@ -272,6 +275,7 @@ export async function handleRazorpayWebhook(rawBody: Buffer, signature: string |
       const p = body.payload.payment!.entity;
       const booking = await bookingForOrder(p.order_id);
       if (booking) await markPaymentFailed(booking.id, { provider: "razorpay", orderId: p.order_id, paymentId: p.id, reason: p.error_description ?? "Payment failed" });
+      else await flightEvent(body.event, p);
       return { status: 200, message: "ok" };
     }
     case "refund.processed":
@@ -302,7 +306,7 @@ export async function setRefundStatus(refundId: string, status: RefundStatus, ex
   if (!snap.exists) return fail("not-found", "Refund not found.");
   const r = snap.data()!;
   await ref.update({ status, ...extra, updatedAt: FieldValue.serverTimestamp(), history: FieldValue.arrayUnion({ status, at: Date.now() }) });
-  const bRef = db().collection("bookings").doc(r.bookingId);
+  const bRef = db().collection(r.mode === "flight" ? "flightBookings" : "bookings").doc(r.bookingId);
   const bSnap = await bRef.get();
   if (bSnap.exists) {
     const b = bSnap.data() as BookingDoc;
@@ -323,10 +327,12 @@ export async function setRefundStatus(refundId: string, status: RefundStatus, ex
       status === "SUCCESSFUL" && typeof extra.refundUtr === "string"
         ? `Your refund of ${formatINR(r.amountPaise)} for ${r.reference} has been sent by UPI to the account you paid from (UPI reference ${extra.refundUtr}).`
         : `Your refund of ${formatINR(r.amountPaise)} for ${r.reference} is ${label}.${r.isDemo ? " This booking was paid with a test payment, so no money was charged or returned." : ""}`,
-    bookingId: r.bookingId,
+    ...(r.mode === "flight" ? {} : { bookingId: r.bookingId }),
   });
   // Email the customer once the money has gone (or the attempt failed). Never blocks the refund itself.
-  if (status === "SUCCESSFUL" || status === "FAILED") await deliverRefundUpdate(refundId).catch(() => undefined);
+  if (r.mode === "flight") {
+    if (status === "SUCCESSFUL" || status === "FAILED") await (await import("../flights/notify")).notifyFlight(r.bookingId, status === "SUCCESSFUL" ? "refunded" : "refundFailed");
+  } else if (status === "SUCCESSFUL" || status === "FAILED") await deliverRefundUpdate(refundId).catch(() => undefined);
   return { refundId, status };
 }
 
@@ -348,14 +354,15 @@ export async function adminRefundAction(ctx: CallContext, input: { refundId: str
     if (r.status !== "PENDING" && r.status !== "FAILED") fail("failed-precondition", "The refund amount can only be changed before the refund is sent.");
     const reason = (input.note ?? "").trim();
     if (reason.length < 3) fail("invalid-argument", "Give a reason for changing the refund amount.");
-    const b = (await db().collection("bookings").doc(r.bookingId).get()).data() as BookingDoc | undefined;
+    const bookings = db().collection(r.mode === "flight" ? "flightBookings" : "bookings");
+    const b = (await bookings.doc(r.bookingId).get()).data() as BookingDoc | undefined;
     // Together, the refunds of one payment can never be more than what was paid.
     const elsewhere = (await otherRefunds(input.refundId, r)).reduce((n, o) => n + o.amountPaise, 0);
     const paid = Math.max(0, (b?.fare.totalPaise ?? r.amountPaise) - elsewhere);
     const amount = Math.round(input.amountPaise ?? -1);
     if (!(amount >= 0 && amount <= paid)) fail("invalid-argument", `The refund must be between ₹0 and ${elsewhere ? "what is left of the payment after its other refunds" : "the amount paid"} (${formatINR(paid)}).`);
     await ref.update({ amountPaise: amount, amountChangedBy: ctx.uid, amountNote: reason, updatedAt: FieldValue.serverTimestamp(), history: FieldValue.arrayUnion({ status: r.status, amountPaise: amount, at: Date.now() }) });
-    if (b) await db().collection("bookings").doc(r.bookingId).update({ refund: { refundId: input.refundId, amountPaise: amount, status: r.status }, updatedAt: FieldValue.serverTimestamp() });
+    if (b) await bookings.doc(r.bookingId).update({ refund: { refundId: input.refundId, amountPaise: amount, status: r.status }, updatedAt: FieldValue.serverTimestamp() });
     await writeAuditAsync(ctx, { action: "refund.set_amount", entityType: "refund", entityId: input.refundId, before, after: { status: r.status, amountPaise: amount }, note: reason });
     return { refundId: input.refundId, status: r.status as string, amountPaise: amount };
   }

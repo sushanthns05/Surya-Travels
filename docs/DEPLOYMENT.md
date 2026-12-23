@@ -22,6 +22,20 @@ The project is shared with other apps. Deploy **only** the Surya Travels resourc
 7. **First day of service**: set `SERVICE_START_DATE=YYYY-MM-DD` in `functions/.env` if it should not be the day after
    the timetable is loaded.
 
+## Flights
+
+The flight pages work without any key and say that search and live data are not connected yet. To switch them on:
+
+1. Open the accounts in `FLIGHT_ACCOUNTS_TO_OPEN.md`.
+2. In Render → Environment, set the flight variables listed in `functions/.env.example`. Make `FLIGHT_DATA_KEY` with
+   `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` and keep a safe copy.
+3. In Duffel, add a webhook to `https://surya-travels.onrender.com/webhooks/duffel` for order events, and put its
+   secret in `DUFFEL_WEBHOOK_SECRET`.
+4. With the test token, check search as a member of staff in Admin → Aviation. Customers do not see test results.
+5. Change to the live token, enter exchange rates in Admin → Aviation → Settings, make one real booking, then open sales.
+
+`firebase.json` holds the security policy for the map servers, so publish the website together with the server.
+
 ## Push alerts
 
 - **Website:** works with the Firebase web app settings already in use. To use your own Web Push key, create it in Firebase console → Project settings → Cloud Messaging and set `VITE_FIREBASE_VAPID_KEY` before building.

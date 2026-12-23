@@ -35,7 +35,16 @@ dates are `YYYY-MM-DD` in IST; amounts are integer **paise**.
 | `appSettings/operations` | — | fees, GST, hold minutes, cancellation slabs, booking window, booking rules (incl. `meals`, `mealCutoffMinutes`, `mealMaxPerPassenger`, `pushAlerts`, `delayAlertMinutes`), concessions | admin read |
 | `appSettings/quotas` | — | quotas on or off, berths per class, Premium Tatkal fare range | server only |
 | `adminAuditLogs/{id}` | auto | actor uid/role, action, entity, before/after, at | ops admin read; never writable |
+| `flightBookings/{id}` | auto | uid, reference (`STF-…`), status (AWAITING_PAYMENT / PAYMENT_REVIEW / PAYMENT_RECEIVED / ORDERING / CONFIRMED / NEEDS_REVIEW / FAILED / EXPIRED / CANCELLED), paymentStatus, the offer as bought, passengers (name, type, masked document only), contact, services, fare in paise with the exchange rate used, `payment`, `orderAttempt`, `order` (supplier order id, airline PNR, ticketed, live), `cancelQuote`, `cancelRequest`, `refund`, `review`, `told` (last travel-day news sent) | server only |
+| `flightVault/{id}` | `<bookingId>` or auto | uid, kind, `sealed`: passenger and passport details encrypted with AES-256-GCM under `FLIGHT_DATA_KEY`, tied to that record. Never returned in full | server only |
+| `flightNotices/{id}` | auto | bookingId, reference, news, email result, at | server only |
+| `flightWebhookEvents/{id}` | supplier event key | type, orderId, result, createdAt. Makes each event count once | server only |
+| `flightApiUsage/{id}` | `<provider>_<date>` | calls, errors, estimated cost, calls by operation | server only |
+| `flightReference/{id}` | `current`, `<builtAt>_airports_<n>`, `<builtAt>_airlines_<n>` | airport and airline directory after an admin import (until then the copy shipped with the server is used) | server only |
+| `appSettings/flights` | — | sales open or closed, exchange rates with the time each was set, margin, service fee | server only |
 | `rateLimits/{id}` | key | window counters (server only) | none |
+
+Flight payments and refunds use the same `payments` and `refunds` collections, with `mode: "flight"`.
 
 All writes go through Cloud Functions (Admin SDK); the only direct client writes are profile fields, saved passengers,
 marking notifications read and creating support tickets, each constrained by the rules.

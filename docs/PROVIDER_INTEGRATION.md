@@ -41,6 +41,20 @@ Third-party operators' seats can be sold only through that operator's or an aggr
 `FutureAuthorizedBusProvider`: map seat layouts to `shared/seatLayouts.ts`, use the partner's hold/block call inside
 `holdSeats`, and confirm in `bookTicket` from `finalizeBooking`. Keep Surya's own buses on the `surya` provider.
 
+## Flights
+
+Airline flights are not Surya's own, so nothing is shown until a supplier is connected (`functions/src/flights`).
+
+- **Sales:** `FlightBookingProvider` in `flights/booking/provider.ts`; the Duffel adapter is `flights/booking/duffel.ts`.
+  A second supplier, such as TBO or TripJack for Indian domestic flights, needs its own adapter with the same methods
+  and a line in `flights/search.ts`. It has not been written, because it needs their contract and test access.
+- **Tracking and status:** `flights/tracking/aeroapi.ts` (FlightAware AeroAPI).
+- **Maps:** OpenFreeMap by default, Mapbox with a token for indoor airport maps.
+- **Airports and airlines:** OurAirports (public domain) and Wikidata (CC0), rebuilt with
+  `node scripts/build-flight-reference.mjs` or from Admin → Aviation → Directory.
+
+Accounts to open are listed in `FLIGHT_ACCOUNTS_TO_OPEN.md`.
+
 ## Live tracking
 
 Live status is computed from the Surya timetable plus delays reported by Surya operations. Adding GPS later: write

@@ -236,7 +236,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, className }: { t
   return (
     <div role="tablist" className={clsx("flex gap-1 overflow-x-auto rounded-lg bg-canvas p-1", className)}>
       {tabs.map((t) => (
-        <button
+        <button type="button"
           key={t.value}
           role="tab"
           aria-selected={value === t.value}

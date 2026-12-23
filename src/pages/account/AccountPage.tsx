@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, updateDoc, deleteDoc } from "@/services/store";
 import { updatePassword, EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
-import { Bell, Bus, CreditCard, Download, KeyRound, LayoutGrid, Pencil, Plus, Ticket, Train, Trash2, User, Users, History, Ban } from "lucide-react";
+import { Bell, Bus, CreditCard, Download, KeyRound, LayoutGrid, Pencil, Plane, Plus, Ticket, Train, Trash2, User, Users, History, Ban } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, Modal, Money, PageHeader, SelectInput, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { PushAlerts } from "@/components/common/PushAlerts";
 import { useAuth } from "@/contexts/AuthContext";
@@ -18,11 +18,14 @@ import { getPublicSettings } from "@/services/content";
 import { nameSchema, normalizeIndianPhone, INDIAN_MOBILE_RE, passengerSchema, zodFieldErrors, formatDateTimeIST } from "@shared";
 import { clsx } from "clsx";
 
+const MyFlights = lazy(() => import("@/pages/flights/BookingPages").then((m) => ({ default: m.MyFlights })));
+
 const TABS = [
   { key: "overview", label: "Overview", icon: LayoutGrid },
   { key: "bookings", label: "Upcoming journeys", icon: Ticket },
   { key: "past", label: "Past journeys", icon: History },
   { key: "cancelled", label: "Cancelled", icon: Ban },
+  { key: "flights", label: "My flights", icon: Plane },
   { key: "profile", label: "Profile", icon: User },
   { key: "passengers", label: "Saved passengers", icon: Users },
   { key: "notifications", label: "Notifications", icon: Bell },
@@ -79,6 +82,8 @@ export function AccountPage() {
             <BookingList list={groups.past} empty="No past journeys yet." />
           ) : active === "cancelled" ? (
             <BookingList list={groups.cancelled} empty="No cancelled or expired bookings." />
+          ) : active === "flights" ? (
+            <Suspense fallback={<Spinner label="Loading your flights" />}><MyFlights /></Suspense>
           ) : active === "profile" ? (
             <ProfileTab />
           ) : active === "passengers" ? (
@@ -316,7 +321,7 @@ function PaymentsTab() {
           {list.data.map((p) => (
             <tr key={p.id}>
               <td className="whitespace-nowrap">{p.createdAt ? formatDateTimeIST(p.createdAt.toMillis()) : "—"}</td>
-              <td><Link className="font-mono text-royal-700" to={`/booking/confirmation/${p.bookingId}`}>{p.reference}</Link></td>
+              <td><Link className="font-mono text-royal-700" to={p.mode === "flight" ? `/flights/booking/${p.bookingId}` : `/booking/confirmation/${p.bookingId}`}>{p.reference}</Link></td>
               <td>{p.provider === "upi_direct" ? "UPI" : p.provider === "razorpay" ? "Razorpay" : p.provider === "demo" ? <DemoBadge label="Test payment" /> : p.provider}</td>
               <td><StatusBadge status={p.status.startsWith("CAPTURED") ? "PAID" : p.status} label={p.status.replace(/_/g, " ")} /></td>
               <td className="text-right"><Money paise={p.amountPaise} /></td>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router";
 import { clsx } from "clsx";
-import { Armchair, BarChart3, FileQuestion, Building2, MapPinned, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Radio, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink, ClipboardList, BadgeCheck, Store , Zap, UtensilsCrossed } from "lucide-react";
+import { Armchair, BarChart3, FileQuestion, Building2, MapPinned, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Radio, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink, ClipboardList, BadgeCheck, Plane, Store , Zap, UtensilsCrossed } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { Badge } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
@@ -29,6 +29,7 @@ import { AdminSupport } from "./AdminSupport";
 import { AdminAudit } from "./AdminAudit";
 import { AdminSettings } from "./AdminSettings";
 import { AdminLiveTracking } from "./AdminLiveTracking";
+import { AdminAviation } from "./AdminAviation";
 
 const ROLE_LABEL: Record<AdminRole, string> = { super_admin: "Super Admin", ops_admin: "Operations Admin", support: "Support Agent" };
 const ALL: AdminRole[] = ["super_admin", "ops_admin", "support"];
@@ -48,6 +49,7 @@ const NAV: { to: string; label: string; icon: typeof BarChart3; roles: AdminRole
   { to: "meals", label: "Meals", icon: UtensilsCrossed, roles: ALL },
   { to: "trains", label: "Trains", icon: Train, roles: ALL },
   { to: "buses", label: "Buses & operators", icon: Bus, roles: ALL },
+  { to: "aviation", label: "Aviation", icon: Plane, roles: ALL },
   { to: "stations", label: "Stations", icon: MapPinned, roles: ALL },
   { to: "routes", label: "Routes", icon: RouteIcon, roles: ALL },
   { to: "schedules", label: "Schedules & inventory", icon: CalendarClock, roles: ALL },
@@ -118,6 +120,7 @@ export default function AdminApp() {
             <Route path="refunds" element={<AdminRefunds />} />
             <Route path="trains" element={<AdminTrains />} />
             <Route path="buses" element={<AdminBuses />} />
+            <Route path="aviation" element={<AdminAviation />} />
             <Route path="stations" element={<AdminStations />} />
             <Route path="tatkal" element={<AdminTatkal />} />
             <Route path="quotas" element={<AdminQuotas />} />

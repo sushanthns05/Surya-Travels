@@ -19,6 +19,7 @@ import { HelpPage, ModeLandingPage, NotFoundPage, PnrStatusPage, PolicyPage } fr
 import { TrackingHubPage } from "@/pages/tracking/TrackingHubPage";
 import { TrainTrackingDetailPage, TrainTrackingSearchPage } from "@/pages/tracking/TrainTrackingPages";
 import { BusTrackingDetailPage, BusTrackingSearchPage } from "@/pages/tracking/BusTrackingPages";
+import { flightAccountRoutes, flightRoutes } from "@/pages/flights/routes";
 import { DriverTrackingPage } from "@/pages/driver/DriverTrackingPage";
 
 // The admin console is code-split so customers never download it.
@@ -50,6 +51,7 @@ export const router = createBrowserRouter([
       { path: "/buses", element: <ModeLandingPage mode="bus" /> },
       { path: "/buses/search", element: <BusSearchPage /> },
       { path: "/buses/:busId/seats", element: <BusSeatsPage /> },
+      flightRoutes,
       { path: "/pnr-status", element: <PnrStatusPage /> },
       { path: "/help", element: <HelpPage /> },
       { path: "/policies/:policy", element: <PolicyPage /> },
@@ -62,6 +64,7 @@ export const router = createBrowserRouter([
           { path: "/checkout/:bookingType", element: <CheckoutPage /> },
           { path: "/payment/:bookingId", element: <PaymentPage /> },
           { path: "/booking/confirmation/:bookingId", element: <ConfirmationPage /> },
+          flightAccountRoutes,
           { path: "/account", element: <AccountPage /> },
           { path: "/account/:tab", element: <AccountPage /> },
           { path: "/driver/tracking", element: <DriverTrackingPage /> },

@@ -68,6 +68,8 @@ export async function listMyBookings(uid: string): Promise<Booking[]> {
 
 export interface PaymentRecord {
   id: string;
+  /** "flight" for payments of airline bookings, which have their own page. */
+  mode?: string;
   bookingId: string;
   reference: string;
   provider: string;

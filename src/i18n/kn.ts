@@ -1,5 +1,8 @@
+import { flights } from "./flights.kn";
+
 /** Kannada. Keys are the English sentences; {0}, {1}… are filled in and may be reordered. */
 const words: Record<string, string> = {
+  ...flights,
   "No matches": "ಯಾವುದೂ ಸಿಗಲಿಲ್ಲ",
   "Passengers to cancel": "ರದ್ದು ಮಾಡಬೇಕಾದ ಪ್ರಯಾಣಿಕರು",
   "Fare summary": "ದರದ ವಿವರ",
@@ -213,7 +216,6 @@ const words: Record<string, string> = {
   "My Bookings": "ನನ್ನ ಬುಕಿಂಗ್",
   "PNR Status": "PNR ಸ್ಥಿತಿ",
   "Live Tracking": "ಲೈವ್ ಟ್ರ್ಯಾಕಿಂಗ್",
-  "Help & Support": "ಸಹಾಯ",
   "Main": "ಮುಖ್ಯ ಮೆನು",
   "Traveller": "ಪ್ರಯಾಣಿಕ",
   "My account": "ನನ್ನ ಖಾತೆ",

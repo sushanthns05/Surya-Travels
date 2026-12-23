@@ -1,5 +1,8 @@
+import { flights } from "./flights.hi";
+
 /** Hindi. Keys are the English sentences; {0}, {1}… are filled in and may be reordered. */
 const words: Record<string, string> = {
+  ...flights,
   "No matches": "कोई नतीजा नहीं",
   "Passengers to cancel": "रद्द किए जाने वाले यात्री",
   "Fare summary": "किराये का विवरण",
@@ -213,7 +216,6 @@ const words: Record<string, string> = {
   "My Bookings": "मेरी बुकिंग",
   "PNR Status": "PNR स्थिति",
   "Live Tracking": "लाइव ट्रैकिंग",
-  "Help & Support": "सहायता",
   "Main": "मुख्य मेनू",
   "Traveller": "यात्री",
   "My account": "मेरा खाता",

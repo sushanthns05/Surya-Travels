@@ -24,6 +24,7 @@ export function Footer() {
         <FooterCol title={tr("Book")}>
           <Link to="/trains">{tr("Train tickets")}</Link>
           <Link to="/buses">{tr("Bus tickets")}</Link>
+          <Link to="/flights">{tr("Flights")}</Link>
           <Link to="/pnr-status">{tr("Booking status")}</Link>
           <Link to="/vacant-berths">{tr("Vacant berths")}</Link>
           <Link to="/account/bookings">{tr("My bookings")}</Link>

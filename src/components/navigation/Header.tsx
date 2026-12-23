@@ -1,22 +1,43 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { clsx } from "clsx";
-import { Bus, ChevronDown, CircleHelp, House, LayoutDashboard, LogOut, Menu, Ticket, Train, User, X, ScanSearch, Radio } from "lucide-react";
+import { Bus, ChevronDown, CircleHelp, House, Plane, LayoutDashboard, LogOut, Menu, Ticket, Train, User, X, ScanSearch, Radio } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { LanguageSwitch } from "@/components/navigation/LanguageSwitch";
 import { Button } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { mark, say, tr, useLang } from "@/i18n";
+import { FLIGHT_NAV } from "@/components/flights/nav";
 
 const NAV = [
   { to: "/", label: mark("Home"), icon: House, end: true },
   { to: "/trains", label: mark("Trains"), icon: Train },
   { to: "/buses", label: mark("Buses"), icon: Bus },
-  { to: "/account/bookings", label: mark("My Bookings"), icon: Ticket },
-  { to: "/pnr-status", label: mark("PNR Status"), icon: ScanSearch },
+  { to: "/flights", label: mark("Flights"), icon: Plane },
   { to: "/tracking", label: mark("Live Tracking"), icon: Radio },
-  { to: "/help", label: mark("Help & Support"), icon: CircleHelp },
+  { to: "/account/bookings", label: mark("My Bookings"), icon: Ticket },
+  { to: "/help", label: mark("Support"), icon: CircleHelp },
 ];
+/** In the phone menu only: on wider screens PNR Status is in the footer. */
+const MORE = [{ to: "/pnr-status", label: mark("PNR Status"), icon: ScanSearch, end: false }];
+
+/** Opens on hover and keyboard focus, and is hidden again after a choice. */
+function FlightsMenu() {
+  const [shut, setShut] = useState(false);
+  return (
+    <div className="group relative" onMouseLeave={() => setShut(false)} onBlur={() => setShut(false)}>
+      <NavLink to="/flights" className={({ isActive }) => clsx("inline-flex items-center gap-1 rounded-md px-2 py-2 text-sm font-medium transition-colors", isActive ? "bg-navy-50 text-navy-900" : "text-muted hover:text-ink")}>
+        {tr("Flights")}
+        <ChevronDown className="size-3.5" aria-hidden />
+      </NavLink>
+      <div className={clsx("invisible absolute left-0 top-full z-50 w-60 pt-1 opacity-0", !shut && "group-has-[:focus-visible]:visible group-has-[:focus-visible]:opacity-100 group-hover:visible group-hover:opacity-100")}>
+        <div className="rounded-xl border border-line bg-white py-1 shadow-[var(--shadow-raised)]" onClick={() => setShut(true)}>
+          {FLIGHT_NAV.map((n) => <MenuLink key={n.to} to={n.to} icon={<n.icon className="size-4" />}>{say(n.label)}</MenuLink>)}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function Header() {
   useLang();
@@ -50,7 +71,7 @@ export function Header() {
       <div className="container-page flex h-16 items-center justify-between gap-2 sm:gap-4">
         <Logo compactTagline />
         <nav className="hidden items-center gap-0.5 whitespace-nowrap xl:flex" aria-label={tr("Main")}>
-          {NAV.map((n) => (
+          {NAV.map((n) => n.to === "/flights" ? <FlightsMenu key={n.to} /> : (
             <NavLink
               key={n.to}
               to={n.to}
@@ -108,7 +129,7 @@ export function Header() {
       {mobileOpen && (
         <nav className="border-t border-line bg-white xl:hidden" aria-label={tr("Mobile")}>
           <div className="container-page grid gap-1 py-3">
-            {NAV.map((n) => (
+            {[...NAV, ...MORE].map((n) => (
               <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => clsx("flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium", isActive ? "bg-navy-50 text-navy-900" : "text-ink hover:bg-canvas")}>
                 <n.icon className="size-5 text-muted" aria-hidden />
                 {say(n.label)}

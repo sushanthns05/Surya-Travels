@@ -3,6 +3,7 @@
  * its input schema, who may call it and its rate limit (see lib/dispatcher.ts).
  */
 import { loadTrain } from "./trains/service";
+import { flightAdminOps, flightCustomerOps, flightPaymentOps, flightPublicOps } from "./flights/ops";
 import { LANGS, mealLinesSchema, TRAIN_DELAY_REASONS, BUS_DELAY_REASONS, type TrainDelayReason, type BusDelayReason } from "./shared";
 import { nearbyTrainStations } from "./trains/service";
 import { availabilityCalendar, findAlternatives, findConnections } from "./trains/findSeat";
@@ -91,6 +92,7 @@ const SUPER: AdminRole[] = ["super_admin"];
 
 // ───────────── Public (no sign-in required) ─────────────
 export const publicOps: OpMap = {
+  ...flightPublicOps,
   // Website data (replaces direct Firestore access); access rules are applied per caller inside.
   dataGet: op({ schema: data.getSchema, access: "public", rate: { limit: 600, windowSec: 300 }, handler: (ctx, q) => data.dataGet(ctx, q) }),
   dataQuery: op({ schema: data.querySchema, access: "public", rate: { limit: 300, windowSec: 300 }, handler: (ctx, q) => data.dataQuery(ctx, q) }),
@@ -249,6 +251,7 @@ export const publicOps: OpMap = {
 
 // ───────────── Customer (signed in) ─────────────
 export const customerOps: OpMap = {
+  ...flightCustomerOps,
   createUserProfile: op({
     schema: z.object({ fullName: nameSchema.optional(), phone: phoneSchema.optional() }),
     access: "user",
@@ -442,6 +445,7 @@ export const customerOps: OpMap = {
 
 // ───────────── Payments (signed in) ─────────────
 export const paymentOps: OpMap = {
+  ...flightPaymentOps,
   createPaymentOrder: op({
     schema: z.object({ bookingId: docId }),
     access: "user",
@@ -470,6 +474,7 @@ export const paymentOps: OpMap = {
 
 // ───────────── Admin ─────────────
 export const adminOps: OpMap = {
+  ...flightAdminOps,
   getAdminAnalytics: op({ schema: z.object({}), access: ALL_ADMINS, handler: (ctx) => admin.getAnalytics(ctx.now) }),
 
   upsertTrain: op({ schema: S.trainSchema, access: OPS, handler: (ctx, i) => changes(["trains"], admin.upsertTrain(ctx, i)) }),

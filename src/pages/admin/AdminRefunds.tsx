@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { collection, orderBy, query, where } from "@/services/store";
 import { Alert, Button, DemoBadge, Money, PageHeader, Spinner, StatusBadge } from "@/components/common/ui";
 import { db } from "@/services/store";
@@ -8,7 +9,7 @@ import { useCanEdit } from "./AdminApp";
 import { AdminSection, LoadMore, TableWrap, tsToMillis, usePagedQuery } from "./adminCommon";
 import { BookingDetails } from "./AdminBookings";
 
-interface Refund { bookingId: string; reference: string; amountPaise: number; status: string; reason: string; provider: string; paymentId?: string; refundUtr?: string; isDemo: boolean; providerRefundId?: string; createdAt?: unknown; updatedAt?: unknown }
+interface Refund { mode?: string; bookingId: string; reference: string; amountPaise: number; status: string; reason: string; provider: string; paymentId?: string; refundUtr?: string; isDemo: boolean; providerRefundId?: string; createdAt?: unknown; updatedAt?: unknown }
 
 export function AdminRefunds() {
   const canEdit = useCanEdit();
@@ -48,7 +49,7 @@ export function AdminRefunds() {
                 <tbody>
                   {list.items.map((r) => (
                     <tr key={r.id}>
-                      <td><button className="font-mono text-xs font-semibold text-royal-700" onClick={() => setViewing(r.bookingId)}>{r.reference}</button></td>
+                      <td>{r.mode === "flight" ? <Link className="font-mono text-xs font-semibold text-royal-700" to={`/admin/aviation?booking=${r.bookingId}`}>{r.reference}</Link> : <button className="font-mono text-xs font-semibold text-royal-700" onClick={() => setViewing(r.bookingId)}>{r.reference}</button>}</td>
                       <td className="whitespace-nowrap text-xs">{tsToMillis(r.createdAt) ? formatDateTimeIST(tsToMillis(r.createdAt)!) : "—"}</td>
                       <td className="text-xs">{r.reason.replace(/_/g, " ").toLowerCase()}</td>
                       <td className="text-xs">

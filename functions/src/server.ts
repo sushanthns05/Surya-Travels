@@ -17,6 +17,9 @@ import { ADMIN_ROLES, type AdminRole } from "./shared";
 import { handleTrackingRequest } from "./tracking/routes";
 import { initSocketServer } from "./tracking/socket.server";
 import { registerTatkalSocket } from "./realtime/tatkal";
+import { flightUpkeep } from "./flights/bookings";
+import { watchFlights } from "./flights/monitor";
+import { handleDuffelWebhook } from "./flights/webhook";
 
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
@@ -178,6 +181,20 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && pathname === "/webhooks/duffel") {
+    try {
+      const sig = req.headers["x-duffel-signature"];
+      const out = await handleDuffelWebhook(await readRawBody(req), typeof sig === "string" ? sig : undefined);
+      res.statusCode = out.status;
+      res.end(out.message);
+    } catch (e) {
+      console.error("Duffel webhook failed", e instanceof Error ? e.message : String(e));
+      res.statusCode = 500;
+      res.end("error");
+    }
+    return;
+  }
+
   if (req.method === "POST" && pathname === "/internal/expire-holds") {
     const secret = process.env.CRON_SECRET;
     const provided = req.headers["x-cron-secret"];
@@ -186,7 +203,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const result = { ...(await expireStaleBookings()), ...(await releaseDueTatkal()), ...(await prepareDueCharts()), ...(await retryFailedEmails()) };
+      const result = { ...(await expireStaleBookings()), ...(await releaseDueTatkal()), ...(await prepareDueCharts()), ...(await retryFailedEmails()), ...(await flightUpkeep().then(async (f) => ({ ...f, ...(await watchFlights()) })).catch(() => ({ flights: "failed" }))) };
       invalidateCaches();
       sendJson(res, 200, { data: result });
     } catch (e) {
@@ -304,6 +321,17 @@ setInterval(() => {
     .then(() => invalidateCaches())
     .catch((e) => console.error("Upkeep failed", e instanceof Error ? e.message : String(e)))
     .finally(() => (upkeepRunning = false));
+}, UPKEEP_MS).unref();
+
+// Flights have their own upkeep, so trouble with an airline provider never delays trains and buses.
+let flightsRunning = false;
+setInterval(() => {
+  if (flightsRunning) return;
+  flightsRunning = true;
+  flightUpkeep()
+    .then(() => watchFlights())
+    .catch((e) => console.error("Flight upkeep failed", e instanceof Error ? e.message : String(e)))
+    .finally(() => (flightsRunning = false));
 }, UPKEEP_MS).unref();
 
 migrateTatkalSplit()
