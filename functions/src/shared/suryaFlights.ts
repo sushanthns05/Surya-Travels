@@ -52,6 +52,8 @@ export const suryaFlightSchema = z
   });
 export type SuryaFlight = z.infer<typeof suryaFlightSchema>;
 
+export const draftDatesSchema = z.object({ firstDate: date, lastDate: date }).refine((d) => d.lastDate >= d.firstDate, { path: ["lastDate"], message: "The last date is before the first date" });
+
 export const DEPARTURE_STEPS = ["SCHEDULED", "BOARDING", "LEFT_GATE", "TOOK_OFF", "LANDED", "ARRIVED"] as const;
 export type DepartureStep = (typeof DEPARTURE_STEPS)[number];
 export const STEP_LABELS: Record<DepartureStep, string> = { SCHEDULED: "Scheduled", BOARDING: "Boarding", LEFT_GATE: "Left the gate", TOOK_OFF: "Took off", LANDED: "Landed", ARRIVED: "At the gate" };

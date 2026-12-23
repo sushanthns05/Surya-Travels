@@ -54,11 +54,14 @@ export function tracked(r: Run, d: Departure | undefined, now: number): TrackedF
   };
 }
 
+/** A flight that is not on sale is a draft to the public, unless it has passengers or staff are running it. */
+const isPublic = (r: Run, d: Departure | undefined) => r.f.onSale || !!d?.update || !!d?.cancelled || Object.keys(d?.orders ?? {}).length > 0;
+
 /** Surya's flights leaving between two moments, as they stand now. */
 export async function suryaBetween(start: number, end: number, now: number, only: (f: { number: string; from: string; to: string }) => boolean = () => true): Promise<TrackedFlight[]> {
   const runs = runsBetween((await suryaFlights()).filter(only), start, end);
   const recs = await departures(runs);
-  return runs.map((r) => tracked(r, recs.get(keyOf(r.f.number, r.date)), now));
+  return runs.filter((r) => isPublic(r, recs.get(keyOf(r.f.number, r.date)))).map((r) => tracked(r, recs.get(keyOf(r.f.number, r.date)), now));
 }
 export const suryaByNumber = (number: string, now: number) => suryaBetween(now - 36 * H, now + 47 * H, now, (f) => f.number === number);
 export const suryaInAir = async (now: number) => (await suryaBetween(now - 26 * H, now + 2 * H, now)).filter((f) => f.position && f.state === "EN_ROUTE");
@@ -69,7 +72,9 @@ export async function suryaDetail(id: string, now: number) {
   if (!f || !runsOn(f, m[2]!)) return fail("not-found", "Flight not found.");
   const r = runOf(f, m[2]!);
   const k = keyOf(f.number, r.date);
-  const flight = tracked(r, (await departures([r])).get(k), now);
+  const rec = (await departures([r])).get(k);
+  if (!isPublic(r, rec)) return fail("not-found", "Flight not found.");
+  const flight = tracked(r, rec, now);
   const points = ((await tracksCol().doc(k).get()).data()?.points ?? []) as AircraftPosition[];
   const track = flight.position && points[points.length - 1]?.at !== flight.position.at ? [...points, flight.position] : points;
   return { flight, freshness: flight.position && ["DEPARTED", "EN_ROUTE"].includes(flight.state) ? freshness(flight.position, now) : null, track, route: [], fetchedAt: now, stale: false, source: SURYA_SOURCE, now };

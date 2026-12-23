@@ -7,6 +7,7 @@ import { fail } from "../../lib/errors";
 import { addDays, todayIST } from "../../shared";
 import type { Airport } from "../../shared/flights";
 import type { DepartureStep, DepartureUpdate, SuryaDepartureRow, SuryaFlight } from "../../shared/suryaFlights";
+import { suryaDraft } from "../../shared/suryaDraft";
 import { airport, ensureReference } from "../reference/service";
 import { localToEpoch } from "../time";
 
@@ -104,6 +105,15 @@ export async function saveSuryaFlight(ctx: CallContext, i: { flight: SuryaFlight
   forgetSuryaFlights();
   await writeAuditAsync(ctx, { action: before ? "surya.flight.update" : "surya.flight.create", entityType: "suryaFlight", entityId: f.number, before: before ?? null, after: f });
   return { flight: f, minutes: Math.round(minutes) };
+}
+
+/** Adds the suggested timetable, never on sale. Flights staff already have are left as they are. */
+export async function loadSuryaDraft(ctx: CallContext, i: { firstDate: string; lastDate: string }) {
+  if (i.firstDate < todayIST(ctx.now)) fail("invalid-argument", "The first date has passed.", { fields: { firstDate: "The first date has passed" } });
+  const have = new Set((await suryaFlights(true)).map((f) => f.number));
+  const wanted = suryaDraft(i.firstDate, i.lastDate).filter((f) => !have.has(f.number));
+  for (const flight of wanted) await saveSuryaFlight(ctx, { flight, isNew: true });
+  return { added: wanted.length, kept: have.size };
 }
 
 export const blankUpdate = (f: SuryaFlight, date: string): DepartureUpdate => ({ number: f.number, date, step: "SCHEDULED", delayMin: 0, fromTerminal: f.fromTerminal, fromGate: "", toTerminal: f.toTerminal, toGate: "", belt: "", registration: "" });

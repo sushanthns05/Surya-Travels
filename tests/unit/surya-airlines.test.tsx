@@ -1,6 +1,7 @@
 /** Surya Airlines in the browser: its form asks for every decision, and the 3D map aircraft follows reports only. */
 import { describe, expect, it } from "vitest";
 import { suryaFlightSchema } from "@shared/suryaFlights";
+import { SURYA_DRAFT, suryaDraft } from "@shared/suryaDraft";
 import { parseFlightNumber } from "@shared/flights";
 import { bearing, between, type Spot } from "@/components/flights/three/mapPlane";
 import { sunHeight } from "@/components/flights/three/sun";
@@ -33,5 +34,24 @@ describe("a Surya flight", () => {
   it("is found by its number, however it is typed", () => {
     for (const t of ["SURYA 101", "surya101", "Surya-0101"]) expect(parseFlightNumber(t)).toEqual({ airline: "SURYA", number: "101" });
     expect(parseFlightNumber("AI 101")).toEqual({ airline: "AI", number: "101" });
+  });
+});
+describe("the draft timetable", () => {
+  const min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  it("can be flown: each aircraft leaves from where it landed, with time to turn round, and sleeps in Bengaluru", () => {
+    for (const a of SURYA_DRAFT) {
+      expect([a.legs[0]![1], a.legs[a.legs.length - 1]![2]], a.name).toEqual(["BLR", "BLR"]);
+      a.legs.slice(1).forEach((l, i) => { const p = a.legs[i]!; expect(l[1], l[0]).toBe(p[2]); expect(min(l[3]) - min(p[4]), l[0]).toBeGreaterThanOrEqual(a.turnMin); });
+    }
+  });
+  it("is valid, has a way back for every flight, and is never on sale", () => {
+    const all = suryaDraft("2027-01-15", "2027-03-27");
+    expect(all).toHaveLength(20);
+    expect(new Set(all.map((f) => f.number)).size).toBe(20);
+    for (const f of all) {
+      expect(suryaFlightSchema.parse(f)).toEqual(f);
+      expect(f.onSale).toBe(false);
+      expect(all.some((x) => x.from === f.to && x.to === f.from), f.number).toBe(true);
+    }
   });
 });

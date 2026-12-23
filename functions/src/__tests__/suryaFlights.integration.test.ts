@@ -63,6 +63,19 @@ describe("the timetable", () => {
     await save();
     await expect(save()).rejects.toThrow("already exists");
   });
+  it("loads the draft for staff to check: never on sale, unseen by customers, and nothing of theirs replaced", async () => {
+    await save({ number: "301", arriveTime: "13:00", onSale: true });
+    const dates = { firstDate: todayIST(), lastDate: addDays(DAY, 30) };
+    await expect(call(adminOps, ctx("help", "support"), "loadSuryaDraft", dates)).rejects.toMatchObject({ code: "permission-denied" });
+    await expect(call(adminOps, boss, "loadSuryaDraft", { ...dates, firstDate: addDays(todayIST(), -1) })).rejects.toThrow("has passed");
+    expect(await call(adminOps, boss, "loadSuryaDraft", dates)).toEqual({ added: 19, kept: 1 });
+    expect(await call(adminOps, boss, "loadSuryaDraft", dates)).toEqual({ added: 0, kept: 20 });
+    const { flights } = await call(adminOps, boss, "listSuryaFlights");
+    expect(flights.filter((f: any) => f.onSale).map((f: any) => [f.number, f.arriveTime])).toEqual([["301", "13:00"]]);
+    expect(await search({ slices: [{ from: "BLR", to: "IXE", date: DAY }] })).toEqual([]);
+    expect((await call(publicOps, ctx(null), "trackFlight", { flight: "SURYA 101" })).flights).toEqual([]);
+    await expect(call(publicOps, ctx(null), "trackFlightDetail", { id: `surya-101-${todayIST()}` })).rejects.toThrow("not found");
+  });
   it("keeps the times of a flight that has passengers", async () => {
     await save();
     await pay(await book((await search())[0]));
