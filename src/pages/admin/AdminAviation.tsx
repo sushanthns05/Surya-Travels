@@ -31,7 +31,7 @@ function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; emp
 }
 
 export function AdminAviation() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState<Tab>(params.has("booking") ? "bookings" : params.get("tab") === "surya" ? "surya" : "overview");
   const canEdit = useCanEdit();
   return (
@@ -42,7 +42,7 @@ export function AdminAviation() {
       {tab === "surya" && <AdminSuryaAirline />}
       {tab === "bookings" && <Bookings />}
       {tab === "passengers" && <Passengers />}
-      {tab === "money" && <MoneyTab />}
+      {tab === "money" && <MoneyTab onApprove={(id) => { setParams({ booking: id }, { replace: true }); setTab("bookings"); }} />}
       {tab === "live" && <AdminSection title="Live flights and status"><div className="space-y-3 p-4 text-sm"><p>Staff use the same live pages as customers, so everyone sees the same data and no extra calls are paid for.</p><div className="flex flex-wrap gap-2"><Link to="/flights/live"><Button variant="outline">Open the live tracker</Button></Link><Link to="/flights/status"><Button variant="outline">Open flight status</Button></Link></div><p className="text-muted">Booked flights are watched automatically from 24 hours before departure. What passengers were told is in "Notices, cases and audit".</p></div></AdminSection>}
       {tab === "directory" && <Directory />}
       {tab === "usage" && <Load<{ budgetUsd: number; days: Usage[] }> op="getAviationUsage">{(d) => <AdminSection title={`API usage (daily limit for FlightAware: $${d.budgetUsd})`}><p className="px-4 pt-3 text-xs text-muted">Costs are estimates from the price list. The provider's bill is what counts.</p><Table empty="No calls yet." head={["Day", "Provider", "Calls", "Errors", "Estimated cost", "By kind"]} rows={d.days.map((u) => [u.date, u.provider, u.calls, u.errors, u.provider === "flightaware" ? `$${(u.microUsd / 1e6).toFixed(3)}` : "Billed per order", Object.entries(u.ops).map(([k, n]) => `${k}: ${n}`).join(", ")])} /></AdminSection>}</Load>}
@@ -80,16 +80,22 @@ function Bookings() {
   const open = params.get("booking");
   const setOpen = (id: string | null) => setParams(id ? { booking: id } : {}, { replace: true });
   const [n, setN] = useState(0);
+  const canEdit = useCanEdit();
   return (
     <AdminSection title="Flight bookings" actions={<Button size="sm" variant="outline" icon={<RefreshCw className="size-4" />} onClick={() => setN((x) => x + 1)}>Refresh</Button>}>
       <div className="grid gap-3 p-4 sm:grid-cols-2"><TextInput label="Reference, PNR, name or email" value={text} onChange={(e) => { setText(e.target.value); setPage(0); }} /><SelectInput label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(0); }} options={[{ value: "", label: "All" }, ...Object.entries(FLIGHT_STATUS_LABELS).map(([value, label]) => ({ value, label }))]} /></div>
       <Load<{ total: number; bookings: Row[] }> key={n} op="listAviationBookings" data={{ page, ...(status ? { status } : {}), ...(text ? { text } : {}) }}>{(d) => <>
-        <Table empty="No flight bookings." head={["Reference", "Airline and route", "Departs", "People", "Total", "PNR", "Status"]} rows={d.bookings.map((b) => [<button key="r" className="font-mono text-xs font-semibold text-royal-700" onClick={() => setOpen(b.id)}>{b.reference}</button>, <>{b.airline}<span className="block text-xs text-muted">{b.route}</span></>, when(b.departEpoch), b.passengers, <Money key="m" paise={b.totalPaise} />, b.airlinePnr ?? "—", <StatusBadge key="s" status={b.status} label={FLIGHT_STATUS_LABELS[b.status]} />])} />
+        <Table empty="No flight bookings." head={["Reference", "Airline and route", "Departs", "People", "Total", "PNR", "Status"]} rows={d.bookings.map((b) => [<button key="r" className="font-mono text-xs font-semibold text-royal-700" onClick={() => setOpen(b.id)}>{b.reference}</button>, <>{b.airline}<span className="block text-xs text-muted">{b.route}</span></>, when(b.departEpoch), b.passengers, <Money key="m" paise={b.totalPaise} />, b.airlinePnr ?? "—", <BookingStatus key="s" b={b} onApprove={canEdit ? () => setOpen(b.id) : undefined} />])} />
         {d.total > 25 && <div className="flex justify-between p-3"><Button size="sm" variant="outline" disabled={!page} onClick={() => setPage((p) => p - 1)}>Previous</Button><Button size="sm" variant="outline" disabled={(page + 1) * 25 >= d.total} onClick={() => setPage((p) => p + 1)}>Next</Button></div>}
       </>}</Load>
       <Modal open={!!open} onClose={() => { setOpen(null); setN((x) => x + 1); }} title="Flight booking" size="xl">{open && <Detail id={open} />}</Modal>
     </AdminSection>
   );
+}
+/** A payment sent by UPI waits for staff, so the list shows its reference and the way to approve it. */
+function BookingStatus({ b, onApprove }: { b: Row; onApprove?: () => void }) {
+  if (b.status !== "PAYMENT_REVIEW") return <StatusBadge status={b.status} label={FLIGHT_STATUS_LABELS[b.status]} />;
+  return <div className="space-y-1.5"><Badge tone="amber">Payment to approve</Badge>{b.upiUtr && <p className="text-xs text-muted">UTR <span className="font-mono">{b.upiUtr}</span></p>}{onApprove && <Button size="sm" onClick={onApprove}>Approve payment</Button>}</div>;
 }
 interface DetailData { booking: FlightBookingView; supplier: { orderId: string | null; live: boolean; orderAttempt: { at: number } | null; review: { code: string; requestId: string | null } | null; syncedAt: number | null }; payments: { provider: string; amountPaise: number; status: string; utr: string | null; paymentId: string }[]; refunds: { id: string; amountPaise: number; status: string; reason: string }[]; notices: { news: string; email: string; at: number }[] }
 function Detail({ id }: { id: string }) {
@@ -109,10 +115,29 @@ function Detail({ id }: { id: string }) {
   if (!r.data) return <Spinner />;
   const { booking: b, supplier: s } = r.data;
   const label = (x: string) => FLIGHT_STATUS_LABELS[x as FlightBookingStatus] ?? x;
+  const waiting = b.status === "PAYMENT_REVIEW" ? r.data.payments.find((p) => p.status === "AWAITING_VERIFICATION") : undefined;
+  const review = (decision: "approve" | "reject") => act(decision, async () => {
+    const x = await aviation<{ status: string }>("reviewFlightUpi", { id, decision, ...(decision === "reject" && note.trim() ? { note: note.trim() } : {}) });
+    return `Payment ${decision === "approve" ? "approved" : "rejected"}. Booking: ${label(x.status)}.`;
+  });
   return (
     <div className="space-y-4 text-sm">
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       <div className="flex flex-wrap gap-x-8 gap-y-2"><p><b>{b.reference}</b></p><StatusBadge status={b.status} label={label(b.status)} /><p>PNR: <b>{b.airlinePnr ?? "none yet"}</b></p><p>Total: <b><Money paise={b.fare.totalPaise} /></b></p><p>{b.contact.email} · {b.contact.phone}</p></div>
+      {b.status === "PAYMENT_REVIEW" && (
+        <section className="rounded-lg border border-amber-300 bg-amber-50 p-4" aria-label="Approve payment">
+          <h3 className="font-semibold">Has this payment arrived?</h3>
+          <p className="mt-1">Look in the bank account for <b>{formatINR(b.fare.totalPaise)}</b> with UTR <b className="font-mono">{waiting?.utr ?? "not found"}</b>. Approve only if both match exactly.</p>
+          {canEdit ? <>
+            <p className="mb-3 mt-1 text-muted">Approving books the seats and issues the ticket at once. If the seats can no longer be booked, a full refund is opened.</p>
+            <TextInput label="Note (sent to the customer if you reject)" value={note} onChange={(e) => setNote(e.target.value)} />
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button loading={busy === "approve"} disabled={!!busy} onClick={() => { if (window.confirm(`Has ${formatINR(b.fare.totalPaise)} with UTR ${waiting?.utr ?? "?"} arrived in the bank account?`)) void review("approve"); }}>Approve payment</Button>
+              <Button variant="outline" loading={busy === "reject"} disabled={!!busy} onClick={() => { if (window.confirm("Reject this payment? The customer is told that it was not found.")) void review("reject"); }}>Reject payment</Button>
+            </div>
+          </> : <p className="mt-1 text-muted">Only an operations admin or super admin can approve it.</p>}
+        </section>
+      )}
       <ul className="list-disc pl-5">{b.offer.slices.flatMap((x) => x.segments).map((g) => <li key={g.id}>{g.flightNumber} {g.from.iata} {g.departLocal.replace("T", " ")} to {g.to.iata} {g.arriveLocal.replace("T", " ")}</li>)}</ul>
       <Table empty="" head={["Passenger", "Type", "Passport", "E-ticket"]} rows={b.passengers.map((p) => [p.name, p.type, p.document ?? "—", p.ticketNumber ?? "—"])} />
       <p className="text-muted">Airline order: {s.orderId ?? "none"} · Sent: {s.orderAttempt ? when(s.orderAttempt.at) : "not yet"} · Last checked: {s.syncedAt ? when(s.syncedAt) : "—"}{s.review && ` · Answer: ${s.review.code}${s.review.requestId ? ` (${s.review.requestId})` : ""}`}</p>
@@ -120,9 +145,6 @@ function Detail({ id }: { id: string }) {
       {r.data.refunds.length > 0 && <Table empty="" head={["Refund", "Amount", "Status", ""]} rows={r.data.refunds.map((x) => [x.reason.replace(/_/g, " ").toLowerCase(), <Money key="a" paise={x.amountPaise} />, x.status, <Link key="l" className="text-royal-700" to="/admin/refunds">Open refunds</Link>])} />}
       {r.data.notices.length > 0 && <p className="text-xs text-muted">Notices: {r.data.notices.map((x) => `${x.news} (${when(x.at)}, email ${x.email.toLowerCase()})`).join("; ")}</p>}
       {b.failureReason && <Alert kind="warning">{b.failureReason}</Alert>}
-      {canEdit && b.status === "PAYMENT_REVIEW" && (
-        <div className="rounded-lg border border-line p-4"><p className="mb-2">Find this UTR in the bank account for exactly <b>{formatINR(b.fare.totalPaise)}</b>. Approving books with the airline at once. If the fare has expired and the same flights cannot be found for the same price or less, the payment is refunded.</p><TextInput label="Note (sent to the customer if you reject)" value={note} onChange={(e) => setNote(e.target.value)} /><div className="mt-3 flex gap-2"><Button loading={busy === "approve"} disabled={!!busy} onClick={() => { if (window.confirm(`Has ${formatINR(b.fare.totalPaise)} arrived in the bank account?`)) void act("approve", async () => `Payment approved. Booking: ${label((await aviation<{ status: string }>("reviewFlightUpi", { id, decision: "approve" })).status)}.`); }}>The money has arrived</Button><Button variant="outline" loading={busy === "reject"} disabled={!!busy} onClick={() => void act("reject", async () => `Payment rejected. Booking: ${label((await aviation<{ status: string }>("reviewFlightUpi", { id, decision: "reject", ...(note ? { note } : {}) })).status)}.`)}>Reject</Button></div></div>
-      )}
       {canEdit && b.status === "CANCELLED" && s.review?.code === "cancelled_by_airline" && (
         <div className="rounded-lg border border-line p-4"><p className="mb-2">The airline cancelled this trip itself. Check what is returned (for other airlines, in the Duffel dashboard), then enter the refund for the customer (0 closes the case without one).</p><div className="grid gap-3 sm:grid-cols-2"><TextInput label="Refund (₹)" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /><TextInput label="Reason" value={note} onChange={(e) => setNote(e.target.value)} /></div><Button className="mt-3" loading={busy === "settle"} disabled={!!busy || amount.trim() === "" || !(Number(amount) >= 0) || note.trim().length < 3} onClick={() => void act("settle", async () => { await aviation("resolveFlightBooking", { id, action: "settle", amountPaise: Math.round(Number(amount) * 100), note }); return "Settled."; })}>Settle</Button></div>
       )}
@@ -141,8 +163,8 @@ function Passengers() {
   const [text, setText] = useState("");
   return <AdminSection title="Passengers on confirmed flights"><div className="p-4"><TextInput label="Name or reference" value={text} onChange={(e) => setText(e.target.value)} /></div><Load<{ passengers: { reference: string; name: string; type: string; document: string | null; ticketNumber: string | null; route: string; departEpoch: number }[] }> op="listAviationPassengers" data={text ? { text } : {}}>{(d) => <Table empty="No passengers." head={["Name", "Type", "Reference", "Route", "Departs", "Passport", "E-ticket"]} rows={d.passengers.map((p) => [p.name, p.type, p.reference, p.route, when(p.departEpoch), p.document ?? "—", p.ticketNumber ?? "—"])} />}</Load></AdminSection>;
 }
-function MoneyTab() {
-  return <Load<{ payments: { reference: string; provider: string; amountPaise: number; status: string; at: number }[]; refunds: { reference: string; amountPaise: number; status: string; reason: string; at: number }[] }> op="listAviationMoney">{(d) => <div className="space-y-4"><AdminSection title="Flight payments"><Table empty="No payments." head={["When", "Booking", "Provider", "Amount", "Status"]} rows={d.payments.map((p) => [when(p.at), p.reference, p.provider, <Money key="a" paise={p.amountPaise} />, <StatusBadge key="s" status={p.status} />])} /></AdminSection><AdminSection title="Flight refunds" actions={<Link to="/admin/refunds"><Button size="sm" variant="outline">Send refunds</Button></Link>}><Table empty="No refunds." head={["When", "Booking", "Reason", "Amount", "Status"]} rows={d.refunds.map((p) => [when(p.at), p.reference, p.reason.replace(/_/g, " ").toLowerCase(), <Money key="a" paise={p.amountPaise} />, <StatusBadge key="s" status={p.status} />])} /></AdminSection></div>}</Load>;
+function MoneyTab({ onApprove }: { onApprove: (bookingId: string) => void }) {
+  return <Load<{ payments: { reference: string; bookingId: string; provider: string; amountPaise: number; status: string; at: number }[]; refunds: { reference: string; amountPaise: number; status: string; reason: string; at: number }[] }> op="listAviationMoney">{(d) => <div className="space-y-4"><AdminSection title="Flight payments"><Table empty="No payments." head={["When", "Booking", "Provider", "Amount", "Status"]} rows={d.payments.map((p) => [when(p.at), p.reference, p.provider, <Money key="a" paise={p.amountPaise} />, p.status === "AWAITING_VERIFICATION" ? <Button key="s" size="sm" onClick={() => onApprove(p.bookingId)}>Approve payment</Button> : <StatusBadge key="s" status={p.status} />])} /></AdminSection><AdminSection title="Flight refunds" actions={<Link to="/admin/refunds"><Button size="sm" variant="outline">Send refunds</Button></Link>}><Table empty="No refunds." head={["When", "Booking", "Reason", "Amount", "Status"]} rows={d.refunds.map((p) => [when(p.at), p.reference, p.reason.replace(/_/g, " ").toLowerCase(), <Money key="a" paise={p.amountPaise} />, <StatusBadge key="s" status={p.status} />])} /></AdminSection></div>}</Load>;
 }
 function Directory() {
   const { role } = useAuth();

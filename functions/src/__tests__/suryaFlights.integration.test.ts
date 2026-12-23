@@ -32,6 +32,15 @@ const pay = (id: string, uid = "asha") => call(paymentOps, ctx(uid), "completeFl
 const doc = async (id: string) => (await db().collection("flightBookings").doc(id).get()).data()!;
 const day = async (date = DAY) => (await call(adminOps, boss, "listSuryaDepartures", { date })).departures[0];
 const update = (o: object, date: string, now = Date.now()) => call(adminOps, ctx("boss", "ops_admin", now), "updateSuryaDeparture", { number: "101", date, step: "SCHEDULED", delayMin: 0, fromTerminal: "1", fromGate: "", toTerminal: "", toGate: "", belt: "", registration: "", ...o });
+async function onLiveSite<T>(work: () => Promise<T>): Promise<T> {
+  const host = process.env.FIRESTORE_EMULATOR_HOST;
+  delete process.env.FIRESTORE_EMULATOR_HOST;
+  try {
+    return await work();
+  } finally {
+    process.env.FIRESTORE_EMULATOR_HOST = host;
+  }
+}
 
 beforeAll(() => { if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("FIRESTORE_EMULATOR_HOST not set"); });
 beforeEach(async () => {
@@ -184,6 +193,28 @@ describe("seats and tickets", () => {
     expect(await doc(a)).toMatchObject({ refund: { amountPaise: 450_000 } });
     await db().collection("suryaOrders").doc(`srf_${b}`).update({ freeCancelUntil: Date.now() - 1 });
     expect((await call(customerOps, ctx("ravi"), "quoteFlightCancellation", { id: b })).refundPaise).toBe(0);
+  });
+  it("paid by UPI get their PNR and e-ticket when staff approve, even a day later, and the seat comes back if they reject", async () => {
+    await save({ cabins: [{ ...flight().cabins[0], seats: 1 }] });
+    await onLiveSite(async () => {
+      const seat = async () => (await day()).cabins[0];
+      const send = async (n: number) => { const [o] = await search(); const id = await book(o); await call(paymentOps, ctx("asha"), "submitFlightUpi", { id, utr: String(Date.now() + n).slice(-12).padStart(12, "7") }); return id; };
+      const first = await send(1);
+      expect([(await doc(first)).status, await seat()]).toMatchObject(["PAYMENT_REVIEW", { held: 1, sold: 0 }]);
+      const waiting = (await call(adminOps, boss, "getAviationBooking", { id: first })).payments;
+      expect(waiting).toMatchObject([{ status: "AWAITING_VERIFICATION", utr: expect.stringMatching(/^\d{12}$/) }]);
+      await expect(call(adminOps, ctx("help", "support"), "reviewFlightUpi", { id: first, decision: "approve" })).rejects.toMatchObject({ code: "permission-denied" });
+      // The fare shown to the customer ran out long ago, but the seat was kept for them.
+      await db().collection("flightBookings").doc(first).update({ "offer.expiresAt": Date.now() - 86_400_000, expiresAt: Date.now() - 86_400_000 });
+      expect(await call(adminOps, boss, "reviewFlightUpi", { id: first, decision: "approve" })).toEqual({ status: "CONFIRMED" });
+      expect((await call(customerOps, ctx("asha"), "getFlightBooking", { id: first })).booking).toMatchObject({ status: "CONFIRMED", ticketed: true, airlinePnr: expect.stringMatching(/^[A-Z0-9]{6}$/) });
+      expect(await seat()).toMatchObject({ held: 0, sold: 1 });
+      await save({ cabins: [{ ...flight().cabins[0], seats: 2 }] }, false);
+      const second = await send(2);
+      await db().collection("flightBookings").doc(second).update({ "offer.expiresAt": Date.now() - 1 });
+      expect(await call(adminOps, boss, "reviewFlightUpi", { id: second, decision: "reject" })).toEqual({ status: "EXPIRED" });
+      expect(await seat()).toMatchObject({ held: 0, sold: 1 });
+    });
   });
   it("with a change are one ticket: all its flights are held, sold, refunded and given back together", async () => {
     const seats = (n: number, farePaise: number, more: object[] = []) => [{ ...flight().cabins[0], seats: n, farePaise, taxPaise: 0 }, ...more];
