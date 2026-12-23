@@ -7,7 +7,7 @@ import { fail } from "../../lib/errors";
 import { addDays, todayIST } from "../../shared";
 import type { Airport } from "../../shared/flights";
 import type { DepartureStep, DepartureUpdate, SuryaDepartureRow, SuryaFlight } from "../../shared/suryaFlights";
-import { suryaDraft } from "../../shared/suryaDraft";
+import { suryaDraft, type DraftRegion } from "../../shared/suryaDraft";
 import { airport, ensureReference } from "../reference/service";
 import { localToEpoch } from "../time";
 
@@ -107,13 +107,22 @@ export async function saveSuryaFlight(ctx: CallContext, i: { flight: SuryaFlight
   return { flight: f, minutes: Math.round(minutes) };
 }
 
-/** Adds the suggested timetable, closed for booking. Flights staff already have are left as they are. */
-export async function loadSuryaDraft(ctx: CallContext, i: { firstDate: string; lastDate: string }) {
+/** Adds one region of the suggested timetable, closed for booking. Flights staff already have are left as they are. */
+export async function loadSuryaDraft(ctx: CallContext, i: { region: DraftRegion; firstDate: string; lastDate: string }) {
   if (i.firstDate < todayIST(ctx.now)) fail("invalid-argument", "The first date has passed.", { fields: { firstDate: "The first date has passed" } });
   const have = new Set((await suryaFlights(true)).map((f) => f.number));
-  const wanted = suryaDraft(i.firstDate, i.lastDate).filter((f) => !have.has(f.number));
-  for (const flight of wanted) await saveSuryaFlight(ctx, { flight, isNew: true });
-  return { added: wanted.length, kept: have.size };
+  const wanted = suryaDraft(i.firstDate, i.lastDate, i.region).filter((f) => !have.has(f.number));
+  for (let n = 0; n < wanted.length; n += 10) await Promise.all(wanted.slice(n, n + 10).map((flight) => saveSuryaFlight(ctx, { flight, isNew: true })));
+  return { added: wanted.length };
+}
+/** Opens or closes many flights for booking at once. Nothing else about them changes; tickets already sold stay valid. */
+export async function openSuryaFlights(ctx: CallContext, i: { numbers: string[]; open: boolean }) {
+  const wanted = new Set(i.numbers);
+  const list = (await suryaFlights(true)).filter((f) => wanted.has(f.number) && f.onSale !== i.open).map((f) => f.number);
+  for (let n = 0; n < list.length; n += 20) await Promise.all(list.slice(n, n + 20).map((x) => flightsCol().doc(x).update({ onSale: i.open, updatedAt: FieldValue.serverTimestamp() })));
+  forgetSuryaFlights();
+  if (list.length) await writeAuditAsync(ctx, { action: i.open ? "surya.flights.open" : "surya.flights.close", entityType: "suryaFlight", entityId: `${list.length} flights`, before: null, after: { numbers: list } });
+  return { changed: list.length };
 }
 
 export const blankUpdate = (f: SuryaFlight, date: string): DepartureUpdate => ({ number: f.number, date, step: "SCHEDULED", delayMin: 0, fromTerminal: f.fromTerminal, fromGate: "", toTerminal: f.toTerminal, toGate: "", belt: "", registration: "" });

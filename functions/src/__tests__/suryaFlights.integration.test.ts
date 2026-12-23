@@ -65,17 +65,36 @@ describe("the timetable", () => {
   });
   it("loads the draft for staff to check: never on sale, unseen by customers, and nothing of theirs replaced", async () => {
     await save({ number: "301", arriveTime: "13:00", onSale: true });
-    const dates = { firstDate: todayIST(), lastDate: addDays(DAY, 30) };
+    const dates = { region: "India", firstDate: todayIST(), lastDate: addDays(DAY, 30) };
     await expect(call(adminOps, ctx("help", "support"), "loadSuryaDraft", dates)).rejects.toMatchObject({ code: "permission-denied" });
     await expect(call(adminOps, boss, "loadSuryaDraft", { ...dates, firstDate: addDays(todayIST(), -1) })).rejects.toThrow("has passed");
-    expect(await call(adminOps, boss, "loadSuryaDraft", dates)).toEqual({ added: 19, kept: 1 });
-    expect(await call(adminOps, boss, "loadSuryaDraft", dates)).toEqual({ added: 0, kept: 20 });
+    expect(await call(adminOps, boss, "loadSuryaDraft", dates)).toEqual({ added: 19 });
+    expect(await call(adminOps, boss, "loadSuryaDraft", dates)).toEqual({ added: 0 });
     const { flights } = await call(adminOps, boss, "listSuryaFlights");
     expect(flights.filter((f: any) => f.onSale).map((f: any) => [f.number, f.arriveTime])).toEqual([["301", "13:00"]]);
     expect(await search({ slices: [{ from: "BLR", to: "IXE", date: DAY }] })).toEqual([]);
     expect((await call(publicOps, ctx(null), "trackFlight", { flight: "SURYA 101" })).flights).toEqual([]);
     await expect(call(publicOps, ctx(null), "trackFlightDetail", { id: `surya-101-${todayIST()}` })).rejects.toThrow("not found");
   });
+  it("loads the flights abroad by region, and opens and closes many at once", async () => {
+    const dates = { firstDate: todayIST(), lastDate: addDays(todayIST(), 60) };
+    const regions = ["Asia", "Europe", "Africa", "Americas", "Oceania"];
+    let added = 0;
+    for (const region of regions) added += (await call(adminOps, boss, "loadSuryaDraft", { ...dates, region })).added;
+    expect(added).toBe(356);
+    const date = addDays(todayIST(), 20);
+    const find = () => search({ slices: [{ from: "BLR", to: "LHR", date }] });
+    await expect(find()).rejects.toThrow("not configured");
+    await expect(call(adminOps, ctx("help", "support"), "openSuryaFlights", { numbers: ["2061"], open: true })).rejects.toMatchObject({ code: "permission-denied" });
+    const numbers = (await call(adminOps, boss, "listSuryaFlights")).flights.map((f: any) => f.number);
+    expect(await call(adminOps, boss, "openSuryaFlights", { numbers, open: true })).toEqual({ changed: 356 });
+    expect(await find()).toMatchObject([{ documentsRequired: true, freeCancelHours: 48, slices: [{ segments: [{ flightNumber: "SURYA 2061" }] }] }]);
+    // Peru is reached through Madrid, on one booking.
+    const trip = (await Promise.all([1, 2, 3, 4, 5, 6, 7].map((n) => search({ slices: [{ from: "BLR", to: "MAD", date: addDays(date, n - 1) }, { from: "MAD", to: "LIM", date: addDays(date, n) }] })))).flat();
+    expect(trip.length).toBeGreaterThan(0);
+    expect(await call(adminOps, boss, "openSuryaFlights", { numbers: ["2061", "2062"], open: false })).toEqual({ changed: 2 });
+    expect(await find()).toEqual([]);
+  }, 60_000);
   it("keeps the times of a flight that has passengers", async () => {
     await save();
     await pay(await book((await search())[0]));

@@ -45,7 +45,7 @@ describe("the draft timetable", () => {
     }
   });
   it("is valid, has a way back for every flight, and arrives closed for booking", () => {
-    const all = suryaDraft("2027-01-15", "2027-03-27");
+    const all = suryaDraft("2027-01-15", "2027-03-27", "India");
     expect(all).toHaveLength(20);
     expect(new Set(all.map((f) => f.number)).size).toBe(20);
     for (const f of all) {

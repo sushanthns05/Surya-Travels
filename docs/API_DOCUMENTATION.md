@@ -126,7 +126,8 @@ Same `{op, data}` calls as above. Amounts are integer paise; `offerId` and `id` 
 | | `resolveFlightBooking` | OPS | `{id, action: "sync" \| "refund" \| "settle", amountPaise?, note?}` | asks the airline again, refunds, or settles an airline's own cancellation. There is no action that marks a booking confirmed |
 | | `listSuryaFlights`, `listSuryaDepartures` | ALL_ADMINS | — · `{date}` | Surya Airlines timetable; a day's departures with seats sold and held |
 | | `saveSuryaFlight` | OPS | `{flight, isNew}` | adds or changes a Surya flight; audited |
-| | `loadSuryaDraft` | OPS | `{firstDate, lastDate}` | adds the suggested timetable, closed for booking; flights already there are left alone |
+| | `loadSuryaDraft` | OPS | `{region, firstDate, lastDate}` | adds one region of the suggested timetable, closed for booking; flights already there are left alone |
+| | `openSuryaFlights` | OPS | `{numbers, open}` | opens or closes many flights for booking at once |
 | | `updateSuryaDeparture`, `reportSuryaPosition` | OPS | step, delay, gates · `{number, date, lat, lon, altitudeFt, speedKt, heading}` | a position is refused if the aircraft could not have flown there since the last one |
 | | `cancelSuryaDeparture` | OPS | `{number, date, reason, confirm: "CANCEL"}` | cancels the departure and refunds its bookings in full |
 | | `updateFlightSettings`, `importFlightReference` | SUPER | settings · `{confirm: "IMPORT"}` | audited |

@@ -62,7 +62,7 @@ export const SURYA_OPENS = "2026-12-25";
 export const FREE_CANCEL_HOURS = 48;
 export const hasFreeCancel = (bookedAt: number, departDate: string, abroad: boolean) => daysBetween(todayIST(bookedAt), departDate) >= (abroad ? 15 : 7);
 
-export const draftDatesSchema = z.object({ firstDate: date, lastDate: date }).refine((d) => d.lastDate >= d.firstDate, { path: ["lastDate"], message: "The last date is before the first date" });
+export const draftDatesSchema = z.object({ region: z.enum(["India", "Asia", "Europe", "Africa", "Americas", "Oceania"]), firstDate: date, lastDate: date }).refine((d) => d.lastDate >= d.firstDate, { path: ["lastDate"], message: "The last date is before the first date" });
 
 export const DEPARTURE_STEPS = ["SCHEDULED", "BOARDING", "LEFT_GATE", "TOOK_OFF", "LANDED", "ARRIVED"] as const;
 export type DepartureStep = (typeof DEPARTURE_STEPS)[number];

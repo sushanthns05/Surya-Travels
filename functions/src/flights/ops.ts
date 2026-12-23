@@ -11,7 +11,7 @@ import { countryList, ensureReference, airport, importReference, listAirlines, l
 import { getFlightOffer, searchFlights } from "./search";
 import { flightConfig, flightSettingsSchema, updateFlightSettings } from "./settings";
 import * as surya from "./surya/desk";
-import { loadSuryaDraft, saveSuryaFlight, suryaDay, suryaFlights } from "./surya/timetable";
+import { loadSuryaDraft, openSuryaFlights, saveSuryaFlight, suryaDay, suryaFlights } from "./surya/timetable";
 import * as tracking from "./tracking/service";
 import { deleteTraveller, listTravellers, saveTraveller, travellerSchema } from "./travellers";
 import { usageReport } from "./usage";
@@ -76,7 +76,8 @@ export const flightAdminOps: OpMap = {
   getAviationUsage: op({ schema: none, access: ALL, handler: () => usageReport() }),
   listSuryaFlights: op({ schema: none, access: ALL, handler: async () => ({ flights: await suryaFlights(true) }) }),
   saveSuryaFlight: op({ schema: z.object({ flight: suryaFlightSchema, isNew: z.boolean() }), access: OPS, handler: saveSuryaFlight }),
-  loadSuryaDraft: op({ schema: draftDatesSchema, access: OPS, rate: per(5, 600), handler: loadSuryaDraft }),
+  loadSuryaDraft: op({ schema: draftDatesSchema, access: OPS, rate: per(20, 600), handler: loadSuryaDraft }),
+  openSuryaFlights: op({ schema: z.object({ numbers: z.array(suryaNumber).min(1).max(1000), open: z.boolean() }), access: OPS, rate: per(20), handler: openSuryaFlights }),
   listSuryaDepartures: op({ schema: z.object({ date: day }), access: ALL, handler: (ctx, i) => suryaDay(i.date, ctx.now) }),
   updateSuryaDeparture: op({ schema: departureUpdateSchema, access: OPS, handler: surya.updateDeparture }),
   cancelSuryaDeparture: op({ schema: z.object({ number: suryaNumber, date: day, reason: z.string().trim().min(3).max(200), confirm: z.literal("CANCEL") }), access: OPS, handler: surya.cancelDeparture }),

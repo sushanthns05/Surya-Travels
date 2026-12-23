@@ -1,4 +1,6 @@
-# Surya Airlines: draft timetable for review
+# Surya Airlines: draft timetable for India
+
+Flights abroad are in [SURYA_FLIGHTS_WORLD_DRAFT.md](SURYA_FLIGHTS_WORLD_DRAFT.md).
 
 Drafted on 23 December 2026. **These times, seats and fares are suggestions for you to check.** Nothing here can
 be booked until you load it in Admin and open it for booking. Surya Airlines flies from 25 December 2026.
@@ -69,8 +71,9 @@ before departure. The fares are not based on your costs or on other airlines' pr
 ## Load it
 
 1. Admin → Aviation → Surya Airlines → Timetable, seats and fares → "Load the draft timetable".
-2. The first date is already 25 December 2026. Choose the last date. All 20 flights arrive as "Closed".
-3. Press "Change" to correct a flight. Then press "Open for booking" on it, or "Open all for booking" for the whole list.
+2. The first date is already 25 December 2026. Choose the last date. Choose the region: India has these 20 flights. They arrive as "Closed".
+3. Press "Change" to correct a flight. Then press "Open for booking" on it. The "Open … for booking"
+   button opens every flight in the list at once; use the search box to choose a city, country or region first.
 
 Customers can book an open flight straight away, once `FLIGHT_DATA_KEY` is set in Render and "Customers can book and pay
 for flights" is ticked in Admin → Aviation → Settings.

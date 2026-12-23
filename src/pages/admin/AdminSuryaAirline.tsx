@@ -11,7 +11,7 @@ import { errorMessage } from "@/services/api";
 import { aviation } from "@/services/flights";
 import { addDays, formatINR, todayIST } from "@shared";
 import { CABIN_LABELS, CABINS, type Cabin } from "@shared/flights";
-import { suryaDraft } from "@shared/suryaDraft";
+import { DRAFT_HELD, DRAFT_LAST_DATE, DRAFT_REGIONS, regionOf, suryaDraft, suryaPlace, type DraftRegion } from "@shared/suryaDraft";
 import { SURYA_OPENS, DEPARTURE_STEPS, STEP_LABELS, suryaFlightSchema, WEEKDAYS, type DepartureStep, type DepartureUpdate, type SuryaDepartureRow, type SuryaFlight } from "@shared/suryaFlights";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection, TableWrap } from "./adminCommon";
@@ -49,17 +49,21 @@ function Timetable({ canEdit }: { canEdit: boolean }) {
   const [draft, setDraft] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const missing = r.data ? suryaDraft("", "").filter((d) => !r.data!.flights.some((f) => f.number === d.number)) : [];
-  const closed = r.data?.flights.filter((f) => !f.onSale) ?? [];
-  const openAll = async () => {
-    if (!window.confirm(`Open all ${closed.length} closed flights for booking, with the times and prices in this list?`)) return;
+  const [find, setFind] = useState("");
+  const [limit, setLimit] = useState(50);
+  const words = find.trim().toLowerCase();
+  const list = (r.data?.flights ?? []).filter((f) => !words || `${f.number} ${f.from} ${f.to} ${suryaPlace(f.from)} ${suryaPlace(f.to)} ${regionOf(f.number)} ${f.onSale ? "open" : "closed"}`.toLowerCase().includes(words));
+  /** Opens or closes every flight the search box leaves in the list. */
+  const setAll = async (open: boolean) => {
+    const numbers = list.filter((f) => f.onSale !== open).map((f) => f.number);
+    if (!window.confirm(open ? `Open ${numbers.length} flights for booking, with the times and prices in this list?` : `Close ${numbers.length} flights for booking? Tickets already sold stay valid.`)) return;
     setBusy("all");
     setSaved(null);
     setFailed(null);
-    let done = 0;
     try {
-      for (const f of closed) { await aviation("saveSuryaFlight", { flight: { ...f, onSale: true }, isNew: false }); done += 1; }
-      setSaved(`${done} flights are now open for booking.`);
-    } catch (e) { setFailed(`${done} of ${closed.length} flights were opened. ${errorMessage(e)}`); } finally { await r.refresh(); setBusy(null); }
+      const a = await aviation<{ changed: number }>("openSuryaFlights", { numbers, open });
+      setSaved(`${a.changed} flights are now ${open ? "open" : "closed"} for booking.`);
+    } catch (e) { setFailed(errorMessage(e)); } finally { await r.refresh(); setBusy(null); }
   };
   const sell = async (f: SuryaFlight) => {
     if (!f.onSale && !window.confirm(`Open for booking: SURYA ${f.number}, ${f.from} to ${f.to}, ${f.departTime} to ${f.arriveTime}, from ${f.firstDate} to ${f.lastDate}, for ${f.cabins.map((c) => formatINR(c.farePaise + c.taxPaise)).join(" / ")}?`)) return;
@@ -73,13 +77,16 @@ function Timetable({ canEdit }: { canEdit: boolean }) {
     } catch (e) { setFailed(errorMessage(e)); } finally { setBusy(null); }
   };
   return (
-    <AdminSection title="Surya Airlines timetable" actions={canEdit && <div className="flex flex-wrap gap-2">{missing.length > 0 && <Button size="sm" variant="outline" onClick={() => { setSaved(null); setDraft(true); }}>Load the draft timetable</Button>}{closed.length > 1 && <Button size="sm" variant="outline" loading={busy === "all"} disabled={!!busy} onClick={() => void openAll()}>Open all for booking</Button>}<Button size="sm" icon={<Plus className="size-4" />} onClick={() => { setSaved(null); setForm({ value: blank(), isNew: true }); }}>Add a flight</Button></div>}>
-      <div className="space-y-3 p-4 text-sm"><p className="text-muted">Only flights entered here are shown as Surya Airlines. Customers see a flight once it is open for booking.</p>{saved && <Alert kind="success">{saved}</Alert>}{(failed ?? r.error) && <Alert kind="error">{failed ?? r.error}</Alert>}</div>
+    <AdminSection title="Surya Airlines timetable" actions={canEdit && <div className="flex flex-wrap gap-2">{missing.length > 0 && <Button size="sm" variant="outline" onClick={() => { setSaved(null); setDraft(true); }}>Load the draft timetable</Button>}<Button size="sm" icon={<Plus className="size-4" />} onClick={() => { setSaved(null); setForm({ value: blank(), isNew: true }); }}>Add a flight</Button></div>}>
+      <div className="space-y-3 p-4 text-sm"><p className="text-muted">Only flights entered here are shown as Surya Airlines. Customers see a flight once it is open for booking.</p>{saved && <Alert kind="success">{saved}</Alert>}{(failed ?? r.error) && <Alert kind="error">{failed ?? r.error}</Alert>}
+        {!!r.data?.flights.length && <div className="flex flex-wrap items-end gap-2"><div className="w-full sm:w-72"><TextInput label="Find flights" hint="City, country, region, number, open or closed" value={find} onChange={(e) => { setFind(e.target.value); setLimit(50); }} /></div>{canEdit && [true, false].map((open) => { const n = list.filter((f) => f.onSale !== open).length; return n > 0 && <Button key={String(open)} size="sm" variant="outline" disabled={!!busy} loading={busy === "all"} onClick={() => void setAll(open)}>{open ? `Open ${n} for booking` : `Close ${n}`}</Button>; })}</div>}
+      </div>
       {!r.data ? !r.error && <Spinner /> : !r.data.flights.length ? <p className="p-6 text-center text-sm text-muted">No flights yet.</p> : (
-        <TableWrap><table className="table-base min-w-[52rem]"><thead><tr>{["Flight", "Route", "Times", "Days", "Dates", "Seats and fare with tax", ""].map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{r.data.flights.map((f) => (
-          <tr key={f.number}><td><b>SURYA {f.number}</b><span className="mt-1 block"><Badge tone={f.onSale ? "green" : "neutral"}>{f.onSale ? "Open for booking" : "Closed"}</Badge></span></td><td>{f.from} to {f.to}</td><td className="tabular-nums">{f.departTime} to {f.arriveTime}{f.arriveDay !== 0 && ` (${f.arriveDay > 0 ? "+" : ""}${f.arriveDay} day)`}</td><td>{f.days.length === 7 ? "Daily" : f.days.map((d) => WEEKDAYS[d]).join(", ")}</td><td className="tabular-nums">{f.firstDate} to {f.lastDate}</td><td>{f.cabins.map((c) => <span key={c.cabin} className="block">{CABIN_LABELS[c.cabin]}: {c.seats} seats, {formatINR(c.farePaise + c.taxPaise)}</span>)}</td><td>{canEdit && <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => { setSaved(null); setForm({ value: toForm(f), isNew: false }); }}>Change</Button><Button size="sm" variant="outline" loading={busy === f.number} disabled={!!busy} onClick={() => void sell(f)}>{f.onSale ? "Close booking" : "Open for booking"}</Button></div>}</td></tr>
+        <TableWrap><table className="table-base min-w-[52rem]"><thead><tr>{["Flight", "Route", "Times", "Days", "Dates", "Seats and fare with tax", ""].map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{list.slice(0, limit).map((f) => (
+          <tr key={f.number}><td><b>SURYA {f.number}</b><span className="mt-1 block"><Badge tone={f.onSale ? "green" : "neutral"}>{f.onSale ? "Open for booking" : "Closed"}</Badge></span></td><td>{f.from} to {f.to}<span className="block text-xs text-muted">{suryaPlace(f.from)} to {suryaPlace(f.to)}</span></td><td className="tabular-nums">{f.departTime} to {f.arriveTime}{f.arriveDay !== 0 && ` (${f.arriveDay > 0 ? "+" : ""}${f.arriveDay} day)`}</td><td>{f.days.length === 7 ? "Daily" : f.days.map((d) => WEEKDAYS[d]).join(", ")}</td><td className="tabular-nums">{f.firstDate} to {f.lastDate}</td><td>{f.cabins.map((c) => <span key={c.cabin} className="block">{CABIN_LABELS[c.cabin]}: {c.seats} seats, {formatINR(c.farePaise + c.taxPaise)}</span>)}</td><td>{canEdit && <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => { setSaved(null); setForm({ value: toForm(f), isNew: false }); }}>Change</Button><Button size="sm" variant="outline" loading={busy === f.number} disabled={!!busy} onClick={() => void sell(f)}>{f.onSale ? "Close booking" : "Open for booking"}</Button></div>}</td></tr>
         ))}</tbody></table></TableWrap>
       )}
+      {list.length > limit && <div className="p-4 text-center text-sm"><p className="mb-2 text-muted">{limit} of {list.length} flights</p><Button size="sm" variant="outline" onClick={() => setLimit(limit + 100)}>Show more</Button></div>}
       <Modal open={!!form} onClose={() => setForm(null)} title={form?.isNew ? "Add a Surya Airlines flight" : `Change SURYA ${form?.value.number ?? ""}`} size="xl">{form && <FlightForm start={form.value} isNew={form.isNew} onSaved={(text) => { setForm(null); setSaved(text); void r.refresh(); }} />}</Modal>
       <Modal open={draft} onClose={() => setDraft(false)} title="Load the draft timetable" size="xl">{draft && <DraftForm flights={missing} onLoaded={(text) => { setDraft(false); setSaved(text); void r.refresh(); }} />}</Modal>
     </AdminSection>
@@ -87,24 +94,33 @@ function Timetable({ canEdit }: { canEdit: boolean }) {
 }
 
 function DraftForm({ flights, onLoaded }: { flights: SuryaFlight[]; onLoaded: (text: string) => void }) {
-  const [dates, setDates] = useState({ firstDate: todayIST() > SURYA_OPENS ? todayIST() : SURYA_OPENS, lastDate: "" });
+  const [dates, setDates] = useState({ firstDate: todayIST() > SURYA_OPENS ? todayIST() : SURYA_OPENS, lastDate: todayIST() < DRAFT_LAST_DATE ? DRAFT_LAST_DATE : "" });
+  const [region, setRegion] = useState<DraftRegion | "all">("all");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [gone, setGone] = useState<string[]>([]);
+  const left = flights.filter((f) => !gone.includes(f.number));
+  const count = (x: DraftRegion) => left.filter((f) => regionOf(f.number) === x).length;
+  const list = left.filter((f) => region === "all" || regionOf(f.number) === region);
   const load = async () => {
-    setBusy(true);
     setError(null);
+    let added = 0;
     try {
-      const a = await aviation<{ added: number }>("loadSuryaDraft", dates);
-      onLoaded(`Added ${a.added} flights. They are closed: check them and add the airport charges, then open them for booking.`);
-    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+      for (const x of DRAFT_REGIONS.filter((x) => (region === "all" || region === x) && count(x))) {
+        setBusy(x);
+        added += (await aviation<{ added: number }>("loadSuryaDraft", { ...dates, region: x })).added;
+        setGone((g) => [...g, ...flights.filter((f) => regionOf(f.number) === x).map((f) => f.number)]);
+      }
+      onLoaded(`Added ${added} flights. They are closed: check them and add the airport charges, then open them for booking.`);
+    } catch (e) { setError(`${added} flights were added. ${errorMessage(e)}`); } finally { setBusy(null); }
   };
   return (
     <div className="space-y-4 text-sm">
-      <Alert kind="info">These times, seats and fares are suggestions. The flights are added as "Closed", and customers do not see them until you open them for booking. The tax shown is 5% GST only: add each airport's charges first.</Alert>
-      <TableWrap><table className="table-base min-w-[36rem]"><thead><tr>{["Flight", "Route", "Times", "Seats", "Fare and GST"].map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{flights.map((f) => <tr key={f.number}><td><b>SURYA {f.number}</b></td><td>{f.from} to {f.to}</td><td className="tabular-nums">{f.departTime} to {f.arriveTime}</td><td>{f.cabins[0]!.seats}</td><td>{formatINR(f.cabins[0]!.farePaise)} + {formatINR(f.cabins[0]!.taxPaise)}</td></tr>)}</tbody></table></TableWrap>
-      <div className="grid gap-3 sm:grid-cols-2"><TextInput label="First date" type="date" min={todayIST()} value={dates.firstDate} onChange={(e) => setDates({ ...dates, firstDate: e.target.value })} /><TextInput label="Last date" type="date" min={dates.firstDate || todayIST()} value={dates.lastDate} onChange={(e) => setDates({ ...dates, lastDate: e.target.value })} /></div>
+      <Alert kind="info">These times, seats and fares are suggestions. The flights are added as "Closed", and customers do not see them until you open them for booking. Only India's GST is included: add each airport's charges and other countries' taxes first.{flights.some((f) => regionOf(f.number) !== "India") && ` Not included because of flight bans or safety warnings: ${Object.values(DRAFT_HELD).join(", ")}.`}</Alert>
+      <div className="grid gap-3 sm:grid-cols-3"><SelectInput label="Region" value={region} onChange={(e) => setRegion(e.target.value as DraftRegion | "all")} options={[{ value: "all", label: `All regions (${left.length})` }, ...DRAFT_REGIONS.filter(count).map((x) => ({ value: x, label: `${x} (${count(x)})` }))]} /><TextInput label="First date" type="date" min={todayIST()} value={dates.firstDate} onChange={(e) => setDates({ ...dates, firstDate: e.target.value })} /><TextInput label="Last date" type="date" min={dates.firstDate || todayIST()} value={dates.lastDate} onChange={(e) => setDates({ ...dates, lastDate: e.target.value })} /></div>
+      <div className="max-h-80 overflow-y-auto"><TableWrap><table className="table-base min-w-[36rem]"><thead><tr>{["Flight", "Route", "Times", "Economy seats", "Fare and GST"].map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{list.map((f) => <tr key={f.number}><td><b>SURYA {f.number}</b></td><td>{f.from} to {f.to}<span className="block text-xs text-muted">{suryaPlace(f.from)} to {suryaPlace(f.to)}</span></td><td className="tabular-nums">{f.departTime} to {f.arriveTime}{f.arriveDay !== 0 && ` (+${f.arriveDay} day)`}</td><td>{f.cabins[0]!.seats}</td><td>{formatINR(f.cabins[0]!.farePaise)} + {formatINR(f.cabins[0]!.taxPaise)}</td></tr>)}</tbody></table></TableWrap></div>
       {error && <Alert kind="error">{error}</Alert>}
-      <Button loading={busy} disabled={!dates.firstDate || !dates.lastDate} onClick={() => void load()}>Add {flights.length} flights, closed for booking</Button>
+      <Button loading={!!busy} disabled={!dates.firstDate || !dates.lastDate || !list.length} onClick={() => void load()}>{busy ? `Adding ${busy}` : `Add ${list.length} flights, closed for booking`}</Button>
     </div>
   );
 }
