@@ -9,7 +9,7 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { errorMessage } from "@/services/api";
 import { getOffer, knownAirport, loadAirports, paramsToSearch, recentSearches, rememberSearch, searchFlights, searchToParams, type SearchAnswer } from "@/services/flights";
 import { addDays, formatINR, todayIST } from "@shared";
-import { DAY_PARTS, FLIGHT_SORTS, filterOffers, flightSearchSchema, maxStops, NO_FLIGHT_FILTERS, offerAmount, sortOffers, type DayPart, type FlightFilters, type FlightOffer, type FlightSearch, type FlightSort } from "@shared/flights";
+import { DAY_PARTS, FLIGHT_SORTS, filterOffers, flightSearchSchema, maxStops, NO_FLIGHT_FILTERS, offerAmount, sortOffers, type DayPart, type FlightFilters, type FlightOffer, type FlightSearch, type FlightSort, type OtherDates } from "@shared/flights";
 import { mark, say, sayDuration, tr, useLang } from "@/i18n";
 
 /** Places to start from, not flights open for booking: choosing one only fills in the search. */
@@ -72,6 +72,37 @@ export function FlightsHomePage() {
   );
 }
 
+/** The same search with one journey on another date. Later journeys move along only if they would now come first. */
+function onDate(q: FlightSearch, slice: number, date: string): FlightSearch {
+  const days = Math.round((Date.parse(date) - Date.parse(q.slices[slice]!.date)) / 86_400_000);
+  const clash = q.slices.some((s, i) => i > slice && s.date < date);
+  return { ...q, slices: q.slices.map((s, i) => (i === slice ? { ...s, date } : i > slice && clash ? { ...s, date: addDays(s.date, days) } : s)) };
+}
+function NearestDates({ query, other, onChoose, onChange }: { query: FlightSearch; other: OtherDates[]; onChoose: (q: FlightSearch) => void; onChange: () => void }) {
+  return (
+    <div className="space-y-4">
+      {other.map(({ slice, dates }) => {
+        const s = query.slices[slice]!;
+        return (
+          <section key={slice} className="card px-4 py-8 text-center sm:px-6">
+            <h2 className="text-base font-semibold">{tr("No flights with seats on {0}", localDay(s.date))}</h2>
+            <p className="mt-1 text-sm text-muted">{tr("{0} has seats on these dates:", `${knownAirport(s.from)?.city ?? s.from} → ${knownAirport(s.to)?.city ?? s.to}`)}</p>
+            <div className="mx-auto mt-5 grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-3">
+              {dates.map((d) => (
+                <button key={d.date} onClick={() => onChoose(onDate(query, slice, d.date))} className="rounded-lg border border-line px-3 py-3 hover:border-royal-600 hover:bg-royal-50">
+                  <span className="block font-semibold">{localDay(d.date)}</span>
+                  <span className="block text-xs text-muted">{tr("from {0}", formatINR(d.fromPaise))}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+      <div className="text-center"><Button variant="outline" onClick={onChange}>{tr("Change search")}</Button></div>
+    </div>
+  );
+}
+
 const SORT: Record<FlightSort, string> = { best: mark("Best"), cheapest: mark("Cheapest"), fastest: mark("Fastest"), departure: mark("Earliest departure"), arrival: mark("Earliest arrival") };
 const PART: Record<DayPart, string> = { early: mark("Before 6 am"), morning: mark("6 am to noon"), afternoon: mark("Noon to 6 pm"), evening: mark("After 6 pm") };
 
@@ -107,6 +138,9 @@ export function FlightResultsPage() {
     return () => { on = false; };
   }, [query, ready]);
   useEffect(() => run(), [run]);
+  // Opened from a link or after a refresh, the city names are not known yet.
+  const [, named] = useState(0);
+  useEffect(() => { if (query.success) void loadAirports(query.data.slices.flatMap((s) => [s.from, s.to])).then(() => named((n) => n + 1)).catch(() => undefined); }, [query]);
 
   const offers = useMemo(() => state.answer?.offers ?? [], [state.answer]);
   const shown = useMemo(() => sortOffers(filterOffers(offers, filters), sort), [offers, filters, sort]);
@@ -144,6 +178,8 @@ export function FlightResultsPage() {
         <div className="space-y-3" role="status" aria-label={tr("Asking the airlines")}><p className="text-sm text-muted">{tr("Asking the airlines. This can take up to 20 seconds.")}</p>{[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-36" />)}</div>
       ) : state.error ? (
         <EmptyState icon={<SearchX className="size-6" />} title={tr("We could not get fares")} action={<Button onClick={() => run()}>{tr("Try again")}</Button>}>{say(state.error)}</EmptyState>
+      ) : !offers.length && state.answer?.otherDates?.length ? (
+        <NearestDates query={q} other={state.answer.otherDates} onChoose={(n) => navigate(`/flights/search?${searchToParams(n)}`)} onChange={() => setEditing(true)} />
       ) : !offers.length ? (
         <EmptyState icon={<Plane className="size-6" />} title={tr("No flights found")} action={<Button variant="outline" onClick={() => setEditing(true)}>{tr("Change search")}</Button>}>{tr("The airlines we can sell have no seats for this search. Try other dates or a nearby airport.")}</EmptyState>
       ) : (

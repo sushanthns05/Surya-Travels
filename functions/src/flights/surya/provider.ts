@@ -7,7 +7,8 @@ import { FieldValue } from "firebase-admin/firestore";
 import { db } from "../../lib/firebase";
 import { randomCode } from "../../lib/ids";
 import { demoPaymentsEnabled } from "../../lib/settings";
-import { isInternational, type Cabin, type FlightOffer, type FlightSearch, type OfferPoint, type OfferSlice, type Price } from "../../shared/flights";
+import { addDays, todayIST } from "../../shared";
+import { isInternational, type Cabin, type FlightOffer, type FlightSearch, type OfferPoint, type OfferSlice, type OtherDates, type Price } from "../../shared/flights";
 import { FREE_CANCEL_HOURS, hasFreeCancel, SURYA_AIRLINE, suryaFlightName, type SuryaFlight } from "../../shared/suryaFlights";
 import { ProviderError, type Cancellation, type FlightBookingProvider, type OrderRequest, type ProviderOrder } from "../booking/provider";
 import { best, canChange, trips } from "./connect";
@@ -130,28 +131,52 @@ async function runsFor(id: string, now: number, fresh = false, paid = false): Pr
 }
 const key = (l: Leg) => keyOf(l.number, l.date);
 
+/** On the way to a long flight a cabin may be missing: that part is then flown in economy. */
+const cabinOf = (f: SuryaFlight, wanted: Cabin): Cabin | null => (f.cabins.some((c) => c.cabin === wanted) ? wanted : f.cabins.some((c) => c.cabin === "economy") ? "economy" : null);
+const parts = (trip: Run[], wanted: Cabin): Part[] => trip.map((run) => ({ run, cabin: cabinOf(run.f, wanted)! }));
+
+/** For each journey, the trips that can be booked now by everyone in the party. */
+async function openTrips(q: FlightSearch, slices: FlightSearch["slices"], now: number): Promise<Run[][][]> {
+  const need = q.adults + q.childAges.length;
+  const flights = (await suryaFlights()).filter((f) => f.onSale && cabinOf(f, q.cabin));
+  const found = slices.map((s) => trips(flights, s.from, s.to, s.date, Math.min(2, q.maxStops ?? 2)).filter((t) => t[0]!.departEpoch - CLOSE_MS > now + 5 * 60_000 && t.some((r) => cabinOf(r.f, q.cabin) === q.cabin)));
+  const runs = [...new Map(found.flat(2).map((r) => [keyOf(r.f.number, r.date), r])).values()];
+  const recs = await departures(runs);
+  const open = new Set(runs.filter((r) => { const d = recs.get(keyOf(r.f.number, r.date)); return !d?.cancelled && free(r, cabinOf(r.f, q.cabin)!, d, now) >= need; }).map((r) => keyOf(r.f.number, r.date)));
+  return found.map((l) => {
+    const can = l.filter((t) => t.every((r) => open.has(keyOf(r.f.number, r.date))));
+    const direct = can.filter((t) => t.length === 1);
+    return direct.length ? direct : best(can, 12);
+  });
+}
+
+const DAYS_BEFORE = 10, DAYS_AFTER = 45, DATES_SHOWN = 6;
+/** For each journey without a flight that day: the nearest dates that have one with seats, and the lowest fare for the party. */
+export async function otherDates(q: FlightSearch, now: number): Promise<OtherDates[]> {
+  const none = (await openTrips(q, q.slices, now)).flatMap((l, i) => (l.length ? [] : [i]));
+  return (await Promise.all(none.map(async (i) => {
+    const s = q.slices[i]!;
+    // A later journey cannot start before the one in front of it.
+    const first = [addDays(s.date, -DAYS_BEFORE), addDays(todayIST(now), -1), q.slices[i - 1]?.date ?? ""].sort().pop()!;
+    const days = Array.from({ length: DAYS_BEFORE + DAYS_AFTER + 1 }, (_, n) => addDays(s.date, n - DAYS_BEFORE)).filter((d) => d >= first && d !== s.date);
+    const far = (d: string) => Math.abs(Date.parse(d) - Date.parse(s.date));
+    const dates = (await openTrips(q, days.map((date) => ({ ...s, date })), now))
+      .flatMap((l, n) => (l.length ? [{ date: days[n]!, fromPaise: Math.min(...l.map((t) => Math.round(Number(build([parts(t, q.cabin)], q, now).total.amount) * 100))) }] : []))
+      .sort((a, b) => far(a.date) - far(b.date) || b.date.localeCompare(a.date)).slice(0, DATES_SHOWN).sort((a, b) => a.date.localeCompare(b.date));
+    return { slice: i, dates };
+  }))).filter((x) => x.dates.length);
+}
+
 export const suryaProvider = (): FlightBookingProvider => ({
   id: SURYA_ID,
   live: !demoPaymentsEnabled(),
   async search(q: FlightSearch) {
     const now = Date.now();
-    const need = q.adults + q.childAges.length;
-    // On the way to a long flight a cabin may be missing: that part is then flown in economy.
-    const cabinOf = (f: SuryaFlight): Cabin | null => (f.cabins.some((c) => c.cabin === q.cabin) ? q.cabin : f.cabins.some((c) => c.cabin === "economy") ? "economy" : null);
-    const flights = (await suryaFlights()).filter((f) => f.onSale && cabinOf(f));
-    const found = q.slices.map((s) => trips(flights, s.from, s.to, s.date, Math.min(2, q.maxStops ?? 2)).filter((t) => t.some((r) => cabinOf(r.f) === q.cabin)));
-    if (found.some((l) => !l.length)) return [];
-    const runs = [...new Map(found.flat(2).map((r) => [keyOf(r.f.number, r.date), r])).values()];
-    const recs = await departures(runs);
-    const open = new Set(runs.filter((r) => { const d = recs.get(keyOf(r.f.number, r.date)); return !d?.cancelled && free(r, cabinOf(r.f)!, d, now) >= need; }).map((r) => keyOf(r.f.number, r.date)));
-    const choices = found.map((l) => {
-      const can = l.filter((t) => t[0]!.departEpoch - CLOSE_MS > now + 5 * 60_000 && t.every((r) => open.has(keyOf(r.f.number, r.date))));
-      const direct = can.filter((t) => t.length === 1);
-      return direct.length ? direct : best(can, 12);
-    });
+    const choices = await openTrips(q, q.slices, now);
+    if (choices.some((l) => !l.length)) return [];
     let whole: Run[][][] = [[]];
     for (const l of choices) whole = whole.flatMap((t) => l.filter((x) => !t.length || x[0]!.departEpoch > t[t.length - 1]!.at(-1)!.arriveEpoch).map((x) => [...t, x])).slice(0, MAX_OFFERS);
-    return whole.filter((t) => t.flat().length <= MAX_LEGS).map((t) => build(t.map((l) => l.map((run) => ({ run, cabin: cabinOf(run.f)! }))), q, now));
+    return whole.filter((t) => t.flat().length <= MAX_LEGS).map((t) => build(t.map((l) => parts(l, q.cabin)), q, now));
   },
   async getOffer(id) {
     const now = Date.now();

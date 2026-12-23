@@ -213,6 +213,24 @@ describe("seats and tickets", () => {
     await call(customerOps, ctx("asha"), "cancelFlightBooking", { id, quoteId: q.quoteId });
     expect([await left("11"), await left("12")]).toMatchObject([{ held: 0, sold: 0 }, { held: 0, sold: 0 }]);
   });
+  it("that do not run on the day asked for are offered on the nearest dates with seats", async () => {
+    const one = (seats: number) => [{ ...flight().cabins[0], seats, farePaise: 2_000_000, taxPaise: 100_000 }];
+    const [d0, d2, d5, d9] = [20, 22, 25, 29].map((n) => addDays(todayIST(), n)) as [string, string, string, string];
+    const only = (number: string, date: string, more: object = {}) => save({ number, from: "BLR", to: "ICN", departTime: "10:00", arriveTime: "20:00", firstDate: date, lastDate: date, days: [0, 1, 2, 3, 4, 5, 6], cabins: one(2), ...more });
+    await only("21", d2); await only("22", d5); await only("23", d9, { cabins: one(1) });
+    await only("24", addDays(todayIST(), 21), { onSale: false });
+    await save({ number: "25", from: "ICN", to: "BLR", departTime: "08:00", arriveTime: "12:00", firstDate: d9, lastDate: d9, days: [0, 1, 2, 3, 4, 5, 6], cabins: one(9) });
+    const ask = (slices: object[], o: object = {}) => call(publicOps, ctx(null), "searchFlights", { slices, adults: 1, ...o });
+    const out = (date: string) => ({ from: "BLR", to: "ICN", date });
+    expect(await ask([out(d0)])).toMatchObject({ offers: [], otherDates: [{ slice: 0, dates: [d2, d5, d9].map((date) => ({ date, fromPaise: 2_100_000 })) }] });
+    // Two people: the date with one seat is left out, and the fare is for both. A date with a flight needs no other.
+    expect((await ask([out(d0)], { adults: 2 })).otherDates).toEqual([{ slice: 0, dates: [d2, d5].map((date) => ({ date, fromPaise: 4_200_000 })) }]);
+    expect(await ask([out(d2)])).toMatchObject({ offers: [{ provider: "surya" }], otherDates: [] });
+    // A return: only the journey without a flight, and never before the way out.
+    expect((await ask([out(d5), { from: "ICN", to: "BLR", date: addDays(d5, 1) }])).otherDates).toEqual([{ slice: 1, dates: [{ date: d9, fromPaise: 2_100_000 }] }]);
+    expect((await ask([{ from: "ICN", to: "BLR", date: d9 }, out(d9)])).otherDates).toEqual([]);
+    expect((await ask([{ from: "ICN", to: "SYD", date: d9 }])).otherDates).toEqual([]);
+  });
   it("can be booked today for a first day that is still to come", async () => {
     const first = addDays(todayIST(), 2);
     await save({ firstDate: first });

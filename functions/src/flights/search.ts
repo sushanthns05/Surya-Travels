@@ -8,7 +8,7 @@ import type { FlightOffer, FlightSearch } from "../shared/flights";
 import { duffel } from "./booking/duffel";
 import { ProviderError, type FlightBookingProvider } from "./booking/provider";
 import { airport, ensureReference } from "./reference/service";
-import { SURYA_ID, suryaProvider } from "./surya/provider";
+import { otherDates, SURYA_ID, suryaProvider } from "./surya/provider";
 import { hasSuryaFlights } from "./surya/timetable";
 import { flightSettings, rateFor, toPaise, type FlightSettings } from "./settings";
 
@@ -84,8 +84,8 @@ export async function searchFlights(ctx: CallContext, q: FlightSearch) {
     p ? outside(ctx, "search", 20).then(() => ask(p.search(q))).catch((e) => { if (!own) throw e; missing = true; return []; }) : [],
     flightSettings(),
   ]);
-  const offers = [...mine, ...others];
-  return { offers: offers.filter((o) => o.expiresAt > ctx.now).map((o) => inRupees(o, settings, ctx.now)).slice(0, 250), searchedAt: ctx.now, source: p?.id ?? SURYA_ID, testMode: !!p && !p.live, onlySurya: missing };
+  const offers = [...mine, ...others].filter((o) => o.expiresAt > ctx.now).map((o) => inRupees(o, settings, ctx.now)).slice(0, 250);
+  return { offers, otherDates: own && !offers.length ? await otherDates(q, ctx.now) : [], searchedAt: ctx.now, source: p?.id ?? SURYA_ID, testMode: !!p && !p.live, onlySurya: missing };
 }
 /** The offer as it is now, straight from the airline: always read again before checkout and before ordering. */
 export async function getFlightOffer(ctx: CallContext, id: string) {

@@ -81,6 +81,18 @@ describe("results", () => {
     await userEvent.click(screen.getByRole("button", { name: "Select" })); // now at the price that was shown
     expect(await screen.findByText("booking page")).toBeInTheDocument();
   });
+  it("offer the nearest dates when the day has no flight, and move a return only if it must", async () => {
+    const dates = [{ date: "2027-03-12", fromPaise: 2_834_900 }, { date: "2027-03-16", fromPaise: 2_834_900 }];
+    extra = (op, d) => (op !== "searchFlights" ? {} : { offers: d.slices[0].date === "2027-03-10" ? [] : [offer("sa_a", 1, "S")], otherDates: [{ slice: 0, dates }], searchedAt: 1, source: "surya", testMode: false, onlySurya: true });
+    const asked: any[] = []; const plain = extra; extra = (op, d) => { if (op === "searchFlights") asked.push(d.slices.map((s: any) => s.date)); return plain(op, d); };
+    show(<FlightResultsPage />, "/flights/search?f=BLR-ICN-2027-03-10_ICN-BLR-2027-03-14&a=1");
+    expect(await screen.findByText("No flights with seats on Wed, 10 Mar")).toBeInTheDocument();
+    expect(screen.queryByText("No flights found")).toBeNull();
+    expect(screen.getByRole("button", { name: /Fri, 12 Mar.*₹28,349/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Tue, 16 Mar/ }));
+    expect(await screen.findAllByRole("article")).toHaveLength(1);
+    expect(asked.at(-1)).toEqual(["2027-03-16", "2027-03-20"]);
+  });
   it("show an error, and nothing in its place", async () => {
     extra = (op) => { if (op === "searchFlights") throw new Error("The airline system did not answer. Please try again."); return {}; };
     show(<FlightResultsPage />, RESULTS);

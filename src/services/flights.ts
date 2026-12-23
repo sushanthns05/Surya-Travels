@@ -1,5 +1,5 @@
 import { adminApi, customerApi, paymentApi, publicApi } from "@/services/api";
-import type { AircraftPosition, AirlineRef, Airport, FlightBookingInput, FlightBookingView, FlightConfig, FlightOffer, FlightSearch, Freshness, TrackedFlight } from "@shared/flights";
+import type { AircraftPosition, AirlineRef, Airport, FlightBookingInput, FlightBookingView, FlightConfig, FlightOffer, FlightSearch, Freshness, OtherDates, TrackedFlight } from "@shared/flights";
 
 let config: { at: number; key: string; value: Promise<FlightConfig> } | null = null;
 /** What is set up. Asked again after a minute, and when somebody else signs in (staff also get the setup steps). */
@@ -23,7 +23,7 @@ export async function loadAirports(codes: string[]): Promise<Airport[]> {
   return codes.map((c) => airports.get(c)).filter((a): a is Airport => !!a);
 }
 
-export interface SearchAnswer { offers: FlightOffer[]; searchedAt: number; source: string; testMode: boolean; onlySurya: boolean }
+export interface SearchAnswer { offers: FlightOffer[]; searchedAt: number; source: string; testMode: boolean; onlySurya: boolean; otherDates?: OtherDates[] }
 export const searchFlights = (q: FlightSearch) => publicApi<SearchAnswer>("searchFlights", q);
 export const getOffer = (offerId: string) => publicApi<{ offer: FlightOffer; now: number }>("getFlightOffer", { offerId });
 

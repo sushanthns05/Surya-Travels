@@ -208,6 +208,8 @@ export const flightSearchSchema = z
     if (v.adults + v.childAges.length + v.infants > MAX_FLIGHT_PASSENGERS) ctx.addIssue({ code: "custom", path: ["adults"], message: "You can book up to 9 passengers together" });
   });
 export type FlightSearch = z.infer<typeof flightSearchSchema>;
+/** Dates near the one asked for that do have a flight, for one journey of a search. */
+export interface OtherDates { slice: number; dates: { date: string; fromPaise: number }[] }
 
 // ───────────── Passengers ─────────────
 const travelName = z.string().trim().min(1, "Enter the name as in the travel document").max(20, "Use at most 20 letters").regex(/^[A-Za-z][A-Za-z' -]*$/, "Use English letters only, as in the travel document");

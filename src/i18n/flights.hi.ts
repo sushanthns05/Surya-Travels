@@ -229,6 +229,8 @@ export const flights: Record<string, string> = {
   "We could not get fares": "हमें किराये नहीं मिल सके",
   "No flights found": "कोई उड़ान नहीं मिली",
   "The airlines we can sell have no seats for this search. Try other dates or a nearby airport.": "जिन एयरलाइनों के टिकट हम बेच सकते हैं, उनमें इस खोज के लिए सीट नहीं है। दूसरी तारीख़ या पास का हवाई अड्डा आज़माएँ।",
+  "No flights with seats on {0}": "{0} को सीट वाली कोई उड़ान नहीं है",
+  "{0} has seats on these dates:": "{0} के लिए इन तारीख़ों पर सीटें हैं:",
   "{0} of {1} flights": "{1} में से {0} उड़ानें",
   "No flights match your filters": "आपके फ़िल्टर से कोई उड़ान मेल नहीं खाती",
   "Show more flights": "और उड़ानें दिखाएँ",
