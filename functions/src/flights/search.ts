@@ -1,6 +1,7 @@
 /** Searches and single offers, with prices in rupees. Offers go only to the person who asked: each can be booked once. */
 import type { CallContext } from "../lib/context";
 import { fail } from "../lib/errors";
+import { enforceRateLimit } from "../lib/rateLimit";
 import { demoPaymentsEnabled } from "../lib/settings";
 import { addDays, todayIST } from "../shared";
 import type { FlightOffer, FlightSearch } from "../shared/flights";
@@ -29,6 +30,11 @@ function usableFor(ctx: Pick<CallContext, "role"> | null): FlightBookingProvider
   // Test-mode results are a practice airline, not real flights: never for customers of the live site.
   return !p || (!p.live && !demoPaymentsEnabled() && ctx && !ctx.role) ? null : p;
 }
+/**
+ * An outside airline connection counts or charges for every question, so one caller gets few of them in ten minutes.
+ * Surya's own flights cost nothing to look up and have only the ordinary limit of the operation.
+ */
+const outside = (ctx: CallContext, what: string, limit: number) => enforceRateLimit(`outside-${what}:${ctx.uid ?? `ip:${ctx.ip ?? "unknown"}`}`, limit, 600, ctx.now);
 /** Supplier errors in words a customer can act on. */
 export async function ask<T>(work: Promise<T>): Promise<T> {
   try {
@@ -75,7 +81,7 @@ export async function searchFlights(ctx: CallContext, q: FlightSearch) {
   let missing = !p;
   const [mine, others, settings] = await Promise.all([
     own ? suryaProvider().search(q) : [],
-    p ? ask(p.search(q)).catch((e) => { if (!own) throw e; missing = true; return []; }) : [],
+    p ? outside(ctx, "search", 20).then(() => ask(p.search(q))).catch((e) => { if (!own) throw e; missing = true; return []; }) : [],
     flightSettings(),
   ]);
   const offers = [...mine, ...others];
@@ -83,6 +89,7 @@ export async function searchFlights(ctx: CallContext, q: FlightSearch) {
 }
 /** The offer as it is now, straight from the airline: always read again before checkout and before ordering. */
 export async function getFlightOffer(ctx: CallContext, id: string) {
+  if (!ownOffer(id)) await outside(ctx, "offer", 60);
   const o = await ask(providerOfOffer(ctx, id).getOffer(id));
   if (o.expiresAt <= ctx.now) fail("failed-precondition", "This fare has expired. Please search again.");
   return { offer: inRupees(o, await flightSettings(), ctx.now), now: ctx.now };

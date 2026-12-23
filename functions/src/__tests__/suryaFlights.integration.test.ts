@@ -76,6 +76,23 @@ describe("the timetable", () => {
     expect((await call(publicOps, ctx(null), "trackFlight", { flight: "SURYA 101" })).flights).toEqual([]);
     await expect(call(publicOps, ctx(null), "trackFlightDetail", { id: `surya-101-${todayIST()}` })).rejects.toThrow("not found");
   });
+  it("can be searched often from one connection, while an outside airline is asked at most 20 times in ten minutes", async () => {
+    await save();
+    let asked = 0;
+    const paid = { id: "other", live: true, search: async () => { asked += 1; return []; } } as any;
+    const now = Date.now();
+    const from = (ip: string) => call(publicOps, { ...ctx(null, null, now), ip }, "searchFlights", { slices: [{ from: "BLR", to: "DEL", date: DAY }], adults: 1 });
+    process.env.DISABLE_RATE_LIMIT = "false";
+    try {
+      for (let i = 0; i < 30; i++) expect((await from("10.0.0.1")).offers).toHaveLength(1);
+      setFlightProvider(paid);
+      for (let i = 0; i < 25; i++) expect((await from("10.0.0.2")).offers).toHaveLength(1);
+      expect(asked).toBe(20);
+    } finally {
+      process.env.DISABLE_RATE_LIMIT = "true";
+      setFlightProvider(null);
+    }
+  }, 30_000);
   it("loads the flights abroad by region, and opens and closes many at once", async () => {
     const dates = { firstDate: todayIST(), lastDate: addDays(todayIST(), 60) };
     const regions = ["Asia", "Europe", "Africa", "Americas", "Oceania"];
