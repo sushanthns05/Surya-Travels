@@ -40,7 +40,7 @@ export function FlightsHomePage() {
         </div>
       </section>
       <div className="container-page space-y-8 py-8">
-        {c && !c.booking.ready && <NotConfigured config={c} feature="booking" title={tr("Flight search is not connected yet")}>{tr("The flight booking provider is not configured, so there are no fares to show. Airport information below works today.")}</NotConfigured>}
+        {c && !c.booking.ready && <NotConfigured config={c} feature="booking" title={tr("No flights are on sale yet")}>{tr("Surya Airlines has not put its flights on sale yet, and no other airline is connected. Airport information below works today.")}</NotConfigured>}
         {c?.booking.ready && c.booking.reason && <Alert kind="info">{c.booking.reason}</Alert>}
         {recent.length > 0 && (
           <section aria-labelledby="recent">
@@ -139,7 +139,7 @@ export function FlightResultsPage() {
         )}
       </div>
       {config.error ? <Alert kind="error">{config.error}</Alert> : config.data && !ready ? (
-        <NotConfigured config={config.data} feature="booking" title={tr("Flight search is not connected yet")}>{tr("The flight booking provider is not configured, so there are no fares to show. Airport information below works today.")}</NotConfigured>
+        <NotConfigured config={config.data} feature="booking" title={tr("No flights are on sale yet")}>{tr("Surya Airlines has not put its flights on sale yet, and no other airline is connected. Airport information below works today.")}</NotConfigured>
       ) : state.loading ? (
         <div className="space-y-3" role="status" aria-label={tr("Asking the airlines")}><p className="text-sm text-muted">{tr("Asking the airlines. This can take up to 20 seconds.")}</p>{[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-36" />)}</div>
       ) : state.error ? (

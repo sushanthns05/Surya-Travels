@@ -32,7 +32,7 @@ function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; emp
 
 export function AdminAviation() {
   const [params] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(params.has("booking") ? "bookings" : "overview");
+  const [tab, setTab] = useState<Tab>(params.has("booking") ? "bookings" : params.get("tab") === "surya" ? "surya" : "overview");
   const canEdit = useCanEdit();
   return (
     <div className="space-y-4">

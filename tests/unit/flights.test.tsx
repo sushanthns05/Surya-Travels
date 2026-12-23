@@ -52,7 +52,7 @@ describe("map lines", () => {
 describe("without providers", () => {
   it("search says so and shows no flights or prices", async () => {
     show(<FlightResultsPage />, RESULTS);
-    expect(await screen.findByText("Flight search is not connected yet")).toBeInTheDocument();
+    expect(await screen.findByText("No flights are on sale yet")).toBeInTheDocument();
     expect(server.asked).not.toContain("searchFlights");
     expect(document.body.textContent).not.toMatch(/₹/);
   });

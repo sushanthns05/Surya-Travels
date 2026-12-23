@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { NavLink } from "react-router";
+import { Link, NavLink } from "react-router";
 import { clsx } from "clsx";
 import { Plane, PlugZap } from "lucide-react";
-import { Badge, EmptyState } from "@/components/common/ui";
+import { Badge, Button, EmptyState } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsync } from "@/hooks/useAsync";
 import { getFlightConfig } from "@/services/flights";
@@ -39,7 +39,7 @@ export function NotConfigured({ config, feature, title, children }: { config: Fl
       <EmptyState icon={<PlugZap className="size-6" />} title={title}>{children}</EmptyState>
       {steps.length > 0 && (
         <section className="card p-5" aria-label="Setup steps">
-          <h3 className="font-semibold">Setup steps (shown to staff only)</h3>
+          <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Setup steps (shown to staff only)</h3><Link to="/admin/aviation?tab=surya"><Button size="sm">Add Surya flights</Button></Link></div>
           {steps.map((s) => (
             <div key={s.feature} className="mt-3 text-sm">
               <p className="font-medium">{s.feature}</p>

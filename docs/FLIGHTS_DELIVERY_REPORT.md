@@ -6,7 +6,7 @@ tracking or indoor map account exists yet, so no real flight has been searched, 
 
 **Surya Airlines, Surya's own flights, needs no airline account.** Staff enter the timetable, seats and fares in Admin →
 Aviation → Surya Airlines, and customers can then search, book and track them. No flight has been invented: until the
-first one is entered, customers see "Flight search is not connected yet". Airports, international travel guidance, menus
+first one is entered, customers see "No flights are on sale yet". Airports, international travel guidance, menus
 and admin screens work without keys.
 
 ## What must be decided or opened first

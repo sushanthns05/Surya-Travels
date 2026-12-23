@@ -81,14 +81,15 @@ export async function flightConfig(ctx: CallContext): Promise<FlightConfig> {
   const reason = !usable ? NOT_SET : !s.salesEnabled ? "Flight booking has not opened yet. You can compare flights now." : !vaultReady() ? "Secure passenger storage is not configured yet, so flights cannot be booked." : !moneyMatches ? "Flights cannot be booked while the airline connection is in test mode." : null;
   const setup: FlightConfig["setup"] = [];
   if (staff) {
-    const wanted = (env("FLIGHT_BOOKING_PROVIDER") || "duffel").toLowerCase();
-    if (wanted === "amadeus") setup.push({ feature: "Flight booking", steps: ["FLIGHT_BOOKING_PROVIDER is set to amadeus. Amadeus closed its self-service portal on 17 July 2026, so it needs an Enterprise contract and its own connection. Set it to duffel."] });
-    else if (!d) setup.push({ feature: "Flight booking", steps: ["Open a Duffel account and ask support whether a business in India can go live.", "Finish Duffel's business checks and add money to the Duffel balance.", "In Render, set FLIGHT_BOOKING_PROVIDER=duffel and DUFFEL_API_TOKEN to the live token.", "In Duffel, add a webhook to /webhooks/duffel on this server and set DUFFEL_WEBHOOK_SECRET."] });
-    else if (!d.live) setup.push({ feature: "Flight booking", steps: ["The Duffel token is a test token, so only staff see its results. Replace it with the live token to sell."] });
+    // Surya's own flights come first; everything about other airlines is optional.
+    if (!own) setup.push({ feature: "Surya Airlines flights", steps: ["Add each flight with its route, days, times, seats and fares in Admin, Aviation, Surya Airlines, and tick Show and sell.", "Before selling: the air operator certificate and route permissions from DGCA, and an airline code from ICAO and IATA."] });
     if (!vaultReady()) setup.push({ feature: "Passenger data", steps: ["Create a key with: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"", "In Render, set FLIGHT_DATA_KEY to it and keep a safe copy. Without the same key, stored passports cannot be read again."] });
-    if (!aeroKey()) setup.push({ feature: "Live tracking and flight status", steps: ["Subscribe to FlightAware AeroAPI, Standard plan or higher. The Personal plan does not allow a customer website.", "In Render, set FLIGHT_TRACKING_PROVIDER=flightaware and FLIGHTAWARE_API_KEY."] });
-    if (!own) setup.push({ feature: "Surya Airlines flights", steps: ["Before selling: the air operator certificate and route permissions from DGCA, and an airline code from ICAO and IATA.", "Enter each flight with its route, days, times, seats and fares in Admin, Aviation, Surya Airlines."] });
     if (!s.salesEnabled) setup.push({ feature: "Sales", steps: ["Turn on flight sales in Admin, Aviation, Settings, when everything above is ready."] });
+    const wanted = (env("FLIGHT_BOOKING_PROVIDER") || "duffel").toLowerCase();
+    if (wanted === "amadeus") setup.push({ feature: "Flights of other airlines (optional)", steps: ["FLIGHT_BOOKING_PROVIDER is set to amadeus. Amadeus closed its self-service portal on 17 July 2026, so it needs an Enterprise contract and its own connection. Set it to duffel."] });
+    else if (!d) setup.push({ feature: "Flights of other airlines (optional)", steps: ["Open a Duffel account and ask support whether a business in India can go live.", "Finish Duffel's business checks and add money to the Duffel balance.", "In Render, set FLIGHT_BOOKING_PROVIDER=duffel and DUFFEL_API_TOKEN to the live token.", "In Duffel, add a webhook to /webhooks/duffel on this server and set DUFFEL_WEBHOOK_SECRET."] });
+    else if (!d.live) setup.push({ feature: "Flights of other airlines (optional)", steps: ["The Duffel token is a test token, so only staff see its results. Replace it with the live token to sell."] });
+    if (!aeroKey()) setup.push({ feature: "Live tracking of other airlines (optional)", steps: ["Subscribe to FlightAware AeroAPI, Standard plan or higher. The Personal plan does not allow a customer website.", "In Render, set FLIGHT_TRACKING_PROVIDER=flightaware and FLIGHTAWARE_API_KEY."] });
     if (d && !Object.keys(s.rates).length) setup.push({ feature: "Prices in rupees", steps: ["Enter the exchange rate for each currency Duffel charges you in, in Admin, Aviation, Settings."] });
   }
   const token = env("MAPBOX_ACCESS_TOKEN");

@@ -1,5 +1,6 @@
 /** Surya Airlines' own desk: the timetable with seats and fares, and the running of each day's departures. */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { Plus, Trash2 } from "lucide-react";
 import { Alert, Badge, Button, Modal, SelectInput, Spinner, TextInput } from "@/components/common/ui";
 import { AirportPicker } from "@/components/flights/AirportPicker";
@@ -29,7 +30,8 @@ const NAMES: Record<string, string> = { farePaise: "fare", taxPaise: "tax", infa
 
 export function AdminSuryaAirline() {
   const canEdit = useCanEdit();
-  const [part, setPart] = useState<"day" | "timetable">("day");
+  const [params] = useSearchParams();
+  const [part, setPart] = useState<"day" | "timetable">(params.get("tab") === "surya" ? "timetable" : "day");
   return (
     <div className="space-y-4">
       <div className="flex gap-2"><Button size="sm" variant={part === "day" ? "primary" : "outline"} onClick={() => setPart("day")}>Departures of a day</Button><Button size="sm" variant={part === "timetable" ? "primary" : "outline"} onClick={() => setPart("timetable")}>Timetable, seats and fares</Button></div>
