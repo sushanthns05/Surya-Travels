@@ -20,6 +20,8 @@ export interface MapMarker {
   pulse?: boolean;
   /** Direction of travel in degrees from north: close up, a bus is drawn from above, pointing along the road. */
   heading?: number;
+  /** Its horn is being blown: rings of sound around it. */
+  horn?: boolean;
   /** The bus stand it is halted at (its id): close up, the bus is drawn in its bay. */
   stand?: string;
 }
@@ -112,11 +114,13 @@ const MARK_ANCHOR = (kind: MapRoadMark["kind"]): [number, number] => {
   if (kind === "BR" || kind === "TU") return [w / 2, h + 14];
   return [w / 2, h / 2];
 };
+/** Sound spreading from a horn. */
+const HORN_RINGS = [0, 0.4, 0.8].map((s) => `<span class="surya-horn" style="position:absolute;left:50%;top:50%;width:76px;height:76px;margin:-38px;border-radius:9999px;border:3px solid #f59e0b;pointer-events:none;animation-delay:${s}s"></span>`).join("");
 /** The speed over a train drawn to scale. */
-function createSpeedIcon(badge?: string): L.DivIcon {
+function createSpeedIcon(badge?: string, horn?: boolean): L.DivIcon {
   return L.divIcon({
     className: "surya-tracking-marker",
-    html: badge ? `<span style="position:absolute;bottom:18px;left:0;transform:translateX(-50%);white-space:nowrap;background:#0f2744;color:#fff;font:700 12px/1.5 system-ui,sans-serif;padding:1px 9px;border-radius:9999px;border:2px solid #f59e0b;box-shadow:0 1px 5px rgba(0,0,0,.35)">${badge}</span>` : "",
+    html: (horn ? HORN_RINGS : "") + (badge ? `<span style="position:absolute;bottom:18px;left:0;transform:translateX(-50%);white-space:nowrap;background:#0f2744;color:#fff;font:700 12px/1.5 system-ui,sans-serif;padding:1px 9px;border-radius:9999px;border:2px solid #f59e0b;box-shadow:0 1px 5px rgba(0,0,0,.35)">${badge}</span>` : ""),
     iconSize: [0, 0],
     iconAnchor: [0, 0],
   });
@@ -135,7 +139,7 @@ function createBusTopIcon(heading: number, scale: number, halted: boolean): L.Di
   });
 }
 
-function createIcon(kind: MapMarker["kind"], badge?: string, pulse?: boolean): L.DivIcon {
+function createIcon(kind: MapMarker["kind"], badge?: string, pulse?: boolean, horn?: boolean): L.DivIcon {
   const styles: Record<MapMarker["kind"], { bg: string; border: string; size: number; text: string }> = {
     train: { bg: "#0f2744", border: "#f59e0b", size: 32, text: "🚆" },
     bus: { bg: "#059669", border: "#ffffff", size: 32, text: "🚌" },
@@ -152,7 +156,7 @@ function createIcon(kind: MapMarker["kind"], badge?: string, pulse?: boolean): L
   const label = badge ? `<span style="position:absolute;top:${s.size + 2}px;left:50%;transform:translateX(-50%);white-space:nowrap;background:#0f2744;color:#fff;font:700 10px/1.4 system-ui,sans-serif;padding:1px 6px;border-radius:9999px;box-shadow:0 1px 4px rgba(0,0,0,.3)">${badge}</span>` : "";
   return L.divIcon({
     className: "surya-tracking-marker",
-    html: `<div style="position:relative;width:${s.size}px;height:${s.size}px">${ring}<div style="position:relative;width:${s.size}px;height:${s.size}px;border-radius:${kind === "halt" ? "2px;transform:rotate(45deg)" : "9999px"};background:${s.bg};border:2.5px solid ${s.border};box-shadow:0 2px 8px rgba(15,39,68,0.35);display:flex;align-items:center;justify-content:center;font-size:${isEmoji ? 15 : 10}px;">${s.text}</div>${label}</div>`,
+    html: `<div style="position:relative;width:${s.size}px;height:${s.size}px">${horn ? HORN_RINGS : ""}${ring}<div style="position:relative;width:${s.size}px;height:${s.size}px;border-radius:${kind === "halt" ? "2px;transform:rotate(45deg)" : "9999px"};background:${s.bg};border:2.5px solid ${s.border};box-shadow:0 2px 8px rgba(15,39,68,0.35);display:flex;align-items:center;justify-content:center;font-size:${isEmoji ? 15 : 10}px;">${s.text}</div>${label}</div>`,
     iconSize: [s.size, s.size],
     iconAnchor: [s.size / 2, s.size / 2],
   });
@@ -163,7 +167,7 @@ function addPulseStyle() {
   if (pulseStyleAdded || typeof document === "undefined") return;
   pulseStyleAdded = true;
   const el = document.createElement("style");
-  el.textContent = "@keyframes surya-pulse{0%{transform:scale(.8);opacity:.9}100%{transform:scale(1.9);opacity:0}}.surya-pulse{animation:surya-pulse 1.6s ease-out infinite}@media (prefers-reduced-motion: reduce){.surya-pulse{animation:none}}";
+  el.textContent = "@keyframes surya-pulse{0%{transform:scale(.8);opacity:.9}100%{transform:scale(1.9);opacity:0}}.surya-pulse{animation:surya-pulse 1.6s ease-out infinite}@keyframes surya-horn{0%{transform:scale(.25);opacity:1}100%{transform:scale(1.5);opacity:0}}.surya-horn{animation:surya-horn 1.2s ease-out infinite both}@media (prefers-reduced-motion: reduce){.surya-pulse,.surya-horn{animation:none}}";
   document.head.appendChild(el);
 }
 
@@ -540,8 +544,8 @@ export function TrackingMap({
       const heading = bay?.heading ?? m.heading ?? 0;
       // The speed sits over the front of the train as it is drawn.
       const front = toScale && train ? (trackPointAt(train.poly, train.cum, Math.min(train.cum[train.cum.length - 1] ?? 0, drawnHead(train.head))) as [number, number]) : bay ? ([bay.lat, bay.lng] as [number, number]) : ([m.lat, m.lng] as [number, number]);
-      const icon = () => (toScale ? createSpeedIcon(m.badge) : fromAbove ? createBusTopIcon(heading, standScale(zoom), Boolean(bay)) : createIcon(m.kind, m.badge, m.pulse));
-      const key = `${m.kind}|${m.badge ?? ""}|${m.pulse ? 1 : 0}|${toScale ? 2 : fromAbove ? 1 : 0}|${fromAbove ? standScale(zoom) : ""}`;
+      const icon = () => (toScale ? createSpeedIcon(m.badge, m.horn) : fromAbove ? createBusTopIcon(heading, standScale(zoom), Boolean(bay)) : createIcon(m.kind, m.badge, m.pulse, m.horn));
+      const key = `${m.kind}|${m.badge ?? ""}|${m.pulse ? 1 : 0}${m.horn ? "h" : ""}|${toScale ? 2 : fromAbove ? 1 : 0}|${fromAbove ? standScale(zoom) : ""}`;
       const popup = `<strong>${m.label}</strong>${m.sublabel ? `<br/><span style="color:#475569;font-size:12px;">${m.sublabel}</span>` : ""}`;
       let v = vehiclesRef.current.get(m.id);
       if (!v) {

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { AlertTriangle, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train } from "lucide-react";
+import { AlertTriangle, Clock, Gauge, MapPin, RefreshCw, Satellite, Share2, Timer, Train, Volume2, VolumeX } from "lucide-react";
 import { formatLeft, useNow } from "@/components/booking/TatkalCountdown";
-import { gateShut, getStation, ghatRangeKm, isGhatSection, pointOnSection, railSignals, roadCum, sectionMotionWithStop, type SectionPhase, signalAspect, trackLengthAt, trackPointAt } from "@shared";
+import { gateShut, getStation, ghatRangeKm, isGhatSection, lineStopArrivalMs, pointOnSection, railSignals, roadCum, sectionMotionWithStop, type SectionPhase, signalAspect, trackLengthAt, trackPointAt } from "@shared";
 import { Badge, Button, Spinner } from "@/components/common/ui";
 import { TrackingMap, type MapMarker, type MapRoadMark, type MapTrain } from "@/components/tracking/TrackingMap";
 import { drawnHead, type MapStation } from "@/components/tracking/station3d";
+import { type Horn, type HornPlace, useTrainHorn } from "@/components/tracking/trainHorn";
 import { DayStrip } from "@/components/tracking/DayStrip";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicUrl } from "@/native/platform";
@@ -42,6 +43,8 @@ function useLivePosition(status: TrainLiveStatus | null, now: number, track: Tra
       speed: status.speedKmh ?? null,
       halted: status.speedKmh === 0,
       departsAt: null as number | null,
+      /** When a standing train starts moving, also where that is not told yet (only its horn uses it). */
+      movesAt: null as number | null,
       phase: null as SectionPhase | null,
       ghat: false,
       /** Standing out on the line (signal or passing loop): which stop, and when it moves off. */
@@ -74,19 +77,22 @@ function useLivePosition(status: TrainLiveStatus | null, now: number, track: Tra
     // Timetable: work out where the train is from the expected times of every stop, each second. The train leaves
     // a halt at its expected departure and the speed changes the moment it enters a new section, without waiting
     // for the server.
-    if (status.status === "NOT_STARTED" || status.status === "COMPLETED" || status.status === "CANCELLED" || ci < 0) return base;
     // The train moves as it really runs (runArrival/runDeparture), which can differ from the expected times shown
     // while a delay ahead has not happened yet.
     const arrOf = (i: number) => stops[i]!.runArrival ?? stops[i]!.actualArrival ?? stops[i]!.expectedArrival ?? stops[i]!.scheduledArrival;
     const depOf = (i: number) => stops[i]!.runDeparture ?? stops[i]!.actualDeparture ?? stops[i]!.expectedDeparture ?? stops[i]!.scheduledDeparture;
-    for (let i = ci; i < stops.length; i++) {
+    // At its first station until it leaves; from that second on it runs, without waiting for the server to say so.
+    const start = status.status === "NOT_STARTED" && stops.length > 1 ? depOf(0) : null;
+    if (start !== null && now < start) return { ...base, movesAt: start };
+    if ((status.status === "NOT_STARTED" && start === null) || status.status === "COMPLETED" || status.status === "CANCELLED" || (ci < 0 && start === null)) return base;
+    for (let i = start !== null ? 0 : ci; i < stops.length; i++) {
       const dep = depOf(i);
       if (dep === null) return i === ci ? base : { ...base, lat: stops[i]!.lat ?? base.lat, lng: stops[i]!.lng ?? base.lng, km: stops[i]!.distanceKm, speed: 0, halted: true, fromIndex: i, nextIndex: -1 };
       if (now < dep) {
         // Halted at stop i until its departure.
         if (i === ci && status.positionType !== "STATION_ESTIMATE") return base;
         if (!hasCoords(i)) return base;
-        return { ...base, lat: stops[i]!.lat!, lng: stops[i]!.lng!, km: stops[i]!.distanceKm, speed: 0, halted: true, departsAt: dep, fromIndex: i, nextIndex: i + 1 < stops.length ? i + 1 : -1 };
+        return { ...base, lat: stops[i]!.lat!, lng: stops[i]!.lng!, km: stops[i]!.distanceKm, speed: 0, halted: true, departsAt: dep, movesAt: dep, fromIndex: i, nextIndex: i + 1 < stops.length ? i + 1 : -1 };
       }
       if (i + 1 >= stops.length) return base;
       const arr = arrOf(i + 1);
@@ -104,7 +110,8 @@ function useLivePosition(status: TrainLiveStatus | null, now: number, track: Tra
         const range = ghatRangeKm(stops[i]!.code, stops[i + 1]!.code, span);
         const onGhat = range !== null && m.km >= range[0] && m.km <= range[1];
         const stopped = m.phase === "STOPPED" && ls ? ls : null;
-        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: stopped ? stopped.until : null, phase: m.phase, ghat: onGhat, restricted: Boolean(m.restricted), lineStop: stopped, suddenStop: m.phase === "STOPPED" && !stopped, fromIndex: i, nextIndex: i + 1 };
+        const movesAt = m.phase === "STOPPED" && stopAt ? dep + Math.round(lineStopArrivalMs(span, arr - dep, stopAt, false, isGhatSection(stops[i]!.code, stops[i + 1]!.code))) + stopAt.ms : null;
+        return { ...base, ...between(i, km), km, speed: m.speedKmh, halted: false, departsAt: stopped ? stopped.until : null, movesAt, phase: m.phase, ghat: onGhat, restricted: Boolean(m.restricted), lineStop: stopped, suddenStop: m.phase === "STOPPED" && !stopped, fromIndex: i, nextIndex: i + 1 };
       }
     }
     return base;
@@ -239,7 +246,8 @@ const EVENT_STYLE: Record<LiveEvent["tone"], string> = {
  * platform), is halted there, departs (for a minute after it leaves), and runs through halts it does not stop at
  * (reaching, clearing and leaving them). Null while it is simply running between stations.
  */
-function liveEvent(status: TrainLiveStatus, live: ReturnType<typeof useLivePosition>, now: number): LiveEvent | null {
+function liveEvent(status: TrainLiveStatus, live: ReturnType<typeof useLivePosition>, now: number, horn: Horn | null = null): LiveEvent | null {
+  if (horn && live?.movesAt) return { text: `Horn · ${horn.text}`, short: "Horn, departing", tone: "departed" };
   if (!live || live.fromIndex < 0) return null;
   const a = status.stops[live.fromIndex];
   if (!a) return null;
@@ -474,6 +482,30 @@ export function TrainTrackingDetailPage() {
   const track = useTrack(status);
   const livePos = useLivePosition(status, now, track);
   const trackside = useTrackside(status, track, livePos, now);
+  // Its horn: before it moves off, and for crossings, tunnels and stations it runs through.
+  const hornPlaces = useMemo<HornPlace[]>(
+    () => [
+      ...(status?.trackMarks ?? []).flatMap(([km, kind]): HornPlace[] => (kind === "L" ? [{ kind: "CROSSING", km, name: "the level crossing" }] : kind === "U" ? [{ kind: "TUNNEL", km, name: "the tunnel" }] : [])),
+      ...(status?.stops ?? []).flatMap((s) => (s.passThrough ?? []).map((h): HornPlace => ({ kind: "STATION", km: h.distanceKm, name: h.name }))),
+    ],
+    [status?.trackMarks, status?.stops],
+  );
+  const running = status !== null && status.status !== "COMPLETED" && status.status !== "CANCELLED";
+  const standingAt = livePos?.halted || status?.status === "NOT_STARTED" ? status?.stops[Math.max(0, livePos?.fromIndex ?? 0)]?.name : null;
+  const { horn, on: hornOn, allowed: hornAllowed, toggle: toggleHorn } = useTrainHorn({
+    movesAt: running ? livePos?.movesAt ?? null : null,
+    from: standingAt ? `departing ${standingAt} now` : "moving off again",
+    km: running ? livePos?.km ?? null : null,
+    speed: livePos?.speed ?? null,
+    places: hornPlaces,
+  });
+  // As it leaves its first station the page asks for the new status at once.
+  const leavesAt = status?.status === "NOT_STARTED" ? livePos?.movesAt ?? null : null;
+  useEffect(() => {
+    if (leavesAt === null || leavesAt - Date.now() > 3_600_000) return;
+    const id = setTimeout(() => void load(), Math.max(0, leavesAt - Date.now()) + 1500);
+    return () => clearTimeout(id);
+  }, [leavesAt, load]);
 
   // Bring the train's current stop into view in the timeline once loaded.
   const currentCode = status?.stops.find((x) => x.status === "CURRENT")?.code;
@@ -520,12 +552,13 @@ export function TrainTrackingDetailPage() {
         id: "train-current",
         lat: livePos.lat,
         lng: livePos.lng,
-        badge: livePos.halted ? "Halted" : livePos.speed ? `${livePos.speed} km/h` : undefined,
+        horn: Boolean(horn),
+        badge: horn ? "Horn" : livePos.halted ? "Halted" : livePos.speed ? `${livePos.speed} km/h` : undefined,
         pulse: status.positionType === "GPS",
         label: `${status.trainNumber} ${status.trainName}`,
         sublabel:
-          liveEvent(status, livePos, Date.now())
-            ? liveEvent(status, livePos, Date.now())!.text
+          liveEvent(status, livePos, Date.now(), horn)
+            ? liveEvent(status, livePos, Date.now(), horn)!.text
             : status.positionType === "GPS"
             ? "Live GPS position"
             : livePos.halted
@@ -535,7 +568,7 @@ export function TrainTrackingDetailPage() {
       });
     }
     return list;
-  }, [status, livePos]);
+  }, [status, livePos, horn]);
 
   // Stations as they stand along the track, for the close-up view.
   const stations = useMemo<MapStation[]>(() => {
@@ -626,6 +659,9 @@ export function TrainTrackingDetailPage() {
             <Button variant="outline" size="sm" onClick={() => void load()}>
               <RefreshCw className="mr-1.5 size-3.5" /> Refresh ({countdown}s)
             </Button>
+            <Button variant="outline" size="sm" aria-pressed={hornOn} title={hornOn ? "Turn the train horn off" : "Turn the train horn on"} onClick={toggleHorn}>
+              {hornOn ? <Volume2 className="mr-1.5 size-3.5" /> : <VolumeX className="mr-1.5 size-3.5" />} {!hornOn ? "Horn off" : hornAllowed ? "Horn on" : "Tap for horn"}
+            </Button>
             <Button variant="outline" size="sm" onClick={() => void sharePage()}>
               <Share2 className="mr-1.5 size-3.5" /> {copied ? "Copied!" : "Share"}
             </Button>
@@ -660,7 +696,7 @@ export function TrainTrackingDetailPage() {
         {(status.delayMinutes ?? 0) > 0 && <DelayBanner status={status} />}
 
         {/* Live strip: speed, next station countdown, position source */}
-        <LiveStrip status={status} now={now} km={livePos?.km ?? status.distanceCoveredKm} live={livePos} />
+        <LiveStrip status={status} now={now} km={livePos?.km ?? status.distanceCoveredKm} live={livePos} horn={horn} />
 
         {/* Stats Row */}
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -939,7 +975,7 @@ function DelayBanner({ status }: { status: TrainLiveStatus }) {
 }
 
 /** Speed, next station countdown and where the position comes from, ticking every second. */
-function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: number; km: number | null; live: ReturnType<typeof useLivePosition> }) {
+function LiveStrip({ status, now, km, live, horn }: { status: TrainLiveStatus; now: number; km: number | null; live: ReturnType<typeof useLivePosition>; horn: Horn | null }) {
   const nx = live && live.nextIndex >= 0 ? status.stops[live.nextIndex] : undefined;
   const next = nx ? { code: nx.code, name: nx.name, eta: nx.actualArrival ?? nx.expectedArrival ?? nx.scheduledArrival, kmAway: 0 } : status.nextStation;
   const etaLeft = next?.eta ? next.eta - now : null;
@@ -948,12 +984,12 @@ function LiveStrip({ status, now, km, live }: { status: TrainLiveStatus; now: nu
   const speed = live ? live.speed : status.speedKmh;
   const halted = live ? live.halted : speed === 0;
   const gpsAge = status.gps ? Math.max(0, Math.round((now - status.gps.updatedAt) / 1000)) : null;
-  const event = liveEvent(status, live, now);
+  const event = liveEvent(status, live, now, horn);
   if (status.status === "NOT_STARTED" || status.status === "COMPLETED" || status.status === "CANCELLED" || status.status === "DATA_UNAVAILABLE") {
     return (
       <div className="mt-4 rounded-xl border border-line bg-canvas/60 p-3 text-sm text-navy-900">
         {status.status === "NOT_STARTED" && status.expectedDeparture ? (
-          <span className="flex items-center gap-2"><Timer className="size-4 text-amber-600" /> Departs {status.source.name} in <b className="tabular-nums">{formatLeft(status.expectedDeparture - now)}</b> ({formatTimeIST(status.expectedDeparture)})</span>
+          <span className="flex flex-wrap items-center gap-2">{horn && <span className="rounded-full bg-royal-600 px-3 py-1 font-semibold text-white" role="status">Horn · {horn.text}</span>}<Timer className="size-4 text-amber-600" /> Departs {status.source.name} in <b className="tabular-nums">{formatLeft(status.expectedDeparture - now)}</b> ({formatTimeIST(status.expectedDeparture)})</span>
         ) : status.status === "COMPLETED" ? (
           <span>Reached {status.destination.name} at {formatTimeIST(status.expectedArrival)}.</span>
         ) : status.status === "CANCELLED" ? (
