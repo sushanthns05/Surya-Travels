@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { ArrowLeft, Play, Radar, Search, Square } from "lucide-react";
 import { clsx } from "clsx";
 import { Alert, Badge, Button, EmptyState, Skeleton, Spinner, Tabs } from "@/components/common/ui";
-import { agoText, airportTime, FlightStateBadge, FreshnessBadge, NotConfigured, SourceLine, useFlightConfig, useServerNow } from "@/components/flights/bits";
+import { agoText, airportDay, airportTime, FlightStateBadge, FreshnessBadge, NotConfigured, SourceLine, useFlightConfig, useServerNow } from "@/components/flights/bits";
 import { AirportPicker } from "@/components/flights/AirportPicker";
 import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -53,7 +53,7 @@ function FlightRows({ flights, side }: { flights: TrackedFlight[]; side?: "depar
       {flights.map((f) => {
         const showDep = side !== "arrivals";
         const showArr = side !== "departures";
-        const times = (label: string, a: TrackedAirport, t: FlightTimes) => <span><span className="block text-xs text-muted">{label}</span><b className="tabular-nums">{airportTime(best(t), a.timeZone)}</b>{t.scheduled && best(t) !== t.scheduled && <s className="ml-1.5 text-xs text-muted">{airportTime(t.scheduled, a.timeZone)}</s>}</span>;
+        const times = (label: string, a: TrackedAirport, t: FlightTimes) => <span><span className="block text-xs text-muted">{label}</span><b className="tabular-nums">{airportTime(best(t), a.timeZone)}</b>{t.scheduled && best(t) !== t.scheduled && <s className="ml-1.5 text-xs text-muted">{airportTime(t.scheduled, a.timeZone)}</s>}<span className="block text-xs text-muted">{airportDay(best(t), a.timeZone)}</span></span>;
         const at = side === "arrivals" ? f.destination : f.origin;
         return (
           <li key={f.id}>

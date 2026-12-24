@@ -67,6 +67,20 @@ describe("without providers", () => {
   });
 });
 
+describe("flight status", () => {
+  it("tells flights of the same number apart by their date, at each airport", async () => {
+    cfg = config({ tracking: { provider: "Surya Airlines", ready: true, onlySurya: true, reason: null } });
+    const none = { scheduled: null, estimated: null, actual: null };
+    const place = (iata: string, timeZone: string) => ({ iata, icao: null, name: iata, city: iata, timeZone, lat: 0, lon: 0, terminal: null, gate: null });
+    const flight = (day: string) => ({ id: `surya-1037-${day}`, ident: "SURYA1037", flightNumber: "SURYA 1037", airline: { iata: "SURYA", icao: null, name: "Surya Airlines" }, registration: null, aircraftType: null, origin: place("BLR", "Asia/Kolkata"), destination: place("ICN", "Asia/Seoul"), gateOut: { ...none, scheduled: Date.parse(`${day}T19:10:00+05:30`) }, takeOff: none, landing: none, gateIn: { ...none, scheduled: Date.parse(`${day}T19:10:00+05:30`) + 440 * 60_000 }, departureDelayMin: null, arrivalDelayMin: null, state: "SCHEDULED", statusText: "Scheduled", progressPercent: null, baggageClaim: null, position: null });
+    extra = (op) => (op === "trackFlight" ? { flights: [flight("2026-12-26"), flight("2026-12-29")], fetchedAt: Date.now(), stale: false, source: "Surya Airlines operations", now: Date.now(), onlySurya: true } : {});
+    show(<FlightStatusPage />, "/flights/status?flight=SURYA1037");
+    const [a, b] = await screen.findAllByRole("link", { name: /SURYA 1037/ });
+    expect(a).toHaveTextContent(/Departs19:10Sat,? 26 DecArrives06:00Sun,? 27 Dec/);
+    expect(b).toHaveTextContent(/Departs19:10Tue,? 29 Dec/);
+  });
+});
+
 describe("results", () => {
   beforeEach(() => { cfg = config({ booking: { provider: "Duffel", ready: true, canBook: true, reason: null, testMode: false, onlySurya: false } }); });
   it("filter by the airlines that are really there, and ask the airline again before going on", async () => {

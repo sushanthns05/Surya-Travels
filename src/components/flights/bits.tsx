@@ -7,7 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useAsync } from "@/hooks/useAsync";
 import { getFlightConfig } from "@/services/flights";
 import type { FlightState, Freshness, OfferCarrier } from "@shared/flights";
-import { mark, say, tr, useLang } from "@/i18n";
+import { dateLocale, mark, say, tr, useLang } from "@/i18n";
 import { FLIGHT_NAV } from "./nav";
 
 export function FlightsNav() {
@@ -91,6 +91,8 @@ export function SourceLine({ source, fetchedAt, stale, now }: { source: string; 
   );
 }
 /** A clock time at an airport, in that airport's own time zone. */
+/** The day at the airport, such as "Sat, 26 Dec". */
+export const airportDay = (at: number | null | undefined, zone: string | null | undefined) => (at ? new Intl.DateTimeFormat(dateLocale(), { timeZone: zone ?? "UTC", weekday: "short", day: "numeric", month: "short" }).format(at) : "");
 export function airportTime(at: number | null | undefined, zone: string | null | undefined, withDate = false): string {
   if (!at) return "—";
   return new Intl.DateTimeFormat("en-GB", { timeZone: zone ?? "UTC", hour: "2-digit", minute: "2-digit", ...(withDate ? { day: "2-digit", month: "short" } : {}) }).format(at) + (zone ? "" : " UTC");
