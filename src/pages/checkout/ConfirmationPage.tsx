@@ -18,6 +18,7 @@ import { customerApi, errorMessage } from "@/services/api";
 import { watchBooking, type Booking } from "@/services/bookings";
 import { getPublicSettings } from "@/services/content";
 import { downloadTicketPdf } from "@/utils/ticketPdf";
+import { useResume } from "@/app/newRelease";
 import { formatPnr, idProofLine, ticketCheckUrl } from "@shared/ticketPdf";
 import { GENDER_LABEL } from "@/utils/bookingText";
 import { formatDateIST, formatDateTimeIST,formatINR, QUOTA_NAMES, type Quota } from "@shared";
@@ -40,6 +41,8 @@ export function ConfirmationPage() {
     const pnr = booking?.pnr ?? null;
     if (reference) QRCode.toDataURL(ticketCheckUrl({ reference, pnr }), { margin: 1, width: 200 }).then(setQr).catch(() => setQr(""));
   }, [booking?.reference, booking?.pnr]);
+
+  useResume(!!booking && !!settings, (what) => (what === `ticket:${booking!.id}` ? void downloadTicketPdf(booking!, { email: settings!.support.email, phone: settings!.support.phone }) : false));
 
   if (booking === undefined) return <Spinner label={tr("Loading booking")} className="py-24" />;
   if (!booking) return <div className="container-page py-10"><EmptyState icon={<Ticket className="size-6" />} title={tr("Booking not found")}>{err ?? tr("This booking does not exist or you do not have access to it.")}</EmptyState></div>;

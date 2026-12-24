@@ -13,6 +13,7 @@ import { listMyBookings, listMyPayments, type Booking } from "@/services/booking
 import { addSavedPassenger, deleteSavedPassenger, listSavedPassengers, updateSavedPassenger, type SavedPassenger } from "@/services/savedPassengers";
 import { authErrorMessage } from "@/services/authErrors";
 import { downloadTicketPdf } from "@/utils/ticketPdf";
+import { useResume } from "@/app/newRelease";
 import { bookingTitle, GENDER_LABEL } from "@/utils/bookingText";
 import { getPublicSettings } from "@/services/content";
 import { nameSchema, normalizeIndianPhone, INDIAN_MOBILE_RE, passengerSchema, zodFieldErrors, formatDateTimeIST } from "@shared";
@@ -130,6 +131,7 @@ function BookingList({ list, empty }: { list: Booking[]; empty: string }) {
 function BookingRow({ b }: { b: Booking }) {
   const [busy, setBusy] = useState(false);
   const { data: settings } = useAsync(getPublicSettings, []);
+  useResume(!!settings, (what) => (what === `ticket:${b.id}` ? void downloadTicketPdf(b, { email: settings!.support.email, phone: settings!.support.phone }) : false));
   return (
     <article className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">

@@ -6,6 +6,7 @@ import { db } from "../../lib/firebase";
 import { fail } from "../../lib/errors";
 import { freshness, type AircraftPosition, type FlightState, type TrackedAirport, type TrackedFlight } from "../../shared/flights";
 import { SURYA_AIRLINE, suryaFlightName, type DepartureStep } from "../../shared/suryaFlights";
+import { addDays } from "../../shared";
 import { departures, keyOf, runOf, runsBetween, runsOn, suryaFlights, type Departure, type Run } from "./timetable";
 
 export const SURYA_SOURCE = "Surya Airlines operations";
@@ -63,7 +64,19 @@ export async function suryaBetween(start: number, end: number, now: number, only
   const recs = await departures(runs);
   return runs.filter((r) => isPublic(r, recs.get(keyOf(r.f.number, r.date)))).map((r) => tracked(r, recs.get(keyOf(r.f.number, r.date)), now));
 }
-export const suryaByNumber = (number: string, now: number) => suryaBetween(now - 36 * H, now + 47 * H, now, (f) => f.number === number);
+/** The flights around now. If none of them is still to leave, also the next dates it flies: many fly only on some days. */
+export async function suryaSoon(before: number, after: number, now: number, only: (f: { number: string; from: string; to: string }) => boolean): Promise<TrackedFlight[]> {
+  const near = await suryaBetween(now - before, now + after, now, only);
+  if (near.some((f) => f.gateOut.scheduled! > now)) return near;
+  const flights = (await suryaFlights()).filter(only);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const next: Run[] = [];
+  for (let n = 0; n < 370 && next.length < 12; n++) for (const f of flights) if (runsOn(f, addDays(today, n))) next.push(runOf(f, addDays(today, n)));
+  const recs = await departures(next);
+  const coming = next.filter((r) => r.departEpoch > now + after && isPublic(r, recs.get(keyOf(r.f.number, r.date)))).sort((a, b) => a.departEpoch - b.departEpoch).slice(0, 3);
+  return [...near, ...coming.map((r) => tracked(r, recs.get(keyOf(r.f.number, r.date)), now))];
+}
+export const suryaByNumber = (number: string, now: number) => suryaSoon(36 * H, 47 * H, now, (f) => f.number === number);
 export const suryaInAir = async (now: number) => (await suryaBetween(now - 26 * H, now + 2 * H, now)).filter((f) => f.position && f.state === "EN_ROUTE");
 
 export async function suryaDetail(id: string, now: number) {

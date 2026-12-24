@@ -6,7 +6,7 @@ import { AppError, fail } from "../../lib/errors";
 import { freshness, parseFlightNumber, type AircraftPosition, type TrackedFlight } from "../../shared/flights";
 import { airline, airport, ensureReference } from "../reference/service";
 import { aeroKey } from "../settings";
-import { SURYA_SOURCE, suryaBetween, suryaByNumber, suryaDetail, suryaInAir } from "../surya/tracking";
+import { SURYA_SOURCE, suryaBetween, suryaByNumber, suryaDetail, suryaInAir, suryaSoon } from "../surya/tracking";
 import { aero, mapFlight, mapPosition } from "./aeroapi";
 
 interface Entry { at: number; value: unknown }
@@ -132,7 +132,7 @@ export async function airportBoard(code: string, kind: "departures" | "arrivals"
 export async function flightsOnRoute(from: string, to: string, now: number) {
   await ensureReference();
   const [a, b] = [airport(from) ?? fail("not-found", "Airport not found."), airport(to) ?? fail("not-found", "Airport not found.")];
-  const mine = await suryaBetween(now - 6 * H, now + 24 * H, now, (f) => f.from === a.iata && f.to === b.iata);
+  const mine = await suryaSoon(6 * H, 24 * H, now, (f) => f.from === a.iata && f.to === b.iata);
   if (!aeroKey()) return ownAnswer(mine, now);
   const slot = Math.floor(now / 3600_000) * 3600_000;
   const r = await shared(`route:${a.iata}-${b.iata}`, 300, async () => {

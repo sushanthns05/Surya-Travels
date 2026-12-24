@@ -262,6 +262,18 @@ describe("seats and tickets", () => {
     expect((await ask([{ from: "ICN", to: "BLR", date: d9 }, out(d9)])).otherDates).toEqual([]);
     expect((await ask([{ from: "ICN", to: "SYD", date: d9 }])).otherDates).toEqual([]);
   });
+  it("show their status before the day, by number, by route and by date", async () => {
+    const [d3, d7, d10, d14] = [3, 7, 10, 14].map((n) => addDays(todayIST(), n)) as [string, string, string, string];
+    const weekday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
+    await save({ number: "1037", from: "BLR", to: "ICN", departTime: "19:10", arriveTime: "06:00", arriveDay: 1, days: [weekday(d3), weekday(d7)], firstDate: d3 });
+    await save({ number: "1039", from: "BLR", to: "NRT", departTime: "19:10", arriveTime: "06:00", arriveDay: 1, days: [weekday(d3)], firstDate: d3, onSale: false });
+    const ids = async (op: string, q: object) => (await call(publicOps, ctx(null), op, q)).flights.map((f: any) => f.id);
+    const next = [d3, d7, d10].map((d) => `surya-1037-${d}`);
+    expect(await ids("trackFlight", { flight: "SURYA1037" })).toEqual(next);
+    expect(await ids("flightsOnRoute", { from: "BLR", to: "ICN" })).toEqual(next);
+    expect((await call(publicOps, ctx(null), "trackFlightDetail", { id: `surya-1037-${d14}` })).flight).toMatchObject({ flightNumber: "SURYA 1037", state: "SCHEDULED", position: null });
+    expect(await ids("trackFlight", { flight: "SURYA1039" })).toEqual([]); // not open for booking
+  });
   it("can be booked today for a first day that is still to come", async () => {
     const first = addDays(todayIST(), 2);
     await save({ firstDate: first });

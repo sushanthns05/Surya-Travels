@@ -5,12 +5,14 @@ import { Alert, Button, EmptyState, Field, Modal, Money, SelectInput, Spinner, S
 import { SuryaPayUpi } from "@/components/payments/SuryaPayUpi";
 import { AirlineLogo, useFlightConfig } from "@/components/flights/bits";
 import { changeText, freeCancelText, OfferPrice, refundText, SliceDetails, SliceRow } from "@/components/flights/OfferCard";
+import { orRefresh, useResume } from "@/app/newRelease";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
 import { formatCountdown, useCountdown } from "@/hooks/useCountdown";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ApiError, errorMessage } from "@/services/api";
 import * as api from "@/services/flights";
+import { saveGeneratedFile } from "@/native/platform";
 import { loadRazorpay } from "@/utils/razorpay";
 import { formatDateTimeIST, formatINR, todayIST } from "@shared";
 import { flightContactSchema, flightPassengerSchema, passengerProblems, type FlightBookingStatus, type FlightBookingView, type FlightOffer, type FlightPassengerInput, type PaxType } from "@shared/flights";
@@ -275,9 +277,13 @@ const HEAD: Record<FlightBookingStatus, { title: string; text: string; Icon: typ
   EXPIRED: { title: mark("Booking expired"), text: mark("It was not paid in time, so nothing was booked."), Icon: XCircle, tone: "text-muted" },
 };
 export async function downloadFlightTicket(b: FlightBookingView): Promise<void> {
-  const [{ jsPDF }, { buildFlightTicket }, { DEFAULT_CONTACT }] = await Promise.all([import("jspdf"), import("@shared/flightTicketPdf"), import("@/services/content")]);
-  buildFlightTicket(b, { email: DEFAULT_CONTACT.email, phone: DEFAULT_CONTACT.phone }, jsPDF as never).save(`SuryaTravels-${b.reference}.pdf`);
+  const [{ jsPDF }, { buildFlightTicket }, { DEFAULT_CONTACT }] = await orRefresh(`ticket:${b.id}`, () => Promise.all([import("jspdf"), import("@shared/flightTicketPdf"), import("@/services/content")]));
+  const doc = buildFlightTicket(b, { email: DEFAULT_CONTACT.email, phone: DEFAULT_CONTACT.phone }, jsPDF as never) as unknown as InstanceType<typeof jsPDF>;
+  const filename = `SuryaTravels-${b.reference}.pdf`;
+  await saveGeneratedFile({ filename, mimeType: "application/pdf", base64: () => doc.output("datauristring").split(",")[1] ?? "", browserSave: () => doc.save(filename) });
 }
+/** Surya's own flight is known by number and date, so the page opens the very flight that was booked. */
+const trackLink = (offer: FlightOffer, g: FlightOffer["slices"][number]["segments"][number]) => (offer.provider === "surya" ? `/flights/live/surya-${g.id.replace("_", "-")}` : `/flights/status?flight=${encodeURIComponent(g.flightNumber)}`);
 
 export function FlightBookingPage() {
   useLang();
@@ -294,6 +300,7 @@ export function FlightBookingPage() {
     setProblem(null);
     try { await work(); } catch (e) { setProblem(errorMessage(e)); setQuote(null); } finally { setBusy(false); }
   };
+  useResume(!!b, (what) => (what === `ticket:${id}` && b!.ticketed ? void act(() => downloadFlightTicket(b!)) : false));
   if (r.loading) return <Spinner label={tr("Loading booking")} className="py-24" />;
   if (!b) return <div className="container-page py-10"><EmptyState title={tr("Booking not found")}>{r.error && say(r.error)}</EmptyState></div>;
   const h = HEAD[b.status];
@@ -315,7 +322,7 @@ export function FlightBookingPage() {
             <div className="mt-4 flex flex-wrap gap-2">
               {b.status === "AWAITING_PAYMENT" && <Link to={`/flights/pay/${b.id}`}><Button>{tr("Pay now")}</Button></Link>}
               {b.ticketed && <Button icon={<Download className="size-4" />} onClick={() => void act(() => downloadFlightTicket(b))}>{tr("Download e-ticket")}</Button>}
-              {b.status === "CONFIRMED" && b.offer.slices.flatMap((s) => s.segments).slice(0, 4).map((g) => <Link key={g.id} to={`/flights/status?flight=${g.flightNumber}`}><Button variant="outline" icon={<Radar className="size-4" />}>{tr("Track {0}", g.flightNumber)}</Button></Link>)}
+              {b.status === "CONFIRMED" && b.offer.slices.flatMap((s) => s.segments).slice(0, 4).map((g) => <Link key={g.id} to={trackLink(b.offer, g)}><Button variant="outline" icon={<Radar className="size-4" />}>{tr("Track {0}", g.flightNumber)}</Button></Link>)}
               {b.status === "CONFIRMED" && upcoming && <Button variant="ghost" loading={busy} onClick={() => void act(async () => setQuote(await api.quoteCancel(b.id)))}>{tr("Cancel booking")}</Button>}
             </div>
             {b.status === "CONFIRMED" && !b.ticketed && <Alert kind="info" className="mt-4">{tr("The airline is still issuing the e-ticket. It will appear here and by email.")}</Alert>}
@@ -351,6 +358,7 @@ export function MyFlights() {
     const over = (b: FlightBookingView) => ["CANCELLED", "FAILED", "EXPIRED"].includes(b.status);
     return [[tr("Upcoming flights"), all.filter((b) => !over(b) && end(b) > now)], [tr("Completed flights"), all.filter((b) => b.status === "CONFIRMED" && end(b) <= now)], [tr("Cancelled and not booked"), all.filter(over)]] as [string, FlightBookingView[]][];
   }, [r.data]);
+  useResume(!!r.data, (what) => { const b = r.data!.bookings.find((x) => what === `ticket:${x.id}`); return b?.ticketed ? void downloadFlightTicket(b) : false; });
   if (r.loading) return <Spinner label={tr("Loading booking")} />;
   if (r.error) return <Alert kind="error">{say(r.error)}</Alert>;
   return (
@@ -367,7 +375,7 @@ export function MyFlights() {
                 <span>{b.passengers.map((p) => p.name).join(", ")}</span>
                 {b.refund && <span>{tr("Refund")}: <Money paise={b.refund.amountPaise} /> · {say(b.refund.status)}</span>}
                 <span className="ml-auto flex gap-3 font-semibold text-royal-700">
-                  {b.status === "CONFIRMED" && <Link to={`/flights/status?flight=${b.offer.slices[0]!.segments[0]!.flightNumber}`}>{tr("Track my flight")}</Link>}
+                  {b.status === "CONFIRMED" && <Link to={trackLink(b.offer, b.offer.slices[0]!.segments[0]!)}>{tr("Track my flight")}</Link>}
                   {b.ticketed && <button onClick={() => void downloadFlightTicket(b)}>{tr("Download e-ticket")}</button>}
                 </span>
               </div>

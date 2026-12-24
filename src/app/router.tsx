@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter, Navigate } from "react-router";
 import { Layout } from "./Layout";
+import { RouteErrorPage } from "./RouteErrorPage";
 import { RequireAdmin, RequireAuth } from "@/routes/guards";
 import { Spinner } from "@/components/common/ui";
 import { HomePage } from "@/pages/home/HomePage";
@@ -30,6 +31,7 @@ const lazyEl = (node: ReactNode) => <Suspense fallback={<Spinner className="py-2
 export const router = createBrowserRouter([
   {
     element: <Layout />,
+    errorElement: <RouteErrorPage />,
     children: [
       { path: "/", element: <HomePage /> },
       { path: "/trains", element: <ModeLandingPage mode="train" /> },
@@ -78,6 +80,7 @@ export const router = createBrowserRouter([
   {
     path: "/admin",
     element: <RequireAdmin />,
+    errorElement: <RouteErrorPage />,
     children: [{ path: "*", element: lazyEl(<AdminApp />) }, { index: true, element: lazyEl(<AdminApp />) }],
   },
 ]);
