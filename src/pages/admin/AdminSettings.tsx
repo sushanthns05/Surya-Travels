@@ -275,7 +275,7 @@ function DemoCatalog() {
       real && real.from === null
         ? `New timings start now: every train leaving from this moment runs on real track distances. ${real.tickets} booked ticket${real.tickets === 1 ? "" : "s"} will move to the new times (same coach, berth and fare), and those passengers get a notice and their updated e-ticket by email.\n\n`
         : real?.tickets
-          ? `${real.tickets} booked ticket${real.tickets === 1 ? "" : "s"} will move to new times because the train now makes other stops (same coach, berth and fare). Those passengers get a notice and their updated e-ticket by email.\n\n`
+          ? `${real.tickets} booked ticket${real.tickets === 1 ? "" : "s"} will move to their train's new times (same coach, berth and fare). Those passengers get a notice and their updated e-ticket by email.\n\n`
           : "";
     if (prompt(newList + (newList ? "" : change) + 'This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and launch coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; the stop times, fares and last day of service of timetable trains that no admin has edited are brought up to date.\n\nTickets on trains that no longer run on their journey date (after a timetable change) are cancelled with a full refund and the passengers are emailed.\n\nType LOAD_TIMETABLE to continue.') !== "LOAD_TIMETABLE") return;
     setBusy(true); setMsg(null);

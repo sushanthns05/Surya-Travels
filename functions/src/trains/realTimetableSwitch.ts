@@ -1,7 +1,8 @@
 /**
  * Moves Surya to the timetable on real track distances. It is switched on once, when a Super Admin loads the Surya
  * timetable: runs leaving from that moment on keep the new times, and tickets already booked on them move to the new
- * times (same train, coach and berth, same fare paid). Passengers get a notice and their updated e-ticket.
+ * times (same train, coach and berth, same fare paid). Passengers get a notice and their updated e-ticket. Loading
+ * again does the same for tickets on trains whose times have changed since, the current train list included.
  */
 import { db } from "../lib/firebase";
 import { writeAudit } from "../lib/audit";
@@ -10,7 +11,8 @@ import { getRealFrom, getRetimeFrom, setRealFromCache } from "../lib/timetable";
 import { invalidateCaches } from "../lib/catalogCache";
 import { realTrain } from "../catalog/realTimetable";
 import { buildDemoTrains } from "../catalog/demoCatalog";
-import { addDays, asStarted, CHART_LEAD_MS, istToEpoch, todayIST, type Train } from "../shared";
+import { buildTrainList } from "../catalog/trainList";
+import { addDays, asStarted, CHART_LEAD_MS, formatDateIST, istToEpoch, todayIST, type Train } from "../shared";
 import { createNotification } from "../notifications/service";
 import { deliverTicket } from "../notifications/messages";
 import { loadTrain } from "./service";
@@ -36,7 +38,7 @@ async function afterLoading(id: string): Promise<Train> {
   return next && t.provider === "surya" && !(t as { updatedBy?: string }).updatedBy ? { ...t, stops: next.stops, classes: next.classes, type: next.type } : t;
 }
 let built: Map<string, Train> | null = null;
-const catalogue = () => (built ??= new Map(buildDemoTrains().map((t) => [t.id, t])));
+const catalogue = () => (built ??= new Map([...buildDemoTrains(), ...buildTrainList()].map((t) => [t.id, t])));
 
 /** Tickets on runs still to leave whose times differ on the new timetable. */
 async function ticketsToMove(now: number, from: number, load: (id: string) => Promise<Train> = loadTrain): Promise<Move[]> {
@@ -123,10 +125,11 @@ export async function startRealTimetable(ctx: CallContext): Promise<{ moved: num
     moved++;
     const day = m.now.date === m.was.date ? "" : `, ${m.was.date}`;
     const body = `${m.trainNumber} now leaves ${m.from} at ${m.now.departure} (was ${m.was.departure}${day}) on ${m.now.date} and reaches ${m.to} at ${m.now.arrival}. Your coach, berth and fare are the same.`;
-    if (m.uid && !m.uid.startsWith("counter:")) await createNotification(m.uid, { type: "ANNOUNCEMENT", title: `New timings on your ticket ${m.reference}`, body }).catch(() => undefined);
+    if (m.uid && !m.uid.startsWith("counter:")) await createNotification(m.uid, { type: "ANNOUNCEMENT", title: `New timings on your ticket ${m.reference}`, body, bookingId: m.id }).catch(() => undefined);
     if (!m.confirmed) continue;
-    const r = await deliverTicket(m.id).catch(() => null);
-    if (r && "status" in r && r.status === "SENT") emailed++;
+    const intro = `${m.trainNumber} has new timings. It now leaves ${m.from} on ${formatDateIST(m.now.date)} at ${m.now.departure} (it was ${formatDateIST(m.was.date)}, ${m.was.departure}) and reaches ${m.to} at ${m.now.arrival} (it was ${m.was.arrival}). Your PNR, coach, berth and fare are the same.`;
+    const r = await deliverTicket(m.id, { title: "New timings for your train", intro }).catch(() => null);
+    if (r && "email" in r && r.email === "SENT") emailed++;
   }
   if (known === null || moves.length) await writeAudit(ctx, { action: "timetable.realDistances", entityType: "appSettings", entityId: "timetable", after: { realFrom: from, ticketsMoved: moved, emailed } });
   return { moved, emailed };

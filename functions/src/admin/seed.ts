@@ -13,7 +13,9 @@ import {
   addDays,
   type Bus,
   formatDateIST,
+  isListedTrain,
   isPlaceholderText,
+  istToEpoch,
   todayIST,
 } from "../shared";
 
@@ -84,7 +86,9 @@ async function syncCatalogTrains(db: Firestore, trains: ReturnType<typeof buildT
       if (JSON.stringify(d.stops) === JSON.stringify(t.stops) && JSON.stringify(d.classes) === JSON.stringify(t.classes) && (d.serviceEndDate ?? null) === end && d.type === t.type) return;
       // New stations: runs that have already left finish with the stops they started with.
       const codes = (x: { code: string }[] | undefined) => (x ?? []).map((y) => y.code).join();
-      const earlier = codes(d.stops) === codes(t.stops) ? {} : { earlier: { until: now, stops: d.stops, classes: d.classes } };
+      // The same goes for new times on the current list, once its first run has left.
+      const running = isListedTrain(t) && istToEpoch(String(d.serviceStartDate ?? t.serviceStartDate), t.stops[0]!.departure!, 0) < now;
+      const earlier = codes(d.stops) === codes(t.stops) && !(running && JSON.stringify(d.stops) !== JSON.stringify(t.stops)) ? {} : { earlier: { until: now, stops: d.stops, classes: d.classes } };
       batch.update(s.ref, { stops: t.stops, stationCodes: t.stationCodes, classes: t.classes, type: t.type, ...earlier, serviceEndDate: end, updatedAt: FieldValue.serverTimestamp() });
       updated++;
       writes++;

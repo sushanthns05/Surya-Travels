@@ -55,20 +55,27 @@ describe("Train list from 26 December 2026", () => {
     for (const [k, v] of pairs) v.sort((a, b) => a - b).forEach((m, i) => i && expect(m - v[i - 1]!, k).toBeGreaterThanOrEqual(120));
   });
 
-  it("takes as long as the same route took before", () => {
-    const old = new Map(buildDemoTrains().filter((t) => runsOn(t, "2026-12-25")).map((t) => [t.number, realTrain(t) ?? t]));
-    const best = new Map<string, number>();
-    for (const t of old.values()) best.set(t.stationCodes.join("-"), Math.min(best.get(t.stationCodes.join("-")) ?? Infinity, minutes(t)));
-    let same = 0;
+  it("runs at the pace of a good express: 14109 leaves KSR at 18:50 and reaches Byndoor between 03:30 and 04:00", () => {
+    const byndoor = by.get("14109")!.stops.find((x) => x.code === "BYNR")!;
+    expect(byndoor).toMatchObject({ arrival: "03:35", dayOffset: 1 });
+    const back = by.get("24109")!;
+    const hours = (t: Train, a: string, z: string) => journeyTimes(t, t.stops.find((x) => x.code === a)!, t.stops.find((x) => x.code === z)!, "2026-12-26").durationMin / 60;
+    expect(Math.abs(hours(back, "BYNR", "SBC") - hours(by.get("14109")!, "SBC", "BYNR"))).toBeLessThan(0.5);
     for (const t of trains) {
-      const was = best.get(t.stationCodes.join("-"));
-      if (was === undefined) continue;
-      same++;
-      // The return is the partner of the quickest train out, so it can be a few minutes slower than the quickest back.
-      expect(minutes(t) - was, t.number).toBeGreaterThanOrEqual(0);
-      if (t.number.startsWith("14")) expect(minutes(t), t.number).toBe(was);
+      const km = t.stops.at(-1)!.distanceKm;
+      const kmh = (km / minutes(t)) * 60;
+      expect(kmh, t.number).toBeLessThanOrEqual(76);
+      if (km > 100 && t.type !== "Local") expect(kmh, t.number).toBeGreaterThanOrEqual(40);
     }
-    expect(same).toBe(trains.length - 4); // all but 14110 and 14128, which are new routes
+  });
+
+  it("never takes less time than the same route took before", () => {
+    const old = buildDemoTrains().filter((t) => runsOn(t, "2026-12-25")).map((t) => realTrain(t) ?? t);
+    const best = new Map<string, number>();
+    for (const t of old) best.set(t.stationCodes.join("-"), Math.min(best.get(t.stationCodes.join("-")) ?? Infinity, minutes(t)));
+    const same = trains.filter((t) => best.has(t.stationCodes.join("-")));
+    for (const t of same) expect(minutes(t), t.number).toBeGreaterThanOrEqual(best.get(t.stationCodes.join("-"))!);
+    expect(same).toHaveLength(trains.length - 4); // all but 14110 and 14128, which are new routes
   });
 
   it("has known stations, real track lengths, and times and distances that only go up", () => {
@@ -104,9 +111,9 @@ describe("Train list from 26 December 2026", () => {
   });
 
   it("lets a withdrawn train finish its last run before it disappears", () => {
-    const t = { ...by.get("14109")!, serviceEndDate: "2026-12-25" }; // reaches Karwar at 04:09 on the 26th
+    const t = { ...by.get("14109")!, serviceEndDate: "2026-12-25" }; // reaches Karwar at 06:06 on the 26th
     expect(lastRunOver(t, istToEpoch("2026-12-26", "05:00"))).toBe(false);
-    expect(lastRunOver(t, istToEpoch("2026-12-26", "11:00"))).toBe(true);
+    expect(lastRunOver(t, istToEpoch("2026-12-26", "12:30"))).toBe(true);
     expect(lastRunOver(by.get("14109")!, istToEpoch("2027-06-01", "00:00"))).toBe(false);
   });
 });

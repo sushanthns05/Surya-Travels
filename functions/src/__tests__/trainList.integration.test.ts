@@ -19,7 +19,8 @@ import { buildDemoTrains } from "../catalog/demoCatalog";
 import { catalogChanged } from "../lib/catalogCache";
 import { findTrains } from "../trains/tracking";
 import { getTrainTrackingProvider } from "../tracking/train.provider";
-import { addDays, CHART_LEAD_MS, istToEpoch, todayIST, type TrainSearchResult } from "../shared";
+import { buildTrainList } from "../catalog/trainList";
+import { addDays, CHART_LEAD_MS, istToEpoch, todayIST, trainOn, type Train, type TrainSearchResult } from "../shared";
 
 const ctx = (role: "super_admin" | "ops_admin" | null, uid: string | null = role ? `list-${role}` : null): CallContext => ({ uid, email: null, emailVerified: true, role, ip: "127.0.0.1", now: Date.now() });
 const call = <T = any>(ops: typeof publicOps, c: CallContext, op: string, data: unknown) => dispatch(ops, c, { op, data }) as Promise<T>;
@@ -31,7 +32,7 @@ const get = async (id: string) => (await bookings.doc(id).get()).data()!;
 const day = addDays(todayIST(), 20);
 const OLD = ["592006", "92611", "96001"];
 const UID = "list-passenger";
-const TICKETS = ["list-karwar", "list-tatkal", "list-unpaid", "list-none", "list-gone"];
+const TICKETS = ["list-retimed", "list-left", "list-karwar", "list-tatkal", "list-unpaid", "list-none", "list-gone"];
 const ticket = (trainNumber: string, from: string, to: string, startDate: string, departure: string, arrival: string, over: Record<string, unknown> = {}, journey: Record<string, unknown> = {}) => ({
   mode: "train", status: "CONFIRMED", paymentStatus: "PAID", isDemo: false, provider: "surya", inventoryReserved: true, uid: UID, reference: `LIST-${from}-${to}-${departure}`, pnr: "4512345678",
   chartAt: istToEpoch(startDate, departure) - CHART_LEAD_MS, waitKey: null, contact: { email: "", phone: "9000000000" }, couponCode: null, couponReserved: false, createdAt: new Date(),
@@ -125,6 +126,34 @@ describe("Switching to the new train list", () => {
     expect((await get("list-karwar")).journey).toEqual(before.journey);
     expect((await added.get()).data()!.serviceEndDate ?? null).toBeNull();
     await added.delete();
+  });
+
+  it("moves tickets to a listed train's new times, while a run that has left keeps the times it started with", async () => {
+    const ref = db().collection("trains").doc("st-14109");
+    const stored = (await ref.get()).data() as Train & { serviceStartDate: string };
+    // As it was loaded first: in service since last week, and into Karwar two hours sooner.
+    const quick = stored.stops.map((s) => (s.code === "BYNR" ? { ...s, arrival: "01:44", departure: "01:46" } : s.code === "KAWR" ? { ...s, arrival: "04:09" } : s));
+    const yesterday = addDays(todayIST(), -1);
+    await ref.update({ stops: quick, serviceStartDate: addDays(todayIST(), -7) });
+    await catalogChanged("trains");
+    const booked = { trainName: "Surya Eshwar Express", arrivalEpoch: istToEpoch(day, "04:09", 1) };
+    await bookings.doc("list-retimed").set(ticket("14109", "SBC", "KAWR", day, "18:50", "04:09", {}, booked));
+    await bookings.doc("list-left").set(ticket("14109", "SBC", "KAWR", yesterday, "18:50", "04:09", {}, { ...booked, arrivalEpoch: istToEpoch(yesterday, "04:09", 1) }));
+    expect((await call(adminOps, ctx("super_admin"), "getRealTimetable", undefined)).tickets).toBe(1);
+
+    const r = await load();
+    expect(r.retimed.moved).toBe(1);
+    const t = await get("list-retimed");
+    expect(t).toMatchObject({ status: "CONFIRMED", pnr: "4512345678", fare: { totalPaise: 102_460 }, journey: { trainNumber: "14109", journeyDate: day, departure: "18:50", arrival: "06:06", arrivalEpoch: istToEpoch(day, "06:06", 1), durationMin: 676 } });
+    expect(t.passengers[0].allocation.label).toBe("CNF / S1 / 1 / LB");
+    expect((await get("list-left")).journey.arrival).toBe("04:09");
+
+    const now = (await ref.get()).data() as Train;
+    expect(trainOn(now, yesterday, null).stops.at(-1)!.arrival).toBe("04:09");
+    expect(trainOn(now, day, null).stops).toEqual(buildTrainList().find((x) => x.number === "14109")!.stops);
+    expect((await load()).retimed.moved).toBe(0);
+    await ref.update({ serviceStartDate: stored.serviceStartDate, earlier: null });
+    await catalogChanged("trains");
   });
 
   it("gives back everything paid when the passenger cancels the moved ticket", async () => {

@@ -52,9 +52,9 @@ export interface PlanInput {
 export type PlanOutput = LinePlanResult & { sections: Map<string, SectionInfo> };
 
 /** Stretches this long have passing loops along the way, so trains going opposite ways need not wait at their ends. */
-const LOOP_KM = 25;
+const LOOP_KM = 15;
 /** Lines with this many trains a day are double track. */
-const DOUBLE_FROM = 16;
+const DOUBLE_FROM = 12;
 
 /**
  * Trains of the list of 26 December 2026 are planned on their own, apart from the last runs of the timetable before

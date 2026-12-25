@@ -132,10 +132,12 @@
 
 ## 2026-12-25 — New train list from 26 December 2026
 
-- `functions/src/catalog/trainList.json` holds Surya's own list: 978 routes with one train a day each way (14101–15078, back 24101–25078), and a train every 2 hours each way on six busy routes (15101–15209, back 25101–25209). No two trains leave the same station at the same time, and journeys take as long as before.
+- `functions/src/catalog/trainList.json` holds Surya's own list: 978 routes with one train a day each way (14101–15078, back 24101–25078), and a train every 2 hours each way on six busy routes (15101–15209, back 25101–25209). No two trains leave the same station at the same time.
 - The switch happens once, when a Super Admin loads the Surya timetable (Admin → Settings). It starts on 26 December, or the day after it is loaded if that is later. Every other train gets its last day of service the day before; its record stays for old tickets, refunds and trains still on their way.
 - Tickets on those trains move to the new train nearest their time (same class, confirmed berths, same PNR, nothing more to pay), and the passenger is emailed and may cancel before departure for everything paid. A ticket no new train can take is cancelled with a full refund. The page shows the numbers first; loading again finishes an interrupted switch.
 - The home page has a large announcement in three languages until 15 January 2027 (`NewTimetableBanner.tsx`).
+- The first version of the list was too fast. Trains now average about 75 km/h between stops (38 km/h on a ghat, 70 km/h for Locals) plus 4 to 5 minutes a stop: 14109 leaves KSR at 18:50 and reaches Byndoor at 03:35, 1½ to 2 hours before an ordinary train. Departures from the first station, stops, halts and fares did not change. Trains already at 57 km/h or less overall kept their times.
+- Loading the timetable again brings loaded trains to these times. Tickets already booked on them get the new times by notice and email (same berth and fare); a run that has already left keeps the times it started with.
 
 ## Known limitations
 

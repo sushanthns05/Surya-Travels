@@ -5,7 +5,8 @@
  *
  * trainList.json holds, for each: number, return number, name, type, classes, departure out, departure back, and the
  * stops out and back as "code km arrival departure" (minutes after leaving the first station, along the real track).
- * No two trains leave the same station at the same time.
+ * No two trains leave the same station at the same time. Trains average about 75 km/h between stops (less on a ghat),
+ * so an overnight train gets in 1½ to 2 hours before an ordinary train: 14109 leaves KSR at 18:50, Byndoor 03:35.
  */
 import LIST from "./trainList.json";
 import { classConfig } from "./fareRates";
