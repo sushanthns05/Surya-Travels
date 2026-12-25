@@ -1,4 +1,6 @@
 /** Airlines give local airport times without an offset; these turn them into moments and back. */
+import { zoneAt } from "../shared/zones";
+
 const formats = new Map<string, Intl.DateTimeFormat>();
 function format(zone: string): Intl.DateTimeFormat {
   let f = formats.get(zone);
@@ -7,7 +9,7 @@ function format(zone: string): Intl.DateTimeFormat {
 }
 /** "YYYY-MM-DDTHH:MM" on the clocks of that zone. */
 export function epochToLocal(at: number, zone: string): string {
-  const p = Object.fromEntries(format(zone).formatToParts(at).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(format(zoneAt(zone, at)).formatToParts(at).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 export function localToEpoch(local: string, zone: string): number {

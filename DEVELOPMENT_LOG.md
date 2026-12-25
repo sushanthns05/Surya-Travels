@@ -115,6 +115,12 @@
 - Crew start a bus with its number (ST-B0001), as well as its internal id. Before, only the id worked and the number gave "Bus not found".
 - The website's `Permissions-Policy` header blocked location for the whole site (`geolocation=()`), so no browser could send GPS. It is now `geolocation=(self)`, and `tests/unit/siteHeaders.test.ts` keeps it that way.
 
+## 2026-12-25 — Airport clocks that changed in 2026
+
+- Morocco has been on GMT all year since 20 September 2026, and Cuba kept summer time this winter. The suggested Casablanca and Havana flights were planned on the old clocks, so their local times were an hour out. This is also why GitHub's check failed from 23 December: its time zone data was newer than the computer the plan was made on.
+- `functions/src/shared/zones.ts` lists the recent changes (also western Canada and Manitoba), so times no longer depend on how old the time zone data of a server, phone or browser is.
+- The suggested timetable was regenerated: only flights 3007, 3008, 4021 and 4022 changed. Flights already loaded from Admin keep their old times until staff change them.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

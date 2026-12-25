@@ -8,14 +8,14 @@ import { useFlightConfig, useServerNow } from "@/components/flights/bits";
 import { useAsync } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { knownAirport, listAirlines, listAirports, loadAirports, type ReferenceInfo } from "@/services/flights";
-import { formatDateTimeIST } from "@shared";
+import { formatDateTimeIST, zoneAt } from "@shared";
 import { mark, say, tr, useLang } from "@/i18n";
 
 function Sources({ info }: { info: ReferenceInfo }) {
   return <p className="text-xs text-muted">{tr("Source: {0}. Updated {1}. {2} airports. Public data can contain mistakes.", info.sources.join(", "), formatDateTimeIST(info.updatedAt), info.airports.toLocaleString("en-IN"))}</p>;
 }
-const offsetText = (zone: string, at: number) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, timeZoneName: "shortOffset" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? "";
-const clock = (zone: string, at: number) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", hour: "2-digit", minute: "2-digit" }).format(at);
+const offsetText = (zone: string, at: number) => new Intl.DateTimeFormat("en-GB", { timeZone: zoneAt(zone, at), timeZoneName: "shortOffset" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? "";
+const clock = (zone: string, at: number) => new Intl.DateTimeFormat("en-GB", { timeZone: zoneAt(zone, at), weekday: "short", hour: "2-digit", minute: "2-digit" }).format(at);
 
 export function AirportsPage() {
   useLang();

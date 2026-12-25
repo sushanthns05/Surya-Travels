@@ -4,6 +4,7 @@
  * Times are suggestions from distance and local clocks in January 2027. No airport slot or opening hour is known here.
  */
 import { readFileSync, writeFileSync } from "node:fs";
+import { zoneAt } from "../functions/src/shared/zones.ts";
 
 const ref = JSON.parse(readFileSync(new URL("../functions/src/flights/data/reference.json", import.meta.url), "utf8"));
 const air = new Map(ref.airports.map((a) => [a[0], a]));
@@ -24,7 +25,7 @@ const PAIRS = [[1, 4], [2, 5], [3, 6], [0, 3], [1, 5], [2, 6], [0, 4]];
 
 const rad = Math.PI / 180;
 const km = (a, b) => 12742 * Math.asin(Math.sqrt(Math.sin(((b[5] - a[5]) * rad) / 2) ** 2 + Math.cos(a[5] * rad) * Math.cos(b[5] * rad) * Math.sin(((b[6] - a[6]) * rad) / 2) ** 2));
-const offset = (zone) => { const t = Date.UTC(2027, 0, 15, 12); const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(t).map((x) => [x.type, x.value])); return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - t) / 60000; };
+const offset = (zone) => { const t = Date.UTC(2027, 0, 15, 12); const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: zoneAt(zone, t), hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(t).map((x) => [x.type, x.value])); return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - t) / 60000; };
 const five = (n) => Math.round(n / 5) * 5;
 const block = (d, kind) => five(kind === "T" ? 25 + (d / 480) * 60 : 40 + (d / 830) * 60);
 const TURN = { T: 45, N: 60, W: 120 };
