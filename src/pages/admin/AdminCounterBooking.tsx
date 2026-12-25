@@ -4,8 +4,9 @@ import { Alert, Button, Money, PageHeader, SelectInput, TextInput } from "@/comp
 import { adminApi, errorMessage, publicApi } from "@/services/api";
 import { useAsync } from "@/hooks/useAsync";
 import { BERTH_LABELS } from "@/components/booking/PassengerForm";
+import { InsurancePicker } from "@/components/booking/InsurancePicker";
 import { blankIdProof, idProofPayload, IdProofFields, validateIdProof } from "@/components/booking/IdProofFields";
-import { addDays, BERTH_RULE_LABELS, berthPreferencesFor, berthRulesFor, CHILD_FREE_AGE, formatDateIST, HELD_QUOTA_HELP, HELD_QUOTAS, isHeldQuota, isTatkalClass, QUOTA_NAMES, quotaOffered, quotaPassengerError, todayIST, TRAIN_CLASS_NAMES, type BerthRule, type FareBreakdown, type Quota, type QuotaSettings, type TrainClass } from "@shared";
+import { addDays, BERTH_RULE_LABELS, berthPreferencesFor, berthRulesFor, CHILD_FREE_AGE, formatDateIST, HELD_QUOTA_HELP, HELD_QUOTAS, isHeldQuota, isTatkalClass, QUOTA_NAMES, quotaOffered, quotaPassengerError, todayIST, TRAIN_CLASS_NAMES, type BerthRule, type InsuranceChoice, type FareBreakdown, type Quota, type QuotaSettings, type TrainClass } from "@shared";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection } from "./adminCommon";
 import { BookingDetails } from "./AdminBookings";
@@ -47,6 +48,8 @@ export function AdminCounterBooking() {
   const offered = cls && quotas ? HELD_QUOTAS.filter((q) => quotaOffered(quotas, q, cls) && (q !== "PT" || isTatkalClass(cls))) : [];
   const maxPax = quota === "TQ" ? 4 : isHeldQuota(quota) ? (quotas?.quotas[quota].maxPassengers ?? 6) : 6;
   const idRequired = config?.booking?.requireIdProof ?? true;
+  const [insurance, setInsurance] = useState<InsuranceChoice | null>(null);
+  const [offerKey, setOfferKey] = useState(0);
   const [useBlocked, setUseBlocked] = useState(false);
   const [quote, setQuote] = useState<FareBreakdown | null>(null);
   const [busy, setBusy] = useState<"find" | "quote" | "book" | null>(null);
@@ -90,10 +93,11 @@ export function AdminCounterBooking() {
     setBusy("quote");
     setError(null);
     try {
-      const r = await adminApi<{ fare: FareBreakdown }>("counterQuote", { trainId: train.id, classCode: cls, quota, from, to, date, passengers: passengers().map((p) => ({ age: p.age, gender: p.gender })) });
+      const r = await adminApi<{ fare: FareBreakdown }>("counterQuote", { trainId: train.id, classCode: cls, quota, from, to, date, passengers: passengers().map((p) => ({ age: p.age, gender: p.gender })), insurance });
       setQuote(r.fare);
     } catch (e) {
       setError(errorMessage(e));
+      setOfferKey((k) => k + 1);
     } finally {
       setBusy(null);
     }
@@ -111,7 +115,7 @@ export function AdminCounterBooking() {
     setError(null);
     try {
       const r = await adminApi<Result>("createCounterBooking", {
-        booking: { mode: "train", trainId: train.id, date, from, to, classCode: cls, quota, passengers: passengers(), berthRule: rule, quotedTotalPaise: quote.totalPaise, idProof: idProofPayload(idProof), contact: { phone: phone.trim(), email: email.trim().toLowerCase() }, idempotencyKey: key },
+        booking: { mode: "train", trainId: train.id, date, from, to, classCode: cls, quota, passengers: passengers(), berthRule: rule, quotedTotalPaise: quote.totalPaise, insurance, idProof: idProofPayload(idProof), contact: { phone: phone.trim(), email: email.trim().toLowerCase() }, idempotencyKey: key },
         method,
         ...(payRef.trim() ? { paymentReference: payRef.trim() } : {}),
         useBlocked: quota === "GN" && useBlocked,
@@ -134,6 +138,7 @@ export function AdminCounterBooking() {
     setBerthRule("NONE");
     setIdProof(blankIdProof());
     setIdErrors({});
+    setInsurance(null);
     setQuote(null);
     setKey(newKey());
   };
@@ -215,6 +220,8 @@ export function AdminCounterBooking() {
                 <TextInput label="Customer mobile" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
                 <TextInput label="Customer email (ticket is sent here)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
               </div>
+
+              <div className="px-4 pb-4"><InsurancePicker key={offerKey} mode="train" value={insurance} onChange={(v) => { setInsurance(v); setQuote(null); }} /></div>
 
               <div className="flex flex-wrap items-center gap-3 border-t border-line p-4">
                 <Button variant="outline" loading={busy === "quote"} onClick={getQuote}>Get fare</Button>

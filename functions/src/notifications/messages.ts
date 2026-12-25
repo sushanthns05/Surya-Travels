@@ -8,7 +8,7 @@ import { logger } from "firebase-functions";
 import { jsPDF } from "jspdf";
 import QR from "qrcode";
 import { db } from "../lib/firebase";
-import { boardingOf, CLAIM_REASON_LABELS, formatDateIST, formatINR, QUOTA_NAMES, type BoardingPoint, type BookingClaim, type Quota } from "../shared";
+import { boardingOf, CLAIM_REASON_LABELS, formatDateIST, formatINR, insuranceText, insuredNames, QUOTA_NAMES, type BoardingPoint, type BookingClaim, type Quota } from "../shared";
 import { SURYA_CONTACT } from "../shared/defaultContent";
 import { buildChartPdf, buildTicketPdf, formatPnr, ticketCheckUrl, type ChartPdfRow, type TicketPdfBooking } from "../shared/ticketPdf";
 import { sendEmail, type DeliveryStatus } from "./delivery";
@@ -103,8 +103,10 @@ export async function deliverTicket(bookingId: string, update?: { title: string;
     if (b.status !== "CONFIRMED") return { skipped: `The booking is ${b.status.toLowerCase().replace("_", " ")}, so there is no ticket to send.` };
     const sup = await support();
     const link = b.uid.startsWith("counter:") ? ticketCheckUrl(b) : `${SITE}/booking/confirmation/${bookingId}`;
+    const insured = insuredNames(b);
+    const cover = insured.length ? insuranceText(b.insurance!, insured) : "";
     const text =
-      `${update ? `${update.title}. ${update.intro}\n\nTicket ${b.reference}.` : `Your Surya Travels ticket ${b.reference} is confirmed.`}${b.pnr ? ` PNR: ${formatPnr(b.pnr)}.` : ""}\n\n${journeyLine(b)}\n\n${passengerLines(b).join("\n")}\n\nTotal paid: ${formatINR(b.fare.totalPaise)}\n` +
+      `${update ? `${update.title}. ${update.intro}\n\nTicket ${b.reference}.` : `Your Surya Travels ticket ${b.reference} is confirmed.`}${b.pnr ? ` PNR: ${formatPnr(b.pnr)}.` : ""}\n\n${journeyLine(b)}\n\n${passengerLines(b).join("\n")}\n\nTotal paid: ${formatINR(b.fare.totalPaise)}\n${cover ? `\n${cover}\n` : ""}` +
       (b.mode === "train" && b.passengers.some((p) => p.allocation && /^(RAC|WL)/.test(p.allocation.label))
         ? `\nRAC and waitlisted passengers move up automatically as berths free up. The final status is emailed when the chart is prepared, 4 hours before departure.\n`
         : b.mode === "train" && !b.chartPrepared
@@ -119,7 +121,7 @@ export async function deliverTicket(bookingId: string, update?: { title: string;
         update?.title ?? "Your ticket is confirmed",
         update ? `${update.intro} Your updated e-ticket is attached.` : "Thank you for booking with Surya Travels. Your e-ticket is attached to this email.",
         b,
-        `<p style="margin:14px 0 0">Total paid: <b>${esc(formatINR(b.fare.totalPaise))}</b></p><p style="margin:14px 0 0"><a href="${esc(link)}" style="background:#f59e0b;color:#142b4a;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold">View ticket</a></p>${b.mode === "train" && !b.chartPrepared ? `<p style="margin:14px 0 0;font-size:14px">The chart is prepared 4 hours before departure; we'll email your final berth details then.</p>` : ""}`,
+        `<p style="margin:14px 0 0">Total paid: <b>${esc(formatINR(b.fare.totalPaise))}</b></p>${cover ? `<p style="margin:14px 0 0;font-size:13px">${esc(cover)}</p>` : ""}<p style="margin:14px 0 0"><a href="${esc(link)}" style="background:#f59e0b;color:#142b4a;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold">View ticket</a></p>${b.mode === "train" && !b.chartPrepared ? `<p style="margin:14px 0 0;font-size:14px">The chart is prepared 4 hours before departure; we'll email your final berth details then.</p>` : ""}`,
         sup,
       ),
       attachments: [await ticketAttachment(b, sup)],
@@ -161,7 +163,7 @@ export async function deliverNotConfirmed(bookingId: string, refundPaise: number
     const b = await load(bookingId);
     if (!b) return;
     const sup = await support();
-    const refund = refundPaise > 0 ? `A refund of ${formatINR(refundPaise)} (fare minus ₹60 clerkage per passenger) has been started and will reach your original payment method.` : "";
+    const refund = refundPaise > 0 ? `A refund of ${formatINR(refundPaise)} (fare minus ₹60 clerkage per passenger${b.insurance ? ", plus your travel insurance premium" : ""}) has been started and will reach your original payment method.` : "";
     const email = await sendEmail({
       to: b.contact.email,
       subject: `Not confirmed: ${b.reference} · ${b.journey.trainNumber} · ${formatDateIST(b.journey.journeyDate)}`,

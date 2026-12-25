@@ -15,7 +15,8 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { idempotentId, randomCode } from "../lib/ids";
 import { demoPaymentsEnabled } from "../lib/settings";
-import { todayIST, formatINR } from "../shared";
+import { chooseInsurance } from "../insurance/service";
+import { insurableFlyers, todayIST, formatINR, type BookingInsurance } from "../shared";
 import { passengerProblems, type FlightBookingInput, type FlightBookingStatus, type FlightBookingView, type FlightOffer, type FlightPassengerInput, type FlightSearch, type PaxType, type Price } from "../shared/flights";
 import { ProviderError, type OrderPassenger, type ProviderOrder } from "./booking/provider";
 import { notifyFlight } from "./notify";
@@ -39,7 +40,8 @@ export interface FlightBookingDoc {
   passengers: { offerPassengerId: string; type: PaxType; title: string; name: string; familyName: string; document: string | null; ticketNumber?: string | null }[];
   contact: { email: string; phone: string };
   services: { id: string; label: string; quantity: number; pricePaise: number; price: Price }[];
-  fare: { totalPaise: number; basePaise: number | null; taxPaise: number | null; serviceFeePaise: number; servicesPaise: number; rate: number };
+  fare: { totalPaise: number; basePaise: number | null; taxPaise: number | null; serviceFeePaise: number; servicesPaise: number; insurancePaise?: number; rate: number };
+  insurance?: BookingInsurance | null;
   expiresAt: number;
   departEpoch: number;
   arriveEpoch: number;
@@ -86,7 +88,8 @@ export function view(id: string, b: FlightBookingDoc): FlightBookingView {
     passengers: b.passengers.map((p) => ({ name: p.name, type: p.type, title: p.title, document: p.document, ticketNumber: b.status === "CONFIRMED" ? (p.ticketNumber ?? null) : null })),
     contact: b.contact,
     services: b.services.map((s) => ({ label: s.label, quantity: s.quantity, pricePaise: s.pricePaise })),
-    fare: { totalPaise: b.fare.totalPaise, basePaise: b.fare.basePaise, taxPaise: b.fare.taxPaise, serviceFeePaise: b.fare.serviceFeePaise, servicesPaise: b.fare.servicesPaise },
+    fare: { totalPaise: b.fare.totalPaise, basePaise: b.fare.basePaise, taxPaise: b.fare.taxPaise, serviceFeePaise: b.fare.serviceFeePaise, servicesPaise: b.fare.servicesPaise, insurancePaise: b.fare.insurancePaise ?? 0 },
+    insurance: b.insurance ?? null,
     expiresAt: b.expiresAt,
     createdAt: b.createdAtMs,
     airlinePnr: b.order?.airlinePnr ?? null,
@@ -130,7 +133,9 @@ export async function createFlightBooking(ctx: CallContext, input: FlightBooking
   });
   if (new Set(input.services.map((s) => s.id)).size !== input.services.length || services.some((s) => s.price.currency !== offer.total.currency)) fail("failed-precondition", "An extra you chose is no longer available. Please choose again.");
   const servicesPaise = services.reduce((n, s) => n + s.pricePaise, 0);
-  const totalPaise = inr.totalPaise + servicesPaise;
+  const insurance = await chooseInsurance("flight", input.insurance, insurableFlyers(passengers.map((x) => offer.passengers.find((o) => o.id === x.offerPassengerId)!)), offer.slices.length);
+  const insurancePaise = insurance?.totalPaise ?? 0;
+  const totalPaise = inr.totalPaise + servicesPaise + insurancePaise;
   if (totalPaise !== input.acceptedTotalPaise) fail("aborted", `The price is now ${formatINR(totalPaise)}. Please check it before you pay.`, { totalPaise });
 
   const segs = offer.slices.flatMap((s) => s.segments);
@@ -146,7 +151,8 @@ export async function createFlightBooking(ctx: CallContext, input: FlightBooking
     passengers: passengers.map((x) => ({ offerPassengerId: x.offerPassengerId, type: offer.passengers.find((o) => o.id === x.offerPassengerId)!.type, title: x.title, name: `${x.givenName} ${x.familyName}`, familyName: x.familyName, document: x.passport ? maskDocument(x.passport.number) : null })),
     contact: input.contact,
     services,
-    fare: { totalPaise, basePaise: inr.basePaise, taxPaise: inr.taxPaise, serviceFeePaise: inr.serviceFeePaise, servicesPaise, rate: inr.rate },
+    fare: { totalPaise, basePaise: inr.basePaise, taxPaise: inr.taxPaise, serviceFeePaise: inr.serviceFeePaise, servicesPaise, insurancePaise, rate: inr.rate },
+    insurance,
     expiresAt: Math.min(offer.expiresAt - 60_000, ctx.now + PAY_WINDOW_MS),
     departEpoch: segs[0]!.departEpoch,
     arriveEpoch: segs[segs.length - 1]!.arriveEpoch,
@@ -402,8 +408,8 @@ export async function quoteFlightCancellation(ctx: CallContext, id: string, asSt
   const c = await ask(supplierOf(b).quoteCancellation(b.order.id));
   if (!c.refund) return fail("failed-precondition", "The airline did not say how much it will refund. Please contact support.");
   if (c.refund.currency !== b.offer.total.currency) return fail("failed-precondition", "The airline refunds this fare in another way. Please contact support.");
-  // The airline's refund at the rate the customer paid; our service fee is not part of the airline fare.
-  const refundPaise = Math.min(b.payment!.amountPaise - b.fare.serviceFeePaise, Math.floor(Number(c.refund.amount) * b.fare.rate) * 100);
+  // The airline's refund at the rate the customer paid; our service fee and the insurance are not part of the airline fare.
+  const refundPaise = Math.min(b.payment!.amountPaise - b.fare.serviceFeePaise - (b.fare.insurancePaise ?? 0), Math.floor(Number(c.refund.amount) * b.fare.rate) * 100);
   await flightRef(id).update({ cancelQuote: { id: c.id, refundPaise, expiresAt: c.expiresAt }, ...stamp() });
   return { quoteId: c.id, refundPaise, paidPaise: b.payment!.amountPaise, expiresAt: c.expiresAt };
 }

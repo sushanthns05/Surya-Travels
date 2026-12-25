@@ -43,12 +43,14 @@ export const SURYA_POLICIES = {
     "On a confirmed train ticket you can cancel some of the passengers and let the others travel. Each passenger's refund is worked out from their own share of the fare and their own status. At least one passenger aged 12 or over must stay on the ticket. Bus bookings are cancelled as a whole.",
     `Buses: ${slabText("bus")}.`,
     "The convenience fee and GST on it are not refundable. If Surya Travels cancels a service, the full fare is refunded.",
+    "Travel insurance is optional and is sold by the insurance company named at checkout. Its premium is not refundable when you cancel. It is refunded if the booking could not be confirmed or if Surya Travels cancels the service.",
     "Refund claims (trains): if your train was cancelled, left your station 3 hours or more late and you did not travel, or you could not travel for another reason, open the ticket and choose Claim a refund within 3 days of the journey. We check each claim against our records. For a cancelled train everything you paid is refunded; for a long delay, the fare. In other cases a refund is not guaranteed.",
     "Refunds are returned to the account you paid from. A refund is shown as successful only after it has been sent.",
   ].join("\n\n"),
   privacy: [
     "Surya Travels collects only what is needed to book and run your journey: your name, email and mobile number, each passenger's name, age and gender, the type and last 4 characters of one passenger's photo ID, and your payment reference (UTR). We never ask for a full Aadhaar or other ID number, your UPI PIN or card details.",
     "Passenger details are visible only to you and to authorised Surya Travels staff who handle bookings and support. We use your contact details to send booking, payment, journey and refund updates.",
+    "If you choose travel insurance, we share the insured passengers' names, ages, genders and journey, and your contact details, with the insurance company you chose, so that it can cover them and settle claims.",
     "Location is used only on the live-tracking pages that need it, and only with your permission.",
     `To correct or delete your details, email ${SURYA_CONTACT.email}.`,
   ].join("\n\n"),
@@ -65,6 +67,7 @@ export const SURYA_FAQS = [
   { question: "What can I change after booking a train ticket?", answer: "Open the ticket from My Account → Bookings. Until the chart is prepared you can choose a later boarding station, and until 24 hours before departure you can transfer a confirmed ticket once to a close family member. The fare and the berth stay the same.", category: "Train", order: 8 },
   { question: "Can I book a train after its chart is prepared?", answer: "Yes, if berths are still vacant. This is called current booking. Only confirmed berths are sold, and booking closes shortly before departure. The Vacant berths page shows which berths are empty.", category: "Train", order: 9 },
   { question: "What if my waitlisted ticket is not confirmed?", answer: "If everyone on the ticket is still waitlisted when the chart is prepared, it is cancelled and refunded, less a small charge per passenger. If you ticked the box to move to another train, we first look for confirmed berths for all of you on another Surya train between the same stations in the same class. You can change that choice on the ticket until the chart is prepared.", category: "Train", order: 10 },
+  { question: "How does travel insurance work?", answer: "It is optional. Where it is offered, you choose an insurance company at checkout and see its price, the sums insured and its terms before you pay. The price is between ₹0.25 and ₹0.75 for each passenger on each journey. Children under 5 and passengers who are still waitlisted are not covered. The insurance company settles claims: its contact details and policy number are on your ticket.", category: "General", order: 11 },
 ];
 
 /** True for pre-launch placeholder text that must never be shown to customers. */

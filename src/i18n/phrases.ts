@@ -17,7 +17,7 @@ export const PHRASES: string[] = [
   "Book anyway (RAC or waitlist is fine)", "Only if everyone gets a confirmed berth", "Only if everyone is confirmed in the same coach", "Only if confirmed with at least one lower berth",
   "Daily", "lower", "upper", "sleeper", "seater",
   // Fare lines
-  "Base fare ({0} × {1})", "Base fare incl. {0} ({1} × {2})", "Base fare incl. Tatkal {0} per seat ({1} seats)", "Base fare incl. Tatkal {0} per seat ({1} seat)", "Base fare ({0} seats)", "Base fare ({0} seat)", "Base fare", "Discount", "Discount ({0})", "Convenience fee", "GST on convenience fee ({0}%)", "{0} concession {1}% ({2} passengers)", "{0} concession {1}% ({2} passenger)", "Senior citizen", "Child", "Women's",
+  "Base fare ({0} × {1})", "Base fare incl. {0} ({1} × {2})", "Base fare incl. Tatkal {0} per seat ({1} seats)", "Base fare incl. Tatkal {0} per seat ({1} seat)", "Base fare ({0} seats)", "Base fare ({0} seat)", "Base fare", "Discount", "Discount ({0})", "Convenience fee", "GST on convenience fee ({0}%)", "Travel insurance ({0} × {1})", "{0} concession {1}% ({2} passengers)", "{0} concession {1}% ({2} passenger)", "Senior citizen", "Child", "Women's",
   "Smart Fare +{0}% and Tatkal {1}", "Smart Fare +{0}% and Premium Tatkal +{1}%", "Smart Fare +{0}%", "Premium Tatkal +{0}%", "Tatkal {0}",
   "Travel today (+{0}%)", "Travel tomorrow (+{0}%)", "Travel in {0} days (+{1}%)", "Weekend departure (+{0}%)", "Long distance, {0} km (+{1}%)",
   "paid", "confirmed", "cancelled", "expired", "pending payment", "partially refunded", "awaiting verification", "AWAITING VERIFICATION",
@@ -181,4 +181,6 @@ export const PHRASES: string[] = [
   "A passport is needed for this trip",
   "The passport expires before the trip ends",
   "Two passengers have the same name",
+  "This travel insurance is no longer offered. Choose another company, or continue without insurance.",
+  "Travel insurance from {0} now costs {1} for each passenger. Nothing was booked. Please choose again.",
 ];

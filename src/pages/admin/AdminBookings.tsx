@@ -199,7 +199,7 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
             <tbody>{b.passengers.map((p, i) => <tr key={i}><td>{i + 1}</td><td>{p.name}</td><td>{p.age}</td><td>{GENDER_LABEL[p.gender]}</td><td>{b.mode === "bus" ? p.seatId : p.allocation?.label ?? "—"}</td></tr>)}</tbody>
           </table>
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-canvas p-3 text-xs sm:grid-cols-4">
-            <span>Base <Money paise={b.fare.basePaise} /></span><span>Fees <Money paise={b.fare.convenienceFeePaise + b.fare.taxPaise} /></span><span>Discount −<Money paise={b.fare.discountPaise} /></span><b>Total <Money paise={b.fare.totalPaise} /></b>
+            <span>Base <Money paise={b.fare.basePaise} /></span><span>Fees <Money paise={b.fare.convenienceFeePaise + b.fare.taxPaise} /></span><span>Discount −<Money paise={b.fare.discountPaise} /></span>{b.insurance && <span>Insurance ({b.insurance.company}) <Money paise={b.insurance.totalPaise} /></span>}<b>Total <Money paise={b.fare.totalPaise} /></b>
           </div>
           {canEdit && <UpiReview b={b} onDone={async (text) => { setDone(text); await load(); onChanged(); }} />}
           {b.refund && <RefundControls b={b} canEdit={canEdit} onDone={async (text, ok) => { if (ok) { setError(null); setDone(text); } else { setDone(null); setError(text); } await load(); onChanged(); }} />}

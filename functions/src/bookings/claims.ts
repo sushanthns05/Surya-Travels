@@ -14,7 +14,7 @@ import { getSettings } from "../lib/settings";
 import { getRetimeFrom } from "../lib/timetable";
 import type { CallContext } from "../lib/context";
 import {
-  boardingOf, CLAIM_REASON_LABELS, CLAIM_REASONS, formatDateTimeIST, formatINR, MAX_CLAIMS_PER_BOOKING, rupeesToPaise, trainOn, WAITLIST_CLERKAGE_RUPEES,
+  boardingOf, CLAIM_REASON_LABELS, CLAIM_REASONS, formatDateTimeIST, formatINR, MAX_CLAIMS_PER_BOOKING, premiumFor, rupeesToPaise, trainOn, WAITLIST_CLERKAGE_RUPEES,
   type BookingClaim, type BookingSettings, type ClaimReason, type ClaimStatus,
 } from "../shared";
 import { loadTrain, scheduleId } from "../trains/service";
@@ -97,7 +97,7 @@ function bookingBlocked(b: BookingDoc, rules: BookingSettings, now: number): str
 export function claimAmounts(b: BookingDoc, reason: ClaimReason, positions: number[]): { suggestedPaise: number; maxPaise: number } {
   const whole = positions.length === activePassengers(b).length;
   const fare = netFareOf(b, positions);
-  const maxPaise = fare + (whole ? b.fare.convenienceFeePaise + b.fare.taxPaise : 0);
+  const maxPaise = fare + premiumFor(b, positions) + (whole ? b.fare.convenienceFeePaise + b.fare.taxPaise : 0);
   if (reason === "TRAIN_CANCELLED") return { suggestedPaise: maxPaise, maxPaise };
   if (reason === "LONG_DELAY") return { suggestedPaise: fare, maxPaise };
   const waiting = positions.filter((i) => b.passengers[i]!.allocation?.status === "WL");

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router";
 import { clsx } from "clsx";
-import { Armchair, BarChart3, FileQuestion, Building2, MapPinned, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Radio, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink, ClipboardList, BadgeCheck, Plane, Store , Zap, UtensilsCrossed } from "lucide-react";
+import { Armchair, BarChart3, FileQuestion, Building2, MapPinned, CalendarClock, FileText, LifeBuoy, LogOut, Menu, Radio, Route as RouteIcon, ScrollText, Settings, Tag, Ticket, Train, Bus, Users, Wallet, X, ExternalLink, ClipboardList, BadgeCheck, Plane, Store , Zap, UtensilsCrossed, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { Badge } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
@@ -22,6 +22,7 @@ import { AdminPaymentApprovals } from "./AdminPaymentApprovals";
 import { AdminRefunds } from "./AdminRefunds";
 import { AdminClaims } from "./AdminClaims";
 import { AdminMeals } from "./AdminMeals";
+import { AdminInsurance } from "./AdminInsurance";
 import { AdminUsers } from "./AdminUsers";
 import { AdminCoupons } from "./AdminCoupons";
 import { AdminContent } from "./AdminContent";
@@ -47,6 +48,7 @@ const NAV: { to: string; label: string; icon: typeof BarChart3; roles: AdminRole
   { to: "claims", label: "Refund claims", icon: FileQuestion, roles: ALL },
   { to: "refunds", label: "Refunds", icon: Wallet, roles: ALL },
   { to: "meals", label: "Meals", icon: UtensilsCrossed, roles: ALL },
+  { to: "insurance", label: "Insurance", icon: ShieldCheck, roles: ALL },
   { to: "trains", label: "Trains", icon: Train, roles: ALL },
   { to: "buses", label: "Buses & operators", icon: Bus, roles: ALL },
   { to: "aviation", label: "Aviation", icon: Plane, roles: ALL },
@@ -117,6 +119,7 @@ export default function AdminApp() {
             <Route path="counter" element={<AdminCounterBooking />} />
             <Route path="claims" element={<AdminClaims />} />
             <Route path="meals" element={<AdminMeals />} />
+            <Route path="insurance" element={<AdminInsurance />} />
             <Route path="refunds" element={<AdminRefunds />} />
             <Route path="trains" element={<AdminTrains />} />
             <Route path="buses" element={<AdminBuses />} />

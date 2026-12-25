@@ -3,6 +3,7 @@ import { TRAIN_CLASSES, ADMIN_ROLES } from "./types";
 import { isValidDateString, isValidTime } from "./time";
 import { BERTH_PREFERENCES, BERTH_RULES } from "./berths";
 import { QUOTAS } from "./tatkal";
+import { insuranceChoiceSchema } from "./insurance";
 
 export const INDIAN_MOBILE_RE = /^[6-9]\d{9}$/;
 
@@ -90,6 +91,7 @@ export const trainBookingInputSchema = z.object({
   /** If everyone is still waitlisted when the chart is prepared, move the ticket to another train instead of cancelling it. */
   alternateOk: z.boolean().optional(),
   couponCode: couponCodeSchema.optional().nullable(),
+  insurance: insuranceChoiceSchema.optional().nullable(),
   idempotencyKey: idempotencyKeySchema,
 });
 
@@ -103,6 +105,7 @@ export const busBookingInputSchema = z.object({
   contact: contactSchema,
   idProof: idProofSchema.optional().nullable(),
   couponCode: couponCodeSchema.optional().nullable(),
+  insurance: insuranceChoiceSchema.optional().nullable(),
   idempotencyKey: idempotencyKeySchema,
 });
 

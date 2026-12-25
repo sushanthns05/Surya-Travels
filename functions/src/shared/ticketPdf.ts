@@ -6,6 +6,7 @@ import { formatDateIST, formatDuration } from "./time";
 import { formatINR } from "./pricing";
 import { QUOTA_NAMES, type Quota } from "./tatkal";
 import { ID_PROOF_LABELS, type IdProofType } from "./schemas";
+import { insuranceText, insuredNames, type BookingInsurance } from "./insurance";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type JsPdfCtor = new (opts: { unit: "pt"; format: "a4"; orientation?: "portrait" | "landscape" }) => any;
@@ -32,6 +33,7 @@ export interface TicketPdfBooking {
   bookedAtMs?: number | null;
   /** Photo ID given at booking (type and last 4 characters) and the position of its passenger. */
   idProof?: { type: string; last4: string; passenger: number } | null;
+  insurance?: BookingInsurance | null;
 }
 
 const GENDER: Record<string, string> = { M: "Male", F: "Female", O: "Other" };
@@ -161,10 +163,15 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
   doc.setFontSize(11);
   doc.text("Fare summary", 40, y);
   doc.setFont("helvetica", "normal");
+  const insured = insuredNames(b);
+  if (insured.length) {
+    doc.setFontSize(8.5);
+    doc.text(doc.splitTextToSize(insuranceText(b.insurance!, insured), W - 380), 340, y);
+  }
   doc.setFontSize(10);
   for (const l of b.fare.lines) {
     y += 16;
-    doc.text(l.label, 40, y);
+    doc.text(l.label.replace(/₹/g, "Rs. "), 40, y, { maxWidth: 205 });
     doc.text(l.amountPaise < 0 ? `- ${rs(-l.amountPaise)}` : rs(l.amountPaise), 300, y, { align: "right" });
   }
   y += 18;

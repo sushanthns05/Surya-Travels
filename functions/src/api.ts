@@ -4,7 +4,7 @@
  */
 import { loadTrain } from "./trains/service";
 import { flightAdminOps, flightCustomerOps, flightPaymentOps, flightPublicOps } from "./flights/ops";
-import { LANGS, mealLinesSchema, TRAIN_DELAY_REASONS, BUS_DELAY_REASONS, type TrainDelayReason, type BusDelayReason } from "./shared";
+import { INSURANCE_MODES, insuranceChoiceSchema, LANGS, mealLinesSchema, TRAIN_DELAY_REASONS, BUS_DELAY_REASONS, type TrainDelayReason, type BusDelayReason } from "./shared";
 import { nearbyTrainStations } from "./trains/service";
 import { availabilityCalendar, findAlternatives, findConnections } from "./trains/findSeat";
 import * as live from "./realtime/tatkal";
@@ -58,6 +58,7 @@ import { decideRefundClaim, fileRefundClaim, getClaimOptions, listRefundClaims, 
 import { getVacantBerths } from "./trains/vacantBerths";
 import { getCoachOrder, getCoachPosition } from "./trains/coaches";
 import * as meals from "./meals/service";
+import * as insurance from "./insurance/service";
 import { removePushToken, savePushToken } from "./notifications/push";
 import { deleteStation, listAllStations, listCustomStations, stationInputSchema, upsertStation } from "./stations/service";
 
@@ -210,6 +211,13 @@ export const publicOps: OpMap = {
     rate: { limit: 30, windowSec: 300 },
     handler: async (ctx, q) => getPnrStatus(q.pnr, ctx.now),
   }),
+  // Insurance companies a customer can choose at checkout, with their premium and cover.
+  insuranceOptions: op({
+    schema: z.object({ mode: z.enum(INSURANCE_MODES) }),
+    access: "public",
+    rate: { limit: 60, windowSec: 60 },
+    handler: (_ctx, q) => insurance.insuranceOptions(q.mode),
+  }),
   // Berths nobody holds on one train run after its chart is prepared (nothing about passengers).
   vacantBerths: op({
     schema: z.object({ trainId: docId, startDate: dateSchema, classCode: trainClassSchema.optional() }),
@@ -275,8 +283,8 @@ export const customerOps: OpMap = {
   }),
   quoteBooking: op({
     schema: z.discriminatedUnion("mode", [
-      z.object({ mode: z.literal("train"), trainId: docId, classCode: trainClassSchema, quota: trainQuotaSchema.optional(), date: dateSchema.optional(), from: stationCode, to: stationCode, passengers: z.array(z.object({ age: z.coerce.number().int().min(1).max(120), gender: quoteGender })).min(1).max(6), couponCode: couponCodeSchema.optional().nullable() }),
-      z.object({ mode: z.literal("bus"), busId: docId, seatIds: z.array(z.string().min(1).max(8)).min(1).max(10), quota: z.enum(["GN", "TQ"]).optional(), boardingPointId: z.string().min(1).max(40).optional(), droppingPointId: z.string().min(1).max(40).optional(), couponCode: couponCodeSchema.optional().nullable() }),
+      z.object({ mode: z.literal("train"), trainId: docId, classCode: trainClassSchema, quota: trainQuotaSchema.optional(), date: dateSchema.optional(), from: stationCode, to: stationCode, passengers: z.array(z.object({ age: z.coerce.number().int().min(1).max(120), gender: quoteGender })).min(1).max(6), couponCode: couponCodeSchema.optional().nullable(), insurance: insuranceChoiceSchema.optional().nullable() }),
+      z.object({ mode: z.literal("bus"), busId: docId, seatIds: z.array(z.string().min(1).max(8)).min(1).max(10), quota: z.enum(["GN", "TQ"]).optional(), boardingPointId: z.string().min(1).max(40).optional(), droppingPointId: z.string().min(1).max(40).optional(), couponCode: couponCodeSchema.optional().nullable(), passengers: z.array(z.object({ age: z.coerce.number().int().min(1).max(120) })).min(1).max(10).optional(), insurance: insuranceChoiceSchema.optional().nullable() }),
     ]),
     access: "user",
     rate: { limit: 60, windowSec: 60 },
@@ -504,6 +512,13 @@ export const adminOps: OpMap = {
   }),
   getCoachOrder: op({ schema: z.object({ trainId: docId }), access: ALL_ADMINS, handler: (_ctx, q) => getCoachOrder(q.trainId) }),
   setCoachOrder: op({ schema: S.coachOrderSchema, access: OPS, handler: (ctx, i) => changes(["trains"], admin.setCoachOrder(ctx, i)) }),
+  listInsuranceCompanies: op({ schema: z.object({}), access: ALL_ADMINS, handler: () => insurance.listInsuranceCompanies() }),
+  upsertInsuranceCompany: op({ schema: S.insuranceCompanySchema, access: OPS, handler: (ctx, i) => insurance.upsertInsuranceCompany(ctx, i) }),
+  listInsuredPassengers: op({
+    schema: z.object({ from: dateSchema, to: dateSchema, companyId: docId.optional() }),
+    access: ALL_ADMINS,
+    handler: (_ctx, q) => insurance.listInsuredPassengers(q),
+  }),
   listMealItems: op({ schema: z.object({}), access: ALL_ADMINS, handler: () => meals.listMealItems() }),
   upsertMealItem: op({ schema: S.mealItemSchema, access: OPS, handler: (ctx, i) => meals.upsertMealItem(ctx, i) }),
   listMealOrders: op({
@@ -651,7 +666,7 @@ export const adminOps: OpMap = {
     handler: (ctx, q) => setBlockedBerths(ctx, q),
   }),
   counterQuote: op({
-    schema: z.object({ trainId: docId, classCode: trainClassSchema, quota: trainQuotaSchema.default("GN"), from: stationCode, to: stationCode, date: dateSchema, passengers: z.array(z.object({ age: z.number().int().min(1).max(120), gender: quoteGender })).min(1).max(6) }),
+    schema: z.object({ trainId: docId, classCode: trainClassSchema, quota: trainQuotaSchema.default("GN"), from: stationCode, to: stationCode, date: dateSchema, passengers: z.array(z.object({ age: z.number().int().min(1).max(120), gender: quoteGender })).min(1).max(6), insurance: insuranceChoiceSchema.optional().nullable() }),
     access: OPS,
     handler: (ctx, q) => quoteBooking(ctx, { mode: "train", ...q } as never, { counter: true }),
   }),

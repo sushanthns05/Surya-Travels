@@ -4,6 +4,7 @@ import { clsx } from "clsx";
 import QRCode from "qrcode";
 import { CheckCircle2, Download, Home, Printer, Ticket, XCircle, Clock, Undo2 } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, Modal, Money, Spinner, StatusBadge } from "@/components/common/ui";
+import { InsuranceDetails } from "@/components/booking/InsuranceDetails";
 import { FareSummary } from "@/components/booking/FareSummary";
 import { canCancelSome, CancelPassengers, travelling } from "@/components/booking/CancelPassengers";
 import { OtherWays } from "@/components/trains/OtherWays";
@@ -21,7 +22,7 @@ import { downloadTicketPdf } from "@/utils/ticketPdf";
 import { useResume } from "@/app/newRelease";
 import { formatPnr, idProofLine, ticketCheckUrl } from "@shared/ticketPdf";
 import { GENDER_LABEL } from "@/utils/bookingText";
-import { formatDateIST, formatDateTimeIST,formatINR, QUOTA_NAMES, type Quota } from "@shared";
+import { formatDateIST, formatDateTimeIST, formatINR, insuredNames, QUOTA_NAMES, type Quota } from "@shared";
 import { sayDuration, say, tr, useLang } from "@/i18n";
 
 export function ConfirmationPage() {
@@ -188,7 +189,10 @@ export function ConfirmationPage() {
           <CoachStrip className="relative px-5 pt-5" trainId={j.trainId} station={j.boardAt?.code ?? j.from} mine={b.passengers.flatMap((p) => (p.allocation?.status !== "CAN" && p.allocation?.coach ? [p.allocation.coach] : []))} />
         )}
         <div className="relative grid gap-6 p-5 sm:grid-cols-2">
-          <FareSummary fare={b.fare} title={tr("Fare")} />
+          <div className="space-y-6">
+            <FareSummary fare={b.fare} title={tr("Fare")} />
+            {b.insurance && insuredNames(b).length > 0 && <InsuranceDetails insurance={b.insurance} names={insuredNames(b)} />}
+          </div>
           <div className="text-sm">
             <h2 className="font-semibold">{tr("Details")}</h2>
             <dl className="mt-3 space-y-2">
@@ -290,7 +294,7 @@ export function CancelDialog({ open, onClose, booking }: { open: boolean; onClos
           <dl className="space-y-1.5 rounded-lg bg-canvas p-3">
             <div className="flex justify-between"><dt>{whole ? tr("Total paid") : tr("Paid for these passengers")}</dt><dd><Money paise={quote.totalPaidPaise ?? booking.fare.totalPaise} /></dd></div>
             <div className="flex justify-between text-muted"><dt>{tr("Cancellation charges")}</dt><dd>− <Money paise={quote.cancellationChargePaise ?? 0} /></dd></div>
-            {whole && <div className="flex justify-between text-muted"><dt>{tr("Non-refundable fee & GST")}</dt><dd>− <Money paise={quote.nonRefundablePaise ?? 0} /></dd></div>}
+            {!!quote.nonRefundablePaise && <div className="flex justify-between gap-3 text-muted"><dt>{!whole ? tr("Non-refundable insurance") : booking.insurance ? tr("Non-refundable fee, GST and insurance") : tr("Non-refundable fee & GST")}</dt><dd className="whitespace-nowrap">− <Money paise={quote.nonRefundablePaise ?? 0} /></dd></div>}
             <div className="flex justify-between border-t border-line pt-1.5 font-semibold"><dt>{tr("Estimated refund")}</dt><dd><Money paise={quote.refundPaise} /></dd></div>
           </dl>
           <div>

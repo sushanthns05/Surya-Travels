@@ -121,6 +121,15 @@
 - `functions/src/shared/zones.ts` lists the recent changes (also western Canada and Manitoba), so times no longer depend on how old the time zone data of a server, phone or browser is.
 - The suggested timetable was regenerated: only flights 3007, 3008, 4021 and 4022 changed. Flights already loaded from Admin keep their old times until staff change them.
 
+## 2026-12-25 — Travel insurance
+
+- Optional insurance on trains, buses, flights and counter tickets, at ₹0.25 to ₹0.75 per passenger for each journey (each way on a return flight). Every company has its own price. Nothing is preselected at checkout.
+- Companies are kept in Admin → Insurance. None is preloaded: a company can be offered only with a policy number, sum insured, claims phone and a link to its terms, so customers see no insurance until staff add one.
+- The premium is its own fare line, on top of the fare, fee and GST. Bookings store the price and cover they were sold with. If a price changes during checkout, nothing is booked and the customer is told.
+- Not covered or charged: children under 5 (including infants). Waitlisted passengers are covered only once they get a berth or RAC.
+- Refunds: the premium stays with the insurance company when a customer cancels. It is returned when Surya cancels the service or a waitlisted ticket is not confirmed.
+- Admin → Insurance → Insured passengers lists up to 31 days with the amount due to each company, and downloads as CSV. Nothing is sent to insurance companies automatically.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

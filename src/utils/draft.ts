@@ -1,4 +1,4 @@
-import type { BerthRule, BusPoint, PassengerInput, Quota, TrainClass } from "@shared";
+import type { BerthRule, BusPoint, InsuranceChoice, PassengerInput, Quota, TrainClass } from "@shared";
 import type { IdProofInput } from "@/components/booking/IdProofFields";
 
 export interface ContactInput {
@@ -27,6 +27,7 @@ export interface TrainDraft {
   /** Move to another train if everyone is still waitlisted at chart time. */
   alternateOk?: boolean;
   idProof?: IdProofInput;
+  insurance?: InsuranceChoice | null;
   passengers: PassengerInput[];
   contact: ContactInput;
   idempotencyKey: string;
@@ -54,6 +55,7 @@ export interface BusDraft {
   dropping: BusPoint;
   passengers: (PassengerInput & { seatId: string })[];
   idProof?: IdProofInput;
+  insurance?: InsuranceChoice | null;
   contact: ContactInput;
   idempotencyKey: string;
   isDemo: boolean;

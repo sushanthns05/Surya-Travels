@@ -3,6 +3,7 @@
  * and for other airlines alike. Nothing in here makes up a flight, a price or a position: these only describe and sort what a provider returned.
  */
 import { z } from "zod";
+import { insuranceChoiceSchema, type BookingInsurance } from "./insurance";
 
 export const CABINS = ["economy", "premium_economy", "business", "first"] as const;
 export type Cabin = (typeof CABINS)[number];
@@ -244,6 +245,7 @@ export const flightBookingSchema = z.object({
   services: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{6,80}$/), quantity: z.number().int().min(1).max(9) })).max(30).default([]),
   /** The total the customer saw and agreed to. */
   acceptedTotalPaise: z.number().int().positive(),
+  insurance: insuranceChoiceSchema.optional().nullable(),
   idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{12,64}$/),
   emailUpdates: z.boolean().default(true),
 });
@@ -311,7 +313,8 @@ export interface FlightBookingView {
   passengers: { name: string; type: PaxType; title: string; document: string | null; ticketNumber: string | null }[];
   contact: { email: string; phone: string };
   services: { label: string; quantity: number; pricePaise: number }[];
-  fare: { totalPaise: number; basePaise: number | null; taxPaise: number | null; serviceFeePaise: number; servicesPaise: number };
+  insurance: BookingInsurance | null;
+  fare: { totalPaise: number; basePaise: number | null; taxPaise: number | null; serviceFeePaise: number; servicesPaise: number; insurancePaise: number };
   expiresAt: number;
   createdAt: number;
   /** The airline's own booking reference, exactly as the provider returned it. */

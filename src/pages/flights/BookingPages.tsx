@@ -5,6 +5,8 @@ import { Alert, Button, EmptyState, Field, Modal, Money, SelectInput, Spinner, S
 import { SuryaPayUpi } from "@/components/payments/SuryaPayUpi";
 import { AirlineLogo, useFlightConfig } from "@/components/flights/bits";
 import { changeText, freeCancelText, OfferPrice, refundText, SliceDetails, SliceRow } from "@/components/flights/OfferCard";
+import { InsuranceDetails } from "@/components/booking/InsuranceDetails";
+import { InsurancePicker } from "@/components/booking/InsurancePicker";
 import { orRefresh, useResume } from "@/app/newRelease";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsync, useLiveRefresh } from "@/hooks/useAsync";
@@ -14,7 +16,7 @@ import { ApiError, errorMessage } from "@/services/api";
 import * as api from "@/services/flights";
 import { saveGeneratedFile } from "@/native/platform";
 import { loadRazorpay } from "@/utils/razorpay";
-import { formatDateTimeIST, formatINR, todayIST } from "@shared";
+import { formatDateTimeIST, formatINR, insurableFlyers, todayIST, type InsuranceChoice } from "@shared";
 import { flightContactSchema, flightPassengerSchema, passengerProblems, type FlightBookingStatus, type FlightBookingView, type FlightOffer, type FlightPassengerInput, type PaxType } from "@shared/flights";
 import { mark, say, tr, useLang } from "@/i18n";
 import { CountrySelect } from "./CountrySelect";
@@ -47,6 +49,8 @@ export function FlightBookPage() {
   const [forms, setForms] = useState<Form[]>([]);
   const [contact, setContact] = useState({ email: user?.email ?? "", phone: "+91" });
   const [extras, setExtras] = useState<Record<string, number>>({});
+  const [insurance, setInsurance] = useState<InsuranceChoice | null>(null);
+  const [offerKey, setOfferKey] = useState(0);
   const [emailUpdates, setEmailUpdates] = useState(true);
   const [agreed, setAgreed] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -59,7 +63,8 @@ export function FlightBookPage() {
   useEffect(() => { if (offer) setForms((f) => (f.length === offer.passengers.length ? f : offer.passengers.map((p) => blank(p.id)))); }, [offer]);
 
   const extrasPaise = offer ? offer.services.reduce((n, s) => n + (extras[s.id] ?? 0) * (s.pricePaise ?? 0), 0) : 0;
-  const total = (offer?.inr?.totalPaise ?? 0) + extrasPaise;
+  const insurancePaise = offer && insurance ? insurance.premiumPaise * insurableFlyers(offer.passengers).length * offer.slices.length : 0;
+  const total = (offer?.inr?.totalPaise ?? 0) + extrasPaise + insurancePaise;
   const set = (i: number, patch: Partial<Form>) => setForms((f) => f.map((x, n) => (n === i ? { ...x, ...patch } : x)));
 
   const check = (e: FormEvent) => {
@@ -85,10 +90,11 @@ export function FlightBookPage() {
     setProblem(null);
     try {
       const passengers = forms.map((f) => flightPassengerSchema.parse(toInput(f)));
-      const r = await api.createFlightBooking({ offerId, passengers, contact: flightContactSchema.parse(contact), services: Object.entries(extras).filter(([, n]) => n > 0).map(([id, quantity]) => ({ id, quantity })), acceptedTotalPaise: total, idempotencyKey: key, emailUpdates });
+      const r = await api.createFlightBooking({ offerId, passengers, contact: flightContactSchema.parse(contact), services: Object.entries(extras).filter(([, n]) => n > 0).map(([id, quantity]) => ({ id, quantity })), acceptedTotalPaise: total, insurance, idempotencyKey: key, emailUpdates });
       navigate(`/flights/pay/${r.id}`, { replace: true });
     } catch (e) {
       setProblem(errorMessage(e));
+      setOfferKey((k) => k + 1);
       if (e instanceof ApiError && e.code === "aborted") void loaded.refresh();
       setBusy(false);
     }
@@ -168,6 +174,7 @@ export function FlightBookPage() {
                   })}</ul>
                 </section>
               )}
+              <InsurancePicker key={offerKey} mode="flight" value={insurance} onChange={setInsurance} trips={offer.slices.length} />
               <section className="card p-5">
                 <h2 className="mb-3 font-semibold">{tr("Contact details")}</h2>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -184,7 +191,7 @@ export function FlightBookPage() {
         <aside className="h-fit space-y-4 lg:sticky lg:top-20">
           <div className="card p-5 text-sm">
             <h2 className="mb-3 font-semibold">{tr("Price")}</h2>
-            {offer.inr ? <PriceLines base={offer.inr.basePaise} tax={offer.inr.taxPaise} fee={offer.inr.serviceFeePaise} extras={extrasPaise} total={total} /> : <OfferPrice offer={offer} className="text-xl font-bold" />}
+            {offer.inr ? <PriceLines base={offer.inr.basePaise} tax={offer.inr.taxPaise} fee={offer.inr.serviceFeePaise} extras={extrasPaise} insurance={insurancePaise} total={total} /> : <OfferPrice offer={offer} className="text-xl font-bold" />}
             {offer.inr && offer.total.currency !== "INR" && <p className="mt-3 text-xs text-muted">{tr("The airline charges {0} {1}. You pay in rupees at the rate {2}.", offer.total.currency, offer.total.amount, offer.inr.rate)}</p>}
           </div>
           {step === "details" && <OfferSummary offer={offer} />}
@@ -194,12 +201,13 @@ export function FlightBookPage() {
   );
 }
 
-function PriceLines({ base, tax, fee, extras, total }: { base: number | null; tax: number | null; fee: number; extras: number; total: number }) {
+function PriceLines({ base, tax, fee, extras, insurance, total }: { base: number | null; tax: number | null; fee: number; extras: number; insurance: number; total: number }) {
   const line = (label: string, paise: number) => <div className="flex justify-between py-1"><dt className="text-muted">{label}</dt><dd><Money paise={paise} /></dd></div>;
   return (
     <dl>
-      {base === null || tax === null ? line(tr("Fare with taxes"), total - fee - extras) : <>{line(tr("Fare"), base)}{line(tr("Taxes and airline charges"), tax)}</>}
+      {base === null || tax === null ? line(tr("Fare with taxes"), total - fee - extras - insurance) : <>{line(tr("Fare"), base)}{line(tr("Taxes and airline charges"), tax)}</>}
       {extras > 0 && line(tr("Extra bags"), extras)}
+      {insurance > 0 && line(tr("Travel insurance"), insurance)}
       {fee > 0 && line(tr("Service fee"), fee)}
       <div className="mt-2 flex justify-between border-t border-line pt-3 text-base font-bold"><dt>{tr("Total")}</dt><dd><Money paise={total} /></dd></div>
     </dl>
@@ -258,7 +266,7 @@ export function FlightPayPage() {
           {o.mode === "upi" ? <SuryaPayUpi amountPaise={o.amountPaise} reference={o.reference} configured={o.configured} upiId={o.upiId} payeeName={o.payeeName} upiUri={o.upiUri} onSubmitUtr={async (utr) => { await api.submitUtr(id, utr); done(); }} /> : <Button size="lg" block loading={busy} onClick={() => void razorpay()} icon={<Lock className="size-4" />}>{tr("Pay {0}", formatINR(o.amountPaise))}</Button>}
           {o.demo && <div className="mt-4 flex gap-2 border-t border-line pt-4"><Button variant="outline" loading={busy} onClick={() => { setBusy(true); api.testPay(id, "success").then(done).catch((e) => { setProblem(errorMessage(e)); setBusy(false); }); }}>Test payment (local only)</Button><Button variant="ghost" onClick={() => void api.testPay(id, "failure").then(() => b.refresh())}>Fail it</Button></div>}
         </section>
-        <aside className="card h-fit p-5 text-sm"><PriceLines base={booking.fare.basePaise} tax={booking.fare.taxPaise} fee={booking.fare.serviceFeePaise} extras={booking.fare.servicesPaise} total={booking.fare.totalPaise} /></aside>
+        <aside className="card h-fit p-5 text-sm"><PriceLines base={booking.fare.basePaise} tax={booking.fare.taxPaise} fee={booking.fare.serviceFeePaise} extras={booking.fare.servicesPaise} insurance={booking.fare.insurancePaise} total={booking.fare.totalPaise} /></aside>
       </div>
     </div>
   );
@@ -336,7 +344,8 @@ export function FlightBookingPage() {
         <OfferSummary offer={b.offer} />
         <div className="space-y-5">
           <section className="card p-5 text-sm"><h2 className="mb-3 font-semibold">{tr("Passengers")}</h2><ul className="space-y-3">{b.passengers.map((p) => <li key={p.name}><p className="font-medium">{p.name}</p><p className="text-xs text-muted">{say(PAX[p.type])}{p.document && ` · ${tr("Passport {0}", p.document)}`}</p>{p.ticketNumber && <p className="font-mono text-xs">{tr("E-ticket {0}", p.ticketNumber)}</p>}</li>)}</ul></section>
-          <section className="card p-5 text-sm"><PriceLines base={b.fare.basePaise} tax={b.fare.taxPaise} fee={b.fare.serviceFeePaise} extras={b.fare.servicesPaise} total={b.fare.totalPaise} /></section>
+          <section className="card p-5 text-sm"><PriceLines base={b.fare.basePaise} tax={b.fare.taxPaise} fee={b.fare.serviceFeePaise} extras={b.fare.servicesPaise} insurance={b.fare.insurancePaise} total={b.fare.totalPaise} /></section>
+          {b.insurance && b.status === "CONFIRMED" && <div className="card p-5"><InsuranceDetails insurance={b.insurance} names={b.insurance.passengers.map((i) => b.passengers[i]!.name)} /></div>}
           <Link to="/help" className="card block p-4 text-sm font-semibold text-royal-700">{tr("Need help? Contact support with your reference")}</Link>
         </div>
       </div>

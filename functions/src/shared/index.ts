@@ -25,3 +25,4 @@ export * from "./busRun";
 export * from "./busDrive";
 export * from "./railTrack";
 export * from "./zones";
+export * from "./insurance";

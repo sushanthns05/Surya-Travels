@@ -5,6 +5,7 @@ import { Alert, Button, DemoBadge, EmptyState } from "@/components/common/ui";
 import { PassengerForm, validatePassengers, type PassengerRow } from "@/components/booking/PassengerForm";
 import { FareSummary } from "@/components/booking/FareSummary";
 import { blankIdProof, idProofPayload, IdProofFields, validateIdProof } from "@/components/booking/IdProofFields";
+import { InsurancePicker } from "@/components/booking/InsurancePicker";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useCountdown, formatCountdown } from "@/hooks/useCountdown";
 import { useAsync } from "@/hooks/useAsync";
@@ -41,6 +42,8 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
   const [quote, setQuote] = useState<FareBreakdown | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
+  // Changes when the insurance offer has to be loaded again.
+  const [offerKey, setOfferKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const { data: config } = useAsync(() => publicApi<{ cancellation: Record<"train" | "bus", CancellationSlab[]>; paymentMode: string; booking?: { requireIdProof: boolean; alternateTrain?: boolean; alternateMaxHours?: number }; quotas?: { code: Quota; maxPassengers: number }[] }>("getConfig"), []);
@@ -51,11 +54,11 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
   const quoteInput = useMemo(() => {
     if (!draft) return null;
     return draft.mode === "train"
-      ? { mode: "train", trainId: draft.trainId, classCode: draft.classCode, quota: draft.quota ?? "GN", date: draft.date, from: draft.from, to: draft.to, passengers: draft.passengers.map((p) => ({ age: Number(p.age) || 1, ...(p.gender ? { gender: p.gender } : {}) })) }
-      : { mode: "bus", busId: draft.busId, seatIds: draft.seats.map((s) => s.id), quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id };
-    // Re-quote only when ages, genders (concessions) or seats change.
+      ? { mode: "train", trainId: draft.trainId, classCode: draft.classCode, quota: draft.quota ?? "GN", date: draft.date, from: draft.from, to: draft.to, passengers: draft.passengers.map((p) => ({ age: Number(p.age) || 1, ...(p.gender ? { gender: p.gender } : {}) })), insurance: draft.insurance ?? null }
+      : { mode: "bus", busId: draft.busId, seatIds: draft.seats.map((s) => s.id), quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id, ...(draft.insurance ? { passengers: draft.passengers.map((p) => ({ age: Number(p.age) || 1 })), insurance: draft.insurance } : {}) };
+    // Re-quote only when ages, genders (concessions), seats or insurance change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft?.mode, draft && JSON.stringify(draft.mode === "train" ? draft.passengers.map((p) => [p.age, p.gender]) : draft.seats)]);
+  }, [draft?.mode, draft && JSON.stringify(draft.mode === "train" ? draft.passengers.map((p) => [p.age, p.gender]) : [draft.seats, draft.insurance && draft.passengers.map((p) => p.age)]), draft?.insurance?.companyId, draft?.insurance?.premiumPaise]);
 
   const runQuote = useCallback(
     async (code: string | null) => {
@@ -69,7 +72,10 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
   );
 
   useEffect(() => {
-    runQuote(coupon).catch((e) => setQuoteError(errorMessage(e)));
+    runQuote(coupon).catch((e) => {
+      setQuoteError(errorMessage(e));
+      setOfferKey((k) => k + 1);
+    });
   }, [runQuote, coupon]);
 
   // Prefill the contact mobile from the customer's own profile (read allowed only for the owner).
@@ -157,13 +163,14 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
     try {
       const payload =
         draft.mode === "train"
-          ? { mode: "train", trainId: draft.trainId, date: draft.date, from: draft.from, to: draft.to, classCode: draft.classCode, quota: draft.quota ?? "GN", passengers: draft.passengers.map((p) => ({ ...p, age: Number(p.age) })), berthRule, ...(offerAlternate && draft.alternateOk ? { alternateOk: true } : {}), ...(quote ? { quotedTotalPaise: quote.totalPaise } : {}), idProof: idProofPayload(idProof), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey }
-          : { mode: "bus", holdId: draft.holdId, quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id, passengers: draft.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender, seatId: p.seatId })), idProof: idProofPayload(idProof), contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey };
+          ? { mode: "train", trainId: draft.trainId, date: draft.date, from: draft.from, to: draft.to, classCode: draft.classCode, quota: draft.quota ?? "GN", passengers: draft.passengers.map((p) => ({ ...p, age: Number(p.age) })), berthRule, ...(offerAlternate && draft.alternateOk ? { alternateOk: true } : {}), ...(quote ? { quotedTotalPaise: quote.totalPaise } : {}), idProof: idProofPayload(idProof), insurance: draft.insurance ?? null, contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey }
+          : { mode: "bus", holdId: draft.holdId, quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id, passengers: draft.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender, seatId: p.seatId })), idProof: idProofPayload(idProof), insurance: draft.insurance ?? null, contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey };
       const res = await customerApi<{ bookingId: string }>("createBooking", payload);
       clearDraft(draft.mode);
       navigate(`/payment/${res.bookingId}`, { replace: true });
     } catch (e) {
       setSubmitError(errorMessage(e));
+      setOfferKey((k) => k + 1);
       // A Premium Tatkal fare may have gone up since it was shown: load the new one.
       if (quota === "PT") void runQuote(coupon).catch(() => undefined);
       if (e instanceof ApiError && Object.keys(e.fields).length) setErrors(e.fields);
@@ -240,6 +247,7 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
               )}
             </section>
           )}
+          <InsurancePicker key={offerKey} mode={draft.mode} value={draft.insurance ?? null} onChange={(insurance) => update({ insurance })} />
           <section className="card p-5">
             <h2 className="font-semibold">{tr("Cancellation policy")}</h2>
             {!noRefund && <p className="mt-1 text-sm text-muted">{tr("Refunds are calculated on the base fare (after discounts). Convenience fee and GST are non-refundable.{0}", draft.mode === "train" ? tr(" A per-passenger class charge also applies.") : "")}</p>}

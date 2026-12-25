@@ -235,6 +235,8 @@ export interface FareBreakdown {
   lines: { label: string; amountPaise: number }[];
   /** Concessions given to passengers. Their total is part of discountPaise. */
   concessions?: PassengerConcession[];
+  /** Optional travel insurance, part of the total. */
+  insurancePaise?: number;
 }
 
 export type BookingStatus =

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_CONCESSION_PCT, TRAIN_CLASSES, dateSchema, timeSchema, getLayout, getStation, getCity } from "../shared";
+import { INSURANCE_MAX_PAISE, INSURANCE_MIN_PAISE, INSURANCE_MODES, MAX_CONCESSION_PCT, TRAIN_CLASSES, dateSchema, timeSchema, getLayout, getStation, getCity } from "../shared";
 
 const slugId = z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,63}$/, "Use lowercase letters, digits and hyphens (2–64 chars)");
 const days = z.array(z.number().int().min(0).max(6)).min(1, "Select at least one running day").max(7);
@@ -211,6 +211,32 @@ export const mealItemSchema = z.object({
   stations: stationList(400).refine((l) => l.length > 0, "Choose at least one station"),
   trainIds: z.array(z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/)).max(200).default([]),
 });
+
+const coverRupees = z.number().int().min(0).max(100_000_000).default(0);
+/** A company can be saved unfinished, but is only offered to customers once its policy and claims contact are there. */
+export const insuranceCompanySchema = z
+  .object({
+    id: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
+    name: z.string().trim().min(2, "Enter the company's name").max(80),
+    premiumPaise: z.number().int().min(INSURANCE_MIN_PAISE, "The premium must be between ₹0.25 and ₹0.75").max(INSURANCE_MAX_PAISE, "The premium must be between ₹0.25 and ₹0.75"),
+    modes: z.array(z.enum(INSURANCE_MODES)).min(1, "Choose at least one kind of journey"),
+    policyNo: z.string().trim().max(60).default(""),
+    deathRupees: coverRupees,
+    disabilityRupees: coverRupees,
+    hospitalRupees: coverRupees,
+    claimPhone: z.string().trim().regex(/^$|^\+?[0-9][0-9 -]{5,18}$/, "Enter a phone number").default(""),
+    claimEmail: z.string().trim().toLowerCase().max(254).regex(/^$|^\S+@\S+\.\S+$/, "Enter an email address").default(""),
+    termsUrl: z.string().trim().max(500).regex(/^$|^https:\/\/\S+$/, "Enter a link that starts with https://").default(""),
+    active: z.boolean(),
+  })
+  .superRefine((c, ctx) => {
+    if (!c.active) return;
+    const need = (missing: boolean, path: string, message: string) => { if (missing) ctx.addIssue({ code: "custom", path: [path], message }); };
+    need(!c.policyNo, "policyNo", "Enter the policy number before you offer this company");
+    need(!c.deathRupees, "deathRupees", "Enter the sum insured before you offer this company");
+    need(!c.claimPhone, "claimPhone", "Enter the claims phone number before you offer this company");
+    need(!c.termsUrl, "termsUrl", "Add the link to the policy terms before you offer this company");
+  });
 
 export const supportTicketUpdateSchema = z.object({
   ticketId: z.string().min(1).max(64),

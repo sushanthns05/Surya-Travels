@@ -11,7 +11,7 @@ import { deliverChartStatus, deliverNotConfirmed, deliverRunChart } from "../not
 import { FieldValue, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import { db } from "../lib/firebase";
 import { logger } from "firebase-functions";
-import { CHART_LEAD_MS, WAITLIST_CLERKAGE_RUPEES, formatDateIST, formatINR, isAfterChart, passengerShares, rupeesToPaise, type BookingClaim, type Quota, type TrainClass } from "../shared";
+import { CHART_LEAD_MS, WAITLIST_CLERKAGE_RUPEES, formatDateIST, formatINR, isAfterChart, passengerShares, premiumFor, rupeesToPaise, type BookingInsurance, type BookingClaim, type Quota, type TrainClass } from "../shared";
 import { createNotification } from "../notifications/service";
 import { waitlistMoved } from "../realtime/tatkal";
 import {
@@ -249,7 +249,9 @@ export async function prepareDueCharts(now = Date.now()): Promise<{ charted: num
         // Only the passengers still on the ticket: anyone cancelled earlier has had their own refund.
         const shares = passengerShares(Math.max(0, (b.fare?.basePaise ?? 0) - (b.fare?.discountPaise ?? 0)), passengers.map((p) => Number(p.age ?? 30)), b.fare);
         const refundable = passengers.reduce((n, p, i) => n + (chargeable.includes(p) ? shares[i]! : 0), 0);
-        const refundPaise = Math.max(0, refundable - rupeesToPaise(WAITLIST_CLERKAGE_RUPEES) * chargeable.length);
+        // Nobody travelled on this ticket, so nobody was insured: the premium goes back as well.
+        const premium = premiumFor({ insurance: b.insurance as BookingInsurance | null | undefined, passengers }, passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [] : [i])));
+        const refundPaise = Math.max(0, refundable - rupeesToPaise(WAITLIST_CLERKAGE_RUPEES) * chargeable.length) + premium;
         count();
         inv.wl = Math.max(0, inv.wl - chargeable.length);
         tx.set(invRef, { wl: inv.wl, updatedAt: FieldValue.serverTimestamp() }, { merge: true });

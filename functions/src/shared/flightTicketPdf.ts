@@ -1,5 +1,6 @@
 /** The e-ticket receipt, made only for a booking the airline has confirmed and ticketed. */
 import { layovers, minutesText, CABIN_LABELS, type Cabin, type FlightBookingView } from "./flights";
+import { insuranceText } from "./insurance";
 
 export interface PdfDoc {
   setFont(name: string, style: string): unknown;
@@ -65,6 +66,7 @@ export function buildFlightTicket(b: FlightBookingView, contact: { email: string
   for (const s of b.services) text(`${s.quantity} x ${s.label}`);
   y += 4;
   text(`Total paid: INR ${(b.fare.totalPaise / 100).toFixed(2)}`, 11, true);
+  if (b.insurance) text(insuranceText(b.insurance, b.insurance.passengers.map((i) => b.passengers[i]!.name)), 9);
   y += 3;
   text("Times are local to each airport. Check in with the airline using its booking reference. Carry the travel document used for this booking. Entry, transit and visa rules change: check them with official sources before you travel.", 9, false, 14, true);
   text(`Help: ${contact.email} | ${contact.phone}`, 9, false, 14, true);

@@ -1,6 +1,6 @@
 import { collection, doc, getDocs, limit, onSnapshot, orderBy, query, where, type Unsubscribe } from "@/services/store";
 import { db } from "@/services/store";
-import type { BookingClaim, FamilyRelation, MovedFrom, FareBreakdown, IdProof, TransportMode } from "@shared";
+import type { BookingClaim, BookingInsurance, FamilyRelation, MovedFrom, FareBreakdown, IdProof, TransportMode } from "@shared";
 
 export interface Allocation {
   status: "CNF" | "RAC" | "WL" | "CHILD_NO_BERTH" | "CAN";
@@ -38,6 +38,8 @@ export interface Booking {
   refund?: { refundId: string; amountPaise: number; status: string } | null;
   /** Photo ID to be checked on board (type and last 4 characters), with the position of its passenger. */
   idProof?: (IdProof & { passenger: number }) | null;
+  /** Optional travel insurance, as it was sold. */
+  insurance?: BookingInsurance | null;
   /** Passengers cancelled while the others still travel. */
   partialCancellations?: { at: number; passengers: number[]; reason: string; refundPaise: number; refundId: string | null; byRole: string | null }[];
   /** Set once the ticket has been transferred to family (only once per ticket). */

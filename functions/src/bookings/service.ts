@@ -52,6 +52,11 @@ import {
   type BookingSettings,
   type BusBookingInput,
   type Coupon,
+  addInsurance,
+  isInsurable,
+  premiumFor,
+  type BookingInsurance,
+  type InsuranceChoice,
   type FareBreakdown,
   type Quota,
   type TrainBookingInput,
@@ -90,6 +95,7 @@ import { busInventoryId, busJourney, isActiveHold, layoutOf, loadBus, readInvent
 import { busTatkalRulesFor } from "../buses/tatkal";
 import { createNotification, sendBookingConfirmation } from "../notifications/service";
 import { dropMealOrders } from "../meals/service";
+import { chooseInsurance } from "../insurance/service";
 import { getBusProvider, getTrainProvider } from "../providers/registry";
 import { bookingChanged } from "../realtime/tatkal";
 
@@ -140,6 +146,8 @@ export interface BookingDoc {
   /** Passengers cancelled while the others still travel, one entry per request. */
   partialCancellations?: PartialCancellation[];
   transfer?: TicketTransfer | null;
+  /** Optional travel insurance, as it was sold. */
+  insurance?: BookingInsurance | null;
   /** The latest refund claim, and how many have been made. */
   claim?: BookingClaim | null;
   claimCount?: number;
@@ -265,6 +273,7 @@ export interface QuoteInput {
   seatIds?: string[];
   boardingPointId?: string;
   droppingPointId?: string;
+  insurance?: InsuranceChoice | null;
 }
 
 /** Server-side price quote (with optional coupon). The client never supplies amounts. */
@@ -320,8 +329,13 @@ export async function quoteBooking(ctx: CallContext, input: QuoteInput, opts: { 
     coupon = { code, ok: ev.ok, reason: ev.reason, discountPaise: ev.discountPaise };
     if (ev.ok) discount = ev.discountPaise;
   }
-  return { fare: computeTotals(basePaise, fees, discount, coupon?.ok ? coupon.code : null, label, concessions), coupon };
+  // A bus quote knows the seats but not yet the ages, so it covers everyone until the booking is made.
+  const insured = input.mode === "train" ? insurablePositions(input.passengers ?? []) : input.passengers ? insurablePositions(input.passengers) : (input.seatIds ?? []).map((_, i) => i);
+  const insurance = await chooseInsurance(input.mode, input.insurance, insured);
+  return { fare: addInsurance(computeTotals(basePaise, fees, discount, coupon?.ok ? coupon.code : null, label, concessions), insurance), coupon };
 }
+
+const insurablePositions = (passengers: { age: number }[]) => passengers.flatMap((p, i) => (isInsurable(p.age) ? [i] : []));
 
 // ───────────── creation ─────────────
 
@@ -548,14 +562,15 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
   if (current) assertCurrentBooking((await getSettings()).booking, currentBookingFree(inv, { from: input.from, to: input.to }), chargeablePassengers(input.passengers.map((p) => p.age)), times.departureEpoch, ctx.now, !!opts.counter);
   const berthRule: BerthRule = input.berthRule ?? "NONE";
   const idProof = await idProofOf(input);
-  const fare = computeTotals(
+  const insurance = await chooseInsurance("train", input.insurance, insurablePositions(input.passengers));
+  const fare = addInsurance(computeTotals(
     pricing.basePaise,
     opts.counter ? { ...fees, convenienceFeeFlatRupees: 0, convenienceFeePercent: 0 } : fees,
     discount,
     coupon && discount > 0 ? coupon.coupon!.code : null,
     pricing.label,
     concessions,
-  );
+  ), insurance);
   // Premium Tatkal fares move as berths sell: never charge more than the customer has seen.
   if (quota === "PT") {
     if (input.quotedTotalPaise === undefined) fail("invalid-argument", "Check the current Premium Tatkal fare before booking.");
@@ -609,6 +624,7 @@ async function buildTrainBooking(tx: Transaction, ctx: CallContext, input: Train
     inventoryReserved: true,
     berthRule,
     idProof,
+    insurance,
     ...(input.alternateOk && quota === "GN" && allocations.some((a) => a.status === "WL") ? { alternateOk: true } : {}),
     ...queueFields(invRef.id, allocations, times.departureEpoch, ctx.now),
   };
@@ -662,6 +678,7 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
   }
 
   const idProof = await idProofOf(input);
+  const insurance = await chooseInsurance("bus", input.insurance, insurablePositions(input.passengers));
 
   // Writes: extend the hold so it covers the payment window.
   const holds = { ...inv.holds };
@@ -700,18 +717,19 @@ async function buildBusBooking(tx: Transaction, ctx: CallContext, input: BusBook
       tatkalChargePaise: tatkalPerSeat,
     },
     passengers: input.passengers.map((p) => ({ ...p, berthPreference: undefined })),
-    fare: computeTotals(
+    fare: addInsurance(computeTotals(
       basePaise,
       fees,
       discount,
       coupon && discount > 0 ? coupon.coupon!.code : null,
       `Base fare${tatkalPerSeat ? ` incl. Tatkal ${formatINR(tatkalPerSeat)} per seat` : ""} (${paxSeats.length} seat${paxSeats.length > 1 ? "s" : ""})`,
-    ),
+    ), insurance),
     couponCode: coupon ? coupon.coupon!.code : null,
     couponReserved: !!coupon,
     holdId: input.holdId,
     inventoryReserved: true,
     idProof,
+    insurance,
   };
 }
 
@@ -1149,13 +1167,15 @@ export async function quoteCancellation(ctx: CallContext, bookingId: string, asA
   if (b.status !== "CONFIRMED") return { allowed: false, reason: "Only confirmed bookings can be cancelled.", refundPaise: 0 };
   const { positions, whole } = cancellationScope(b, passengers);
   const q = refundQuoteFor(b, ctx.now, cancellation, positions);
+  // Insurance is not refunded when the customer cancels.
+  const premium = premiumFor(b, positions);
   const fees = b.fare.convenienceFeePaise + b.fare.taxPaise;
   // For part of a ticket: what was paid for those passengers. The booking fee covers the whole ticket and stays with it.
   return {
     ...q,
     whole,
-    nonRefundablePaise: whole ? fees : 0,
-    totalPaidPaise: b.mode === "bus" ? b.fare.totalPaise : netFareOf(b, positions) + (whole ? fees : 0),
+    nonRefundablePaise: (whole ? fees : 0) + premium,
+    totalPaidPaise: b.mode === "bus" ? b.fare.totalPaise : netFareOf(b, positions) + (whole ? fees : 0) + premium,
     rules: cancellation[b.mode],
   };
 }
@@ -1207,7 +1227,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
       // Surya cancelled the journey (e.g. a timetable change): everything paid is refunded, fees included.
       // Passengers cancelled earlier have had their own refund.
       const earlier = b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [i] : []));
-      refundPaise = b.payment ? b.fare.totalPaise - netFareOf(b, earlier) : 0;
+      refundPaise = b.payment ? b.fare.totalPaise - netFareOf(b, earlier) - premiumFor(b, earlier) : 0;
     } else if (b.status === "CONFIRMED") {
       quote = refundQuoteFor(b, ctx.now, cancellation, positions);
       if (!quote.allowed) fail("failed-precondition", quote.reason ?? "This booking can no longer be cancelled.");
