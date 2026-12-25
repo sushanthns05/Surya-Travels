@@ -1265,5 +1265,13 @@ const words: Record<string, string> = {
   "Founded": "स्थापना",
   "Registered office": "पंजीकृत कार्यालय",
   "Website": "वेबसाइट",
+  // Sunrise redesign
+  "Surya Travels runs its own trains and buses": "सूर्या ट्रैवल्स अपनी ख़ुद की ट्रेनें और बसें चलाता है",
+  "Live": "लाइव",
+  "Popular routes": "लोकप्रिय मार्ग",
+  "Start your journey from Bengaluru": "अपनी यात्रा बेंगलुरु से शुरू करें",
+  "Choose a route to fill in From and To.": "‘कहाँ से’ और ‘कहाँ तक’ भरने के लिए कोई मार्ग चुनें।",
+  "{0} to {1} filled in. Choose a date and search.": "{0} से {1} भर दिया गया है। तारीख़ चुनें और खोजें।",
+  "Hi, {0}": "नमस्ते, {0}",
 };
 export default words;

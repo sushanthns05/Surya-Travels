@@ -1265,5 +1265,13 @@ const words: Record<string, string> = {
   "Founded": "ಸ್ಥಾಪನೆ",
   "Registered office": "ನೋಂದಾಯಿತ ಕಚೇರಿ",
   "Website": "ವೆಬ್‌ಸೈಟ್",
+  // Sunrise redesign
+  "Surya Travels runs its own trains and buses": "ಸೂರ್ಯ ಟ್ರಾವೆಲ್ಸ್ ತನ್ನದೇ ರೈಲುಗಳು ಮತ್ತು ಬಸ್‌ಗಳನ್ನು ಓಡಿಸುತ್ತದೆ",
+  "Live": "ಲೈವ್",
+  "Popular routes": "ಜನಪ್ರಿಯ ಮಾರ್ಗಗಳು",
+  "Start your journey from Bengaluru": "ನಿಮ್ಮ ಪ್ರಯಾಣವನ್ನು ಬೆಂಗಳೂರಿನಿಂದ ಆರಂಭಿಸಿ",
+  "Choose a route to fill in From and To.": "‘ಎಲ್ಲಿಂದ’ ಮತ್ತು ‘ಎಲ್ಲಿಗೆ’ ತುಂಬಲು ಒಂದು ಮಾರ್ಗವನ್ನು ಆರಿಸಿ.",
+  "{0} to {1} filled in. Choose a date and search.": "{0} ರಿಂದ {1} ತುಂಬಲಾಗಿದೆ. ದಿನಾಂಕ ಆರಿಸಿ ಹುಡುಕಿ.",
+  "Hi, {0}": "ನಮಸ್ಕಾರ, {0}",
 };
 export default words;

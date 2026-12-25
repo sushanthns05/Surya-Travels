@@ -55,7 +55,7 @@ export function FlightSearchForm({ initial, onSearch, busy }: { initial?: Flight
   const shown = kind === "multi" ? legs : [first];
 
   return (
-    <form onSubmit={submit} noValidate className="card overflow-visible p-4 shadow-[var(--shadow-raised)] sm:p-5">
+    <form onSubmit={submit} noValidate className="search-card card overflow-visible rounded-2xl p-4 shadow-[0_24px_60px_-24px_rgba(12,26,46,0.45),0_8px_20px_-12px_rgba(12,26,46,0.2)] sm:p-5">
       <div role="radiogroup" aria-label={tr("Trip type")} className="mb-4 flex flex-wrap gap-2">
         {([["oneway", tr("One way")], ["return", tr("Round trip")], ["multi", tr("Multi-city")]] as const).map(([k, label]) => (
           <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => change(k)} className={clsx("rounded-full border px-4 py-1.5 text-sm font-medium", kind === k ? "border-royal-600 bg-royal-50 text-royal-700" : "border-line text-muted hover:text-ink")}>{label}</button>
@@ -91,7 +91,7 @@ export function FlightSearchForm({ initial, onSearch, busy }: { initial?: Flight
           <select className="input py-2" value={cabin} onChange={(e) => setCabin(e.target.value as Cabin)}>{CABINS.map((c) => <option key={c} value={c}>{cabinName(c)}</option>)}</select>
         </label>
         <label className="flex items-center gap-2 pb-2.5 text-sm"><input type="checkbox" checked={direct} onChange={(e) => setDirect(e.target.checked)} className="size-4 accent-royal-600" />{tr("Non-stop only")}</label>
-        <Button type="submit" variant="accent" size="lg" loading={busy} icon={<Search className="size-4" />} className="w-full sm:ml-auto sm:w-auto">{tr("Search flights")}</Button>
+        <Button type="submit" variant="accent" size="lg" loading={busy} icon={<Search className="size-4" />} className="btn-sunrise w-full rounded-xl sm:ml-auto sm:w-auto">{tr("Search flights")}</Button>
       </div>
       {(errors.adults || errors.infants) && <p className="mt-2 text-sm text-red-600" role="alert">{say(errors.adults ?? errors.infants!)}</p>}
     </form>

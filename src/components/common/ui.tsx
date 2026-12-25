@@ -97,10 +97,25 @@ export function SelectInput({ label, error, options, id, required, ...rest }: Se
 // ───────────── Feedback ─────────────
 export function Spinner({ label = "Loading", className }: { label?: string; className?: string }) {
   return (
-    <div role="status" className={clsx("flex items-center justify-center gap-2 py-10 text-muted", className)}>
-      <Loader2 className="size-5 animate-spin" aria-hidden />
+    <div role="status" className={clsx("flex flex-col items-center justify-center gap-2 py-10 text-muted", className)}>
+      <TrackTrain />
       <span className="text-sm">{say(label)}…</span>
     </div>
+  );
+}
+
+/** A small Surya train running along a dotted track. It stands still for prefers-reduced-motion. */
+function TrackTrain() {
+  return (
+    <span className="loader-track" aria-hidden>
+      <svg className="loader-train" viewBox="0 0 40 16">
+        <rect x="0" y="3" width="15" height="9" rx="2" fill="#142b4a" />
+        <path d="M17 3 H31 Q36 3 38 8 L39 12 H17 Z" fill="#142b4a" />
+        {[3, 8.5, 20, 26].map((x) => <rect key={x} x={x} y="5" width="3.5" height="3" rx="0.6" fill="#fbbf24" />)}
+        <rect x="0" y="9.5" width="39" height="1.2" fill="#f97316" />
+        {[4, 11, 21, 33].map((x) => <circle key={x} cx={x} cy="13.5" r="1.8" fill="#142b4a" />)}
+      </svg>
+    </span>
   );
 }
 

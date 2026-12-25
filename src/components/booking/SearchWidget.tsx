@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
 import { useNavigate } from "react-router";
 import { ArrowLeftRight, Bus, CalendarDays, MapPin, Search, Train, Users } from "lucide-react";
 import { clsx } from "clsx";
@@ -23,6 +23,11 @@ import { mark, say, tr, useLang } from "@/i18n";
 
 export type SearchMode = "train" | "bus";
 
+/** Lets a page fill in From and To, for example from a popular-route card, keeping the date and class chosen. */
+export interface SearchWidgetHandle {
+  fill: (from: string, to: string) => void;
+}
+
 // Typing also refreshes admin-added stations (at most every 2 minutes), so new stations appear in open tabs.
 const stationOptions = (q: string): Option[] => (void loadCustomStations(), searchStations(q, 10)).map((s) => ({ value: s.code, label: s.name, sublabel: s.halt ? tr("{0} · Halt: Surya Local trains only", s.city) : `${s.city}, ${s.state}`, badge: s.code }));
 const stationDisplay = (code: string) => {
@@ -46,7 +51,7 @@ export function validateSearch(mode: SearchMode, v: { from: string; to: string; 
   return errors;
 }
 
-export function SearchWidget({ initialMode = "train", compact = false, initial }: { initialMode?: SearchMode; compact?: boolean; initial?: Partial<{ from: string; to: string; date: string; cls: string; pax: number; quota: Quota }> }) {
+export function SearchWidget({ initialMode = "train", compact = false, initial, ref }: { initialMode?: SearchMode; compact?: boolean; initial?: Partial<{ from: string; to: string; date: string; cls: string; pax: number; quota: Quota }>; ref?: Ref<SearchWidgetHandle> }) {
   useLang();
   const quotas = useQuotaOptions();
   const navigate = useNavigate();
@@ -55,11 +60,25 @@ export function SearchWidget({ initialMode = "train", compact = false, initial }
   const [train, setTrain] = useState({ from: initialMode === "train" ? (initial?.from ?? "") : "", to: initialMode === "train" ? (initial?.to ?? "") : "", date: initial?.date ?? addDays(today, 1), cls: initial?.cls ?? "", quota: initial?.quota ?? ("GN" as Quota) });
   const [bus, setBus] = useState({ from: initialMode === "bus" ? (initial?.from ?? "") : "", to: initialMode === "bus" ? (initial?.to ?? "") : "", date: initial?.date ?? addDays(today, 1), pax: initial?.pax ?? 1 });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [turns, setTurns] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
 
   const swap = useCallback(() => {
+    setTurns((n) => n + 1);
     if (mode === "train") setTrain((t) => ({ ...t, from: t.to, to: t.from }));
     else setBus((b) => ({ ...b, from: b.to, to: b.from }));
   }, [mode]);
+
+  useImperativeHandle(ref, () => ({
+    fill(from, to) {
+      if (mode === "train") setTrain((t) => ({ ...t, from, to }));
+      else setBus((b) => ({ ...b, from, to }));
+      setErrors({});
+      const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      box.current?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
+      box.current?.querySelector<HTMLButtonElement>("button[type=submit]")?.focus({ preventScroll: true });
+    },
+  }), [mode]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -81,7 +100,7 @@ export function SearchWidget({ initialMode = "train", compact = false, initial }
   const set = (patch: Record<string, string | number>) => (mode === "train" ? setTrain((t) => ({ ...t, ...patch })) : setBus((b) => ({ ...b, ...patch })));
 
   return (
-    <div className={clsx("card overflow-visible", !compact && "shadow-[var(--shadow-raised)]")}>
+    <div ref={box} className={clsx("search-card card overflow-visible", !compact && "rounded-2xl border-white/60 shadow-[0_24px_60px_-24px_rgba(12,26,46,0.45),0_8px_20px_-12px_rgba(12,26,46,0.2)]")}>
       <div role="tablist" aria-label={tr("Transport type")} className="flex border-b border-line">
         {(
           [
@@ -98,8 +117,8 @@ export function SearchWidget({ initialMode = "train", compact = false, initial }
               setErrors({});
             }}
             className={clsx(
-              "flex flex-1 items-center justify-center gap-2 border-b-2 px-4 py-3.5 text-sm font-semibold transition-colors sm:flex-none sm:px-6",
-              mode === m ? "border-sun-500 text-navy-900" : "border-transparent text-muted hover:text-ink",
+              "flex flex-1 items-center justify-center gap-2 border-b-2 px-4 py-3.5 text-sm font-semibold transition-colors first:rounded-tl-2xl sm:flex-none sm:px-6",
+              mode === m ? "border-sun-500 text-navy-900" : "border-transparent text-muted hover:bg-canvas hover:text-ink",
             )}
           >
             <Icon className="size-4" aria-hidden />
@@ -119,8 +138,10 @@ export function SearchWidget({ initialMode = "train", compact = false, initial }
           icon={<MapPin className="size-4" />}
           error={errors.from}
         />
-        <button type="button" onClick={swap} className="mx-auto mt-0 grid size-10 place-items-center rounded-full border border-line bg-white text-navy-900 hover:bg-canvas md:mt-6" aria-label={tr("Swap origin and destination")}>
-          <ArrowLeftRight className="size-4 rotate-90 md:rotate-0" />
+        <button type="button" onClick={swap} className="mx-auto mt-0 grid size-11 place-items-center rounded-full border border-line bg-white text-navy-900 shadow-sm transition-colors hover:border-sun-500 hover:bg-sun-50 hover:text-sun-600 md:mt-6" aria-label={tr("Swap origin and destination")}>
+          <span className="swap-spin grid place-items-center" style={{ transform: `rotate(${turns * 180}deg)` }}>
+            <ArrowLeftRight className="size-4 rotate-90 md:rotate-0" aria-hidden />
+          </span>
         </button>
         <Autocomplete
           key={`${mode}-to`}
@@ -165,7 +186,7 @@ export function SearchWidget({ initialMode = "train", compact = false, initial }
             </div>
           </div>
         )}
-        <Button type="submit" variant="accent" size="lg" className="h-12 md:mt-5" icon={<Search className="size-4" />}>
+        <Button type="submit" variant="accent" size="lg" className="btn-sunrise h-12 rounded-xl md:mt-5" icon={<Search className="size-4" />}>
           {mode === "train" ? tr("Search trains") : tr("Search buses")}
         </Button>
         </div>
@@ -173,7 +194,8 @@ export function SearchWidget({ initialMode = "train", compact = false, initial }
           <fieldset className="flex flex-wrap items-center gap-2 md:col-span-3 xl:col-span-6">
             <legend className="sr-only">{tr("Booking quota")}</legend>
             {quotas.map(({ code: value, name: label }) => (
-              <label key={value} className={clsx("inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium", train.quota === value ? "border-royal-600 bg-royal-50 text-royal-700" : "border-line text-muted hover:text-ink")}>
+              <label key={value} className={clsx("inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-royal-600", train.quota === value ? "border-sun-500 bg-sun-50 text-navy-900 shadow-sm" : "border-line text-muted hover:border-navy-700/40 hover:bg-canvas hover:text-ink")}>
+                {train.quota === value && <span className="size-1.5 rounded-full bg-sun-500" aria-hidden />}
                 <input type="radio" name="quota" value={value} checked={train.quota === value} onChange={() => setTrain((t) => ({ ...t, quota: value }))} className="sr-only" />
                 {say(label)}
               </label>

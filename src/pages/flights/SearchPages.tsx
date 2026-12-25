@@ -4,6 +4,7 @@ import { BadgeCheck, Clock, Filter, Globe2, Plane, Radar, SearchX } from "lucide
 import { Alert, Button, EmptyState, Modal, Skeleton } from "@/components/common/ui";
 import { NotConfigured, useFlightConfig, AirlineLogo } from "@/components/flights/bits";
 import { cabinName, FlightSearchForm } from "@/components/flights/FlightSearchForm";
+import { SunriseHero } from "@/components/common/SunriseHero";
 import { bagText, changeText, freeCancelText, localDay, localTime, OfferCard, OfferPrice, refundText, stopsText } from "@/components/flights/OfferCard";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { errorMessage } from "@/services/api";
@@ -30,15 +31,14 @@ export function FlightsHomePage() {
   const c = config.data;
   return (
     <>
-      <section className="relative bg-navy-900">
-        <div className="absolute inset-x-0 bottom-0 h-24 bg-canvas" aria-hidden />
-        <div className="container-page relative pb-6 pt-10">
-          <p className="mb-1 font-semibold text-sun-500">{tr("Surya Flights")}</p>
-          <h1 className="text-3xl font-bold text-white sm:text-4xl">{tr("Flights across India and the world")}</h1>
-          <p className="mb-6 mt-2 max-w-2xl text-white/80">{tr("Real fares from the airlines. Your seat is confirmed only when the airline confirms it.")}</p>
-          <FlightSearchForm key={start.key} initial={start.q} onSearch={go} />
-        </div>
-      </section>
+      <SunriseHero
+        scene="plane"
+        eyebrow={tr("Surya Flights")}
+        title={tr("Flights across India and the world")}
+        subtitle={tr("Real fares from the airlines. Your seat is confirmed only when the airline confirms it.")}
+      >
+        <FlightSearchForm key={start.key} initial={start.q} onSearch={go} />
+      </SunriseHero>
       <div className="container-page space-y-8 py-8">
         {c && !c.booking.ready && <NotConfigured title={tr("No flights are open for booking yet")}>{tr("Surya Airlines flies from 25 December 2026. Its flights appear here as soon as they open for booking. Airport information below works today.")}</NotConfigured>}
         {c?.booking.ready && c.booking.reason && <Alert kind="info">{c.booking.reason}</Alert>}

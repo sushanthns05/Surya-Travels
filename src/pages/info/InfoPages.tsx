@@ -1,9 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { addDoc, collection, serverTimestamp } from "@/services/store";
-import { Bus, CircleHelp, FileText, Search, Train } from "lucide-react";
+import { Activity, Armchair, Bus, CircleHelp, FileText, MapPin, Search, ShieldCheck, Timer, Train, Users } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, PageHeader, Spinner, StatusBadge, Tabs, TextInput } from "@/components/common/ui";
-import { SearchWidget } from "@/components/booking/SearchWidget";
+import { SearchWidget, type SearchWidgetHandle } from "@/components/booking/SearchWidget";
+import { SunriseHero } from "@/components/common/SunriseHero";
+import { PopularRoutes } from "@/components/home/PopularRoutes";
 import { CoachStrip } from "@/components/trains/CoachStrip";
 import { FaqList } from "@/pages/home/HomePage";
 import { useAsync } from "@/hooks/useAsync";
@@ -18,28 +20,46 @@ import { dateLocale, mark, say, tr, useLang } from "@/i18n";
 export function ModeLandingPage({ mode }: { mode: "train" | "bus" }) {
   useLang();
   useDocumentTitle(mode === "train" ? tr("Train tickets") : tr("Bus tickets"));
+  const search = useRef<SearchWidgetHandle>(null);
+  const cards: { title: string; text: string; Icon: typeof Train; tint: string; live?: boolean }[] =
+    mode === "train"
+      ? [
+          { title: mark("Classes"), text: mark("1A, 2A, 3A, 3E, SL, CC, EC and 2S with fares per adult shown upfront."), Icon: Armchair, tint: "bg-sun-50 text-sun-600" },
+          { title: mark("Availability"), text: mark("Live AVAILABLE, RAC and WAITLIST status for every class, plus Tatkal."), Icon: Activity, tint: "bg-green-50 text-green-700", live: true },
+          { title: mark("Up to 6 passengers"), text: mark("Children under 5 travel free without a berth."), Icon: Users, tint: "bg-royal-50 text-royal-700" },
+        ]
+      : [
+          { title: mark("Live seat holds"), text: mark("Seats you select are held for you while you pay, then released automatically."), Icon: Timer, tint: "bg-green-50 text-green-700", live: true },
+          { title: mark("Ladies seats"), text: mark("Reserved seats are clearly marked and enforced at booking."), Icon: ShieldCheck, tint: "bg-dusk-700/10 text-dusk-700" },
+          { title: mark("Boarding points"), text: mark("Choose where you board and alight from the operator's stops."), Icon: MapPin, tint: "bg-sun-50 text-sun-600" },
+        ];
   return (
-    <div className="container-page py-8">
-      <PageHeader
+    <div className="pb-8">
+      <SunriseHero
+        scene={mode}
+        eyebrow={tr("Surya Travels runs its own trains and buses")}
         title={mode === "train" ? tr("Book train tickets") : tr("Book bus tickets")}
         subtitle={mode === "train" ? tr("Search by station name, code or city. Results list the trains that stop at the stations you choose.") : tr("Compare AC, non-AC, sleeper and seater buses and pick your exact seat.")}
-      />
-      <SearchWidget initialMode={mode} />
-      <div className="mt-8 grid gap-4 md:grid-cols-3">
-        {(mode === "train"
-          ? [
-              [mark("Classes"), mark("1A, 2A, 3A, 3E, SL, CC, EC and 2S with fares per adult shown upfront.")],
-              [mark("Availability"), mark("Live AVAILABLE, RAC and WAITLIST status for every class, plus Tatkal.")],
-              [mark("Up to 6 passengers"), mark("Children under 5 travel free without a berth.")],
-            ]
-          : [
-              [mark("Live seat holds"), mark("Seats you select are held for you while you pay, then released automatically.")],
-              [mark("Ladies seats"), mark("Reserved seats are clearly marked and enforced at booking.")],
-              [mark("Boarding points"), mark("Choose where you board and alight from the operator's stops.")],
-            ]
-        ).map(([t, d]) => (
-          <div key={t} className="card p-5"><h2 className="font-semibold">{say(t!)}</h2><p className="mt-1 text-sm text-muted">{say(d!)}</p></div>
-        ))}
+      >
+        <SearchWidget ref={search} initialMode={mode} />
+      </SunriseHero>
+      <div className="container-page">
+        <div className="mt-8 grid gap-4 md:grid-cols-3">
+          {cards.map(({ title, text, Icon, tint, live }) => (
+            <div key={title} className="card card-lift flex gap-4 rounded-2xl p-5">
+              <span className={`grid size-12 shrink-0 place-items-center rounded-full ${tint}`} aria-hidden><Icon className="size-5" /></span>
+              <div>
+                <h2 className="flex items-center gap-2 font-semibold">
+                  {say(title)}
+                  {live && " "}
+                  {live && <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2 py-0.5 text-[0.7rem] font-semibold uppercase tracking-wide text-green-800"><span className="live-dot" aria-hidden />{tr("Live")}</span>}
+                </h2>
+                <p className="mt-1 text-sm text-muted">{say(text)}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+        <PopularRoutes mode={mode} onPick={(from, to) => search.current?.fill(from, to)} />
       </div>
     </div>
   );

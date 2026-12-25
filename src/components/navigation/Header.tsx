@@ -65,6 +65,7 @@ export function Header() {
     navigate("/");
   };
 
+  const firstName = user?.displayName?.trim().split(/\s+/)[0];
   const initials = (user?.displayName || user?.email || "U").split(/[\s@]/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("");
 
   return (
@@ -99,7 +100,7 @@ export function Header() {
                 aria-expanded={menuOpen}
               >
                 <span className="grid size-7 place-items-center rounded-md bg-navy-900 text-xs font-bold text-white">{initials}</span>
-                <span className="hidden max-w-[9rem] truncate text-sm font-medium sm:block">{user.displayName || user.email}</span>
+                <span className="hidden max-w-[11rem] truncate text-sm font-medium sm:block">{firstName ? tr("Hi, {0}", firstName) : user.email}</span>
                 <ChevronDown className="size-4 text-muted max-sm:hidden" aria-hidden />
               </button>
               {menuOpen && (

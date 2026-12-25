@@ -1,8 +1,13 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
+@import "@fontsource-variable/sora";
 
 @theme {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", "Noto Sans Kannada", "Nirmala UI", sans-serif;
+  /* Headings. Sora has Latin only, so Hindi and Kannada fall through to the same system fonts as the body. */
+  --font-display: "Sora Variable", "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", "Noto Sans Kannada", "Nirmala UI", sans-serif;
+  --color-dusk-700: #5b2a86;
+  --color-dawn-500: #f97316;
   --color-navy-950: #0c1a2e;
   --color-navy-900: #142b4a;
   --color-navy-800: #1c3a61;
@@ -28,7 +33,7 @@
   html { -webkit-text-size-adjust: 100%; }
   body { @apply bg-canvas text-ink font-sans antialiased; }
   :focus-visible { outline: 2px solid var(--color-royal-600); outline-offset: 2px; }
-  h1, h2, h3 { @apply text-ink tracking-tight; }
+  h1, h2, h3 { @apply text-ink tracking-tight font-display; }
 }
 
 @layer components {
@@ -43,6 +48,85 @@
   .table-base { @apply w-full text-left text-sm; }
   .table-base th { @apply bg-canvas px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted; }
   .table-base td { @apply border-t border-line px-3 py-3 align-top; }
+
+  /* A card that rises a little under the pointer or keyboard focus. */
+  .card-lift { @apply transition duration-200 ease-out hover:-translate-y-1 hover:shadow-[var(--shadow-raised)] focus-visible:-translate-y-1 focus-visible:shadow-[var(--shadow-raised)]; }
+  /* The amber call to action: the sun's colours, with dark text for contrast. */
+  .btn-sunrise {
+    @apply bg-linear-to-r from-sun-400 via-sun-500 to-dawn-500 text-navy-950 shadow-[0_6px_18px_-6px_rgba(245,158,11,0.7)]
+      transition hover:brightness-105 hover:shadow-[0_10px_24px_-8px_rgba(249,115,22,0.75)] active:brightness-95;
+  }
+}
+
+/* ───────────── Sunrise journey artwork and motion ───────────── */
+/*
+ * The hero: sky, sun and hills, with the search card overlapping its foot. --land is the height of the hills band and
+ * --overlap how far the card reaches up into the hero; the sky colours are measured from the bottom so the brightest
+ * band always sits just above the hills, whatever the height of the heading.
+ */
+.sunrise-hero { --land: clamp(9rem, 11vw, 14rem); --overlap: 6rem; }
+.sunrise-sky {
+  background:
+    radial-gradient(60% 55% at 82% 78%, rgba(251, 191, 36, 0.45) 0%, rgba(249, 115, 22, 0.22) 40%, transparent 70%),
+    linear-gradient(to top,
+      var(--color-sun-500) calc(var(--overlap) + var(--land) * 0.3),
+      #ea580c calc(var(--overlap) + var(--land) * 0.7),
+      var(--color-dusk-700) calc(var(--overlap) + var(--land) + 0.5rem),
+      #33285f calc(var(--overlap) + var(--land) + 5rem),
+      var(--color-navy-900) calc(var(--overlap) + var(--land) + 10rem),
+      var(--color-navy-950) calc(var(--overlap) + var(--land) + 17rem));
+}
+.sunrise-stars {
+  background-image:
+    radial-gradient(1.5px 1.5px at 8% 18%, rgba(255, 255, 255, 0.8) 50%, transparent 51%),
+    radial-gradient(1px 1px at 22% 8%, rgba(255, 255, 255, 0.7) 50%, transparent 51%),
+    radial-gradient(1px 1px at 37% 26%, rgba(255, 255, 255, 0.5) 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 55% 12%, rgba(255, 255, 255, 0.7) 50%, transparent 51%),
+    radial-gradient(1px 1px at 68% 30%, rgba(255, 255, 255, 0.5) 50%, transparent 51%),
+    radial-gradient(1px 1px at 79% 9%, rgba(255, 255, 255, 0.8) 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 91% 22%, rgba(255, 255, 255, 0.6) 50%, transparent 51%);
+}
+.sunrise-land { bottom: var(--overlap); height: var(--land); }
+.sunrise-ground { height: calc(var(--overlap) + 1px); }
+.sunrise-copy { padding-bottom: calc(var(--overlap) + var(--land)); }
+.sunrise-sun { bottom: calc(var(--overlap) + var(--land) * 0.12); }
+.sunrise-card { margin-top: calc(-1 * var(--overlap)); }
+.sunrise-copy :is(h1, p) { text-shadow: 0 1px 14px rgba(12, 26, 46, 0.55); }
+@media (min-width: 1024px) {
+  .sunrise-sun { bottom: calc(var(--overlap) + var(--land) * 0.3); }
+}
+@keyframes sun-rise { from { transform: translateY(28px); opacity: 0.4; } to { transform: translateY(0); opacity: 1; } }
+@keyframes sun-glow { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.85; } }
+@keyframes rays-turn { to { transform: rotate(360deg); } }
+@keyframes cloud-drift { from { transform: translateX(-4%); } to { transform: translateX(4%); } }
+@keyframes ride-across { from { transform: translateX(-30%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes live-ping { 0% { transform: scale(1); opacity: 0.7; } 80%, 100% { transform: scale(2.6); opacity: 0; } }
+@keyframes track-run { from { transform: translateX(-3.25rem); } to { transform: translateX(9rem); } }
+@keyframes track-scroll { to { background-position: -12px 0; } }
+
+.sun-rise { animation: sun-rise 1.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.sun-glow { animation: sun-glow 5s ease-in-out infinite; }
+.sun-rays { transform-box: fill-box; transform-origin: center; animation: rays-turn 80s linear infinite; }
+.cloud-drift { animation: cloud-drift 18s ease-in-out infinite alternate; }
+.ride-across { animation: ride-across 2.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.live-dot { position: relative; display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 9999px; background: #16a34a; }
+.live-dot::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit; animation: live-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
+.swap-spin { transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1); }
+
+/* The loading train: a small engine running along a dotted track. */
+.loader-track {
+  position: relative; width: 9rem; height: 1.6rem; overflow: hidden;
+  background-image: radial-gradient(circle, var(--color-line) 1.5px, transparent 1.6px);
+  background-size: 12px 4px; background-repeat: repeat-x; background-position: 0 bottom;
+  animation: track-scroll 0.6s linear infinite;
+}
+.loader-train { position: absolute; left: 0; bottom: 3px; width: 3.25rem; animation: track-run 1.6s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sun-rise, .sun-glow, .sun-rays, .cloud-drift, .ride-across, .live-dot::after, .loader-track, .loader-train { animation: none !important; }
+  .loader-train { left: 2.875rem; }
+  .swap-spin, .card-lift { transition: none !important; }
+  .card-lift:hover, .card-lift:focus-visible { transform: none; }
 }
 
 @media print {
@@ -75,3 +159,9 @@ html.native-app .fixed.inset-y-0 {
   padding-bottom: env(safe-area-inset-bottom);
 }
 html.native-app .fixed.bottom-0 { padding-bottom: calc(0.75rem + env(safe-area-inset-bottom)); }
+
+/* Fields in the search card: a clear hover, and a navy border with an amber glow on focus. */
+.search-card .input { border-radius: 0.75rem; transition: border-color 0.15s, box-shadow 0.15s; }
+.search-card .input:hover:not(:focus):not(:disabled) { border-color: color-mix(in srgb, var(--color-navy-700) 45%, transparent); }
+.search-card .input:focus { border-color: var(--color-navy-800); box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.35); }
+.search-card .input.input-error:focus { border-color: #ef4444; box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.2); }
