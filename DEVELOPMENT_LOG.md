@@ -153,6 +153,11 @@
 - A moved ticket showed the old train's berth as "Booking status" (S5 / 42) next to the new one (S1 / 2). The ticket page, PDF, PNR status and passenger chart now show only the berth on the train the ticket is on; "WL 5" or "RAC 1" stays, because it says how the ticket was booked. This also covers tickets moved earlier.
 - The notice on a moved ticket names the new coach and berths.
 
+## 2026-12-25 — About Surya Travels
+
+- `/about` (menu and footer) has the vision, mission, story since 2018, the founder and leaders, what Surya runs and how to reach it, in three languages. The details came from the founder.
+- Registration numbers and awards are left out until they are checked against the certificates.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

@@ -26,6 +26,7 @@ import { DriverTrackingPage } from "@/pages/driver/DriverTrackingPage";
 // The admin console is code-split so customers never download it.
 const AdminApp = lazy(() => import("@/pages/admin/AdminApp"));
 const AdminAccessPage = lazy(() => import("@/pages/admin/AdminAccessPage"));
+const AboutPage = lazy(() => import("@/pages/info/AboutPage"));
 const lazyEl = (node: ReactNode) => <Suspense fallback={<Spinner className="py-24" />}>{node}</Suspense>;
 
 export const router = createBrowserRouter([
@@ -56,6 +57,7 @@ export const router = createBrowserRouter([
       flightRoutes,
       { path: "/pnr-status", element: <PnrStatusPage /> },
       { path: "/help", element: <HelpPage /> },
+      { path: "/about", element: lazyEl(<AboutPage />) },
       { path: "/policies/:policy", element: <PolicyPage /> },
       { path: "/login", element: <LoginPage /> },
       { path: "/register", element: <RegisterPage /> },

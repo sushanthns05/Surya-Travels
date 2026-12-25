@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { clsx } from "clsx";
-import { Bus, ChevronDown, CircleHelp, House, Plane, LayoutDashboard, LogOut, Menu, Ticket, Train, User, X, ScanSearch, Radio } from "lucide-react";
+import { Bus, ChevronDown, CircleHelp, House, Info, Plane, LayoutDashboard, LogOut, Menu, Ticket, Train, User, X, ScanSearch, Radio } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { LanguageSwitch } from "@/components/navigation/LanguageSwitch";
 import { Button } from "@/components/common/ui";
@@ -17,6 +17,7 @@ const NAV = [
   { to: "/tracking", label: mark("Live Tracking"), icon: Radio },
   { to: "/account/bookings", label: mark("My Bookings"), icon: Ticket },
   { to: "/help", label: mark("Support"), icon: CircleHelp },
+  { to: "/about", label: mark("About us"), icon: Info },
 ];
 /** In the phone menu only: on wider screens PNR Status is in the footer. */
 const MORE = [{ to: "/pnr-status", label: mark("PNR Status"), icon: ScanSearch, end: false }];
@@ -71,13 +72,14 @@ export function Header() {
       <div className="container-page flex h-16 items-center justify-between gap-2 sm:gap-4">
         <Logo compactTagline />
         <nav className="hidden items-center gap-0.5 whitespace-nowrap xl:flex" aria-label={tr("Main")}>
+          {/* The logo leads home too, so Home gives way where the bar is narrow. */}
           {NAV.map((n) => n.to === "/flights" ? <FlightsMenu key={n.to} /> : (
             <NavLink
               key={n.to}
               to={n.to}
               end={n.end}
               className={({ isActive }) =>
-                clsx("rounded-md px-2 py-2 text-sm font-medium transition-colors", isActive ? "bg-navy-50 text-navy-900" : "text-muted hover:text-ink")
+                clsx("rounded-md px-2 py-2 text-sm font-medium transition-colors", n.end && "max-2xl:hidden", isActive ? "bg-navy-50 text-navy-900" : "text-muted hover:text-ink")
               }
             >
               {say(n.label)}

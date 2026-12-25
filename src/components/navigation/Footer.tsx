@@ -29,7 +29,8 @@ export function Footer() {
           <Link to="/vacant-berths">{tr("Vacant berths")}</Link>
           <Link to="/account/bookings">{tr("My bookings")}</Link>
         </FooterCol>
-        <FooterCol title={tr("Policies")}>
+        <FooterCol title={tr("Company")}>
+          <Link to="/about">{tr("About Surya Travels")}</Link>
           <Link to="/policies/terms">{tr("Terms & conditions")}</Link>
           <Link to="/policies/cancellation">{tr("Cancellation & refunds")}</Link>
           <Link to="/policies/privacy">{tr("Privacy policy")}</Link>
