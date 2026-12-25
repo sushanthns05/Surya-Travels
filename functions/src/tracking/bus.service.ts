@@ -761,6 +761,23 @@ export async function getBusRouteAndStops(busId: string) {
   };
 }
 
+/**
+ * The bus a crew member means. They know its number (ST-B0001, also typed as "st b0001" or "STB1"), while everything
+ * is stored under the bus's own id, which is accepted too. Unknown text is returned as it is, for "Bus not found".
+ */
+export async function crewBusId(typed: string): Promise<string> {
+  const text = typed.trim();
+  if (!text || text.includes("/")) return text;
+  if ((await db().collection("buses").doc(text).get()).exists) return text;
+  const surya = /^st[\s-]*b[\s-]*(\d{1,6})$/i.exec(text);
+  const fleetNo = surya ? `ST-B${surya[1]!.padStart(4, "0")}` : text.toUpperCase();
+  const found = (await db().collection("buses").where("fleetNo", "==", fleetNo).get()).docs;
+  const running = found.filter((d) => d.data().active);
+  const match = running.length ? running : found;
+  if (match.length > 1) fail("failed-precondition", `More than one bus has the number ${fleetNo}. Ask the operations team to correct it.`);
+  return match[0]?.id ?? text;
+}
+
 /** Verifies driver authorization for a bus/trip session. Admins are always allowed. */
 async function assertDriverAuthorized(
   ctx: CallContext,
@@ -798,7 +815,7 @@ async function assertDriverAuthorized(
       "Driver or administrator authorization is required to publish GPS locations.",
     );
   }
-  if (userData?.assignedBusId && userData.assignedBusId !== busId) {
+  if (userData?.assignedBusId && (await crewBusId(userData.assignedBusId)) !== busId) {
     fail(
       "permission-denied",
       "You are not authorized to update another driver's vehicle.",
@@ -808,8 +825,9 @@ async function assertDriverAuthorized(
 
 export async function startTrackingSession(
   ctx: CallContext,
-  input: { busId: string; tripId: string; demo?: boolean },
+  typed: { busId: string; tripId: string; demo?: boolean },
 ) {
+  const input = { ...typed, busId: await crewBusId(typed.busId) };
   await assertDriverAuthorized(ctx, input.busId, input.tripId);
   const meta = await resolveBusMeta(input.busId);
   if (!meta) fail("not-found", "Bus not found.");
@@ -851,17 +869,18 @@ export async function startTrackingSession(
     entityId: id,
     after: { status: "ACTIVE", dataMode },
   });
-  return { sessionId: id, status: "ACTIVE", dataMode };
+  return { sessionId: id, busId: input.busId, status: "ACTIVE", dataMode };
 }
 
 export async function updateSessionStatus(
   ctx: CallContext,
-  input: {
+  typed: {
     busId: string;
     tripId: string;
     status: "ACTIVE" | "PAUSED" | "COMPLETED";
   },
 ) {
+  const input = { ...typed, busId: await crewBusId(typed.busId) };
   await assertDriverAuthorized(ctx, input.busId, input.tripId);
   const id = `${input.busId}_${input.tripId}`;
   await Promise.all([
@@ -898,8 +917,9 @@ export async function updateSessionStatus(
 
 export async function ingestBusLocation(
   ctx: CallContext,
-  input: GpsLocationInput,
+  typed: GpsLocationInput,
 ) {
+  const input = { ...typed, busId: await crewBusId(typed.busId) };
   await assertDriverAuthorized(ctx, input.busId, input.tripId);
   const tsCheck = validateGpsTimestamp(input.timestamp, ctx.now);
   if (!tsCheck.ok)

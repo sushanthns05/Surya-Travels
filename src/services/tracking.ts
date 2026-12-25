@@ -248,7 +248,7 @@ export const trackingApi = {
   getBusLocation: (busId: string, tripId: string, lite = false) =>
     requestJson<BusLiveLocation>(`/api/tracking/buses/${encodeURIComponent(busId)}/location?tripId=${encodeURIComponent(tripId)}${lite ? "&lite=1" : ""}`),
   startBusSession: (busId: string, tripId: string, demo = false) =>
-    requestJson<{ sessionId: string; status: string; dataMode: DataMode }>(
+    requestJson<{ sessionId: string; busId?: string; status: string; dataMode: DataMode }>(
       "/api/tracking/buses/start",
       { method: "POST", body: JSON.stringify({ busId, tripId, demo }) },
       true,

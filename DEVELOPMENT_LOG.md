@@ -110,6 +110,11 @@
 - Fixed: editing a train or bus in Admin cleared its service dates, Tatkal override and featured flag.
 - Fixed: header, footer, home, tracking and bus results were too wide on some phones and tablets.
 
+## 2026-12-25 — Crew GPS tracking works in browsers
+
+- Crew start a bus with its number (ST-B0001), as well as its internal id. Before, only the id worked and the number gave "Bus not found".
+- The website's `Permissions-Policy` header blocked location for the whole site (`geolocation=()`), so no browser could send GPS. It is now `geolocation=(self)`, and `tests/unit/siteHeaders.test.ts` keeps it that way.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

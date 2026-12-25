@@ -25,6 +25,8 @@ export function DriverTrackingPage() {
   /** Stops the active GPS watch (browser or native); null when none is running. */
   const stopWatchRef = useRef<(() => void) | null>(null);
   const lastSendRef = useRef<number>(0);
+  /** The bus's own id, from the server, for the number the crew typed. */
+  const busRef = useRef("");
 
   useEffect(() => {
     if ("permissions" in navigator) {
@@ -96,7 +98,7 @@ export function DriverTrackingPage() {
 
         void trackingApi
           .postBusLocation({
-            busId,
+            busId: busRef.current,
             tripId,
             latitude: pos.latitude,
             longitude: pos.longitude,
@@ -129,8 +131,10 @@ export function DriverTrackingPage() {
       await startGpsWatcher();
       return;
     }
+    if (!busId.trim()) return setError("Enter the bus number, e.g. ST-B0001.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tripId)) return setError("Enter the date the bus started its trip (YYYY-MM-DD).");
     try {
-      await trackingApi.startBusSession(busId, tripId);
+      busRef.current = (await trackingApi.startBusSession(busId.trim(), tripId)).busId ?? busId.trim();
       await keepScreenOn();
       setStatus("ACTIVE");
       await startGpsWatcher();
@@ -144,7 +148,7 @@ export function DriverTrackingPage() {
     stopWatcher();
     if (vehicle === "train") return setStatus("PAUSED");
     try {
-      await trackingApi.updateBusSession("pause", busId, tripId);
+      await trackingApi.updateBusSession("pause", busRef.current, tripId);
       setStatus("PAUSED");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not pause tracking.");
@@ -160,7 +164,7 @@ export function DriverTrackingPage() {
       return;
     }
     try {
-      await trackingApi.updateBusSession("resume", busId, tripId);
+      await trackingApi.updateBusSession("resume", busRef.current, tripId);
       setStatus("ACTIVE");
       await startGpsWatcher();
     } catch (e) {
@@ -173,7 +177,7 @@ export function DriverTrackingPage() {
     stopWatcher();
     if (vehicle === "train") return setStatus("COMPLETED");
     try {
-      await trackingApi.updateBusSession("end", busId, tripId);
+      await trackingApi.updateBusSession("end", busRef.current, tripId);
       setStatus("COMPLETED");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not end journey.");
@@ -221,27 +225,28 @@ export function DriverTrackingPage() {
                 value={trainNumber}
                 inputMode="numeric"
                 placeholder="e.g. 93801"
-                disabled={status === "ACTIVE"}
+                disabled={status === "ACTIVE" || status === "PAUSED"}
                 onChange={(e) => setTrainNumber(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-line px-3 py-2.5 text-sm text-navy-900 outline-none focus:border-navy-900"
               />
             </label>
             ) : (
             <label className="text-xs font-medium text-muted">
-              Assigned Bus ID
+              Bus number
               <input
                 value={busId}
-                disabled={status === "ACTIVE"}
+                placeholder="e.g. ST-B0001"
+                disabled={status === "ACTIVE" || status === "PAUSED"}
                 onChange={(e) => setBusId(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-line px-3 py-2.5 text-sm text-navy-900 outline-none focus:border-navy-900"
               />
             </label>
             )}
             <label className="text-xs font-medium text-muted">
-              {vehicle === "train" ? "Start date (date the train left its first station)" : "Trip ID / Date"}
+              {vehicle === "train" ? "Start date (date the train left its first station)" : "Start date (date the bus started its trip)"}
               <input
                 value={tripId}
-                disabled={status === "ACTIVE"}
+                disabled={status === "ACTIVE" || status === "PAUSED"}
                 onChange={(e) => setTripId(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-line px-3 py-2.5 text-sm text-navy-900 outline-none focus:border-navy-900"
               />
