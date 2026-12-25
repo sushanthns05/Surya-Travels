@@ -148,6 +148,11 @@
 - Flights offer the same people for name, date of birth and gender. Passports stay in the separate, encrypted flight list.
 - Stored in `users/{uid}/savedPassengers`, read only by its owner. A full ID number is refused by the server.
 
+## 2026-12-25 — Berths on tickets moved to another train
+
+- A moved ticket showed the old train's berth as "Booking status" (S5 / 42) next to the new one (S1 / 2). The ticket page, PDF, PNR status and passenger chart now show only the berth on the train the ticket is on; "WL 5" or "RAC 1" stays, because it says how the ticket was booked. This also covers tickets moved earlier.
+- The notice on a moved ticket names the new coach and berths.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

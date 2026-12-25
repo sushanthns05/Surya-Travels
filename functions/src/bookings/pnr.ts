@@ -1,7 +1,7 @@
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { isValidPnr, suryaPnr } from "../lib/ids";
-import { CHART_LEAD_MS, QUOTA_NAMES, TRAIN_CLASS_NAMES, type BoardingPoint, type Quota, type TrainClass } from "../shared";
+import { bookedAs, CHART_LEAD_MS, QUOTA_NAMES, TRAIN_CLASS_NAMES, type BoardingPoint, type Quota, type TrainClass } from "../shared";
 import type { BookingDoc } from "./service";
 
 /**
@@ -112,7 +112,7 @@ export async function getPnrStatus(pnr: string, now: number): Promise<PnrStatus>
     passengers: b.passengers.map((x, i) => ({
       no: i + 1,
       age: x.age,
-      bookingStatus: x.allocation?.bookingLabel ?? x.allocation?.label ?? "—",
+      bookingStatus: bookedAs(x.allocation, !!(b as { movedFrom?: unknown }).movedFrom) ?? "—",
       currentStatus: statusOf(x, cancelled),
       coach: cancelled ? null : (x.allocation?.coach ?? null),
       berth: cancelled ? null : (x.allocation?.berth ?? null),

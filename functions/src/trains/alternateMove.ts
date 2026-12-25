@@ -9,7 +9,7 @@ import { catalog } from "../lib/catalogCache";
 import { db } from "../lib/firebase";
 import { AppError } from "../lib/errors";
 import { getRetimeFrom } from "../lib/timetable";
-import { addDays, boardingOf, CHILD_FREE_AGE, getStation, isAfterChart, runsOn, trainForJourney, type MovedFrom, type Train, type TrainClass } from "../shared";
+import { addDays, bookedAs, boardingOf, CHILD_FREE_AGE, getStation, isAfterChart, runsOn, trainForJourney, type MovedFrom, type Train, type TrainClass } from "../shared";
 import { freeOnLeg, type PassengerAllocation } from "./berths";
 import { allocatePassengers, currentBookingFree, inventoryFromSnap, journeyTimes, loadTrain, matchTrains, scheduleId, segment, trainInventoryId, writeTrainInventory } from "./service";
 
@@ -89,8 +89,11 @@ export async function planMove(tx: Transaction, b: DocumentData, runs: Alternate
       throw e;
     }
     const moved = passengers.slice();
-    // The status they booked stays on the ticket ("booked WL 5").
-    travelling.forEach(({ p, i }, n) => (moved[i] = { ...p, allocation: { ...given[n]!, ...(p.allocation?.bookingLabel || p.allocation?.label ? { bookingLabel: p.allocation.bookingLabel ?? p.allocation.label } : {}) } }));
+    // The status they booked stays on the ticket ("booked WL 5"), but not a berth on the train they leave.
+    travelling.forEach(({ p, i }, n) => {
+      const label = given[n]!.label;
+      moved[i] = { ...p, allocation: { ...given[n]!, bookingLabel: bookedAs({ label, bookingLabel: p.allocation?.bookingLabel ?? p.allocation?.label }, true) ?? label } };
+    });
     const j = b.journey;
     return {
       invId: ref.id,

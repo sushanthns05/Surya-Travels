@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookedPosition, chanceFrom, computeTotals, computeTrainRefund, concessionsFor, DEFAULT_CANCELLATION_RULES, DEFAULT_CONCESSIONS, passengerShares, waitlistChance } from "../shared";
+import { bookedAs, bookedPosition, chanceFrom, computeTotals, computeTrainRefund, concessionsFor, DEFAULT_CANCELLATION_RULES, DEFAULT_CONCESSIONS, passengerShares, waitlistChance } from "../shared";
 import { addOutcomes, outcomesOf } from "../trains/waitlistChance";
 import { busCityOf } from "../trains/findSeat";
 
@@ -79,4 +79,14 @@ it("finds the bus city of a railway station", () => {
   expect(busCityOf("SBC")).toBe("bengaluru");
   expect(busCityOf("MYS")).toBe("mysuru");
   expect(busCityOf("NOPE")).toBeNull();
+});
+
+it("shows a moved ticket's berth on the train it is on now, never the old train's", () => {
+  const now = { status: "CNF", label: "CNF / S1 / 2 / MB", bookingLabel: "CNF / S5 / 42 / MB" };
+  expect(bookedAs(now, true)).toBe("CNF / S1 / 2 / MB");
+  expect(bookedAs(now, false)).toBe("CNF / S5 / 42 / MB"); // staff changed the berth on the same train
+  expect(bookedAs({ ...now, bookingLabel: "WL 5" }, true)).toBe("WL 5");
+  expect(bookedAs({ ...now, status: "CAN", label: "CAN" }, true)).toBe("CNF");
+  expect(bookedAs({ label: "RAC 1" }, true)).toBe("RAC 1");
+  expect(bookedAs(null, true)).toBeNull();
 });

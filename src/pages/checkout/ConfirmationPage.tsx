@@ -22,7 +22,7 @@ import { downloadTicketPdf } from "@/utils/ticketPdf";
 import { useResume } from "@/app/newRelease";
 import { formatPnr, idProofLine, ticketCheckUrl } from "@shared/ticketPdf";
 import { GENDER_LABEL } from "@/utils/bookingText";
-import { formatDateIST, formatDateTimeIST, formatINR, insuredNames, QUOTA_NAMES, type Quota } from "@shared";
+import { bookedAs, formatDateIST, formatDateTimeIST, formatINR, insuredNames, QUOTA_NAMES, type Quota } from "@shared";
 import { sayDuration, say, tr, useLang } from "@/i18n";
 
 export function ConfirmationPage() {
@@ -63,6 +63,8 @@ export function ConfirmationPage() {
   };
 
   const testPay = !b.isDemo && b.payment?.provider === "demo";
+  const berths = b.passengers.flatMap((p) => (p.allocation?.status === "CNF" && p.allocation.coach ? [`${p.allocation.coach} / ${p.allocation.berth}`] : []));
+  const newBerths = berths.length > 0 && <> {tr("Your new berths: {0}.", <b>{berths.join(", ")}</b>)}</>;
   return (
     <div className="container-page max-w-4xl py-6">
       <div className="no-print">
@@ -98,10 +100,10 @@ export function ConfirmationPage() {
           <Alert kind="info" title={tr("Ticket transferred")} className="mb-4">{tr("{0}. It can't be transferred again.", b.transfer.passengers.map((p) => tr("{0} travels instead of {1}", p.toName, p.fromName)).join(". "))}</Alert>
         )}
         {b.movedFrom?.reason === "TIMETABLE" && confirmed && (
-          <Alert kind="warning" title={tr("Your train has changed")} className="mb-4">{tr("{0} {1} no longer runs after the new train timetable. Your ticket is now on {2}, leaving {3} on {4} at {5}, with confirmed berths. Nothing more is charged.", b.movedFrom.trainNumber, b.movedFrom.trainName, <b>{j.trainNumber} {j.trainName}</b>, j.fromName, formatDateIST(j.journeyDate), <b>{j.departure}</b>)}{b.freeCancel && upcoming && <> {tr("If it doesn't suit you, cancel before it leaves and get back everything you paid.")}</>}</Alert>
+          <Alert kind="warning" title={tr("Your train has changed")} className="mb-4">{tr("{0} {1} no longer runs after the new train timetable. Your ticket is now on {2}, leaving {3} on {4} at {5}, with confirmed berths. Nothing more is charged.", b.movedFrom.trainNumber, b.movedFrom.trainName, <b>{j.trainNumber} {j.trainName}</b>, j.fromName, formatDateIST(j.journeyDate), <b>{j.departure}</b>)}{newBerths}{b.freeCancel && upcoming && <> {tr("If it doesn't suit you, cancel before it leaves and get back everything you paid.")}</>}</Alert>
         )}
         {b.movedFrom && b.movedFrom.reason !== "TIMETABLE" && confirmed && (
-          <Alert kind="success" title={tr("You are now on another train")} className="mb-4">{tr("{0} {1} had no berth for you when its chart was prepared. As you agreed, your ticket is now on {2}, leaving {3} on {4} at {5}, with confirmed berths. Nothing more was charged.", b.movedFrom.trainNumber, b.movedFrom.trainName, <b>{j.trainNumber} {j.trainName}</b>, j.fromName, formatDateIST(j.journeyDate), <b>{j.departure}</b>)}</Alert>
+          <Alert kind="success" title={tr("You are now on another train")} className="mb-4">{tr("{0} {1} had no berth for you when its chart was prepared. As you agreed, your ticket is now on {2}, leaving {3} on {4} at {5}, with confirmed berths. Nothing more was charged.", b.movedFrom.trainNumber, b.movedFrom.trainName, <b>{j.trainNumber} {j.trainName}</b>, j.fromName, formatDateIST(j.journeyDate), <b>{j.departure}</b>)}{newBerths}</Alert>
         )}
         {confirmed && upcoming && <PushAlerts offer className="mb-4" />}
         <TicketChanges booking={b} />
@@ -173,7 +175,7 @@ export function ConfirmationPage() {
                   <td className="font-medium">{p.name}</td>
                   <td>{p.age}</td>
                   <td>{say(GENDER_LABEL[p.gender] ?? p.gender)}</td>
-                  {b.mode === "train" && <td className="text-muted">{p.allocation?.bookingLabel ?? p.allocation?.label ?? "—"}</td>}
+                  {b.mode === "train" && <td className="text-muted">{bookedAs(p.allocation, !!b.movedFrom) ?? "—"}</td>}
                   <td className={clsx(p.allocation?.status === "WL" && "text-amber-700", p.allocation?.status === "RAC" && "text-amber-700", "font-medium")}>{b.mode === "train" ? `${p.allocation?.label ?? "—"}${b.isDemo ? tr(" (simulated)") : ""}` : p.seatId}</td>
                 </tr>
               ))}

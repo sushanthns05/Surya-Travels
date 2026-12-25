@@ -1184,6 +1184,7 @@ const words: Record<string, string> = {
   "See my booking": "ನನ್ನ ಬುಕಿಂಗ್ ನೋಡಿ",
   "Your train has changed": "ನಿಮ್ಮ ರೈಲು ಬದಲಾಗಿದೆ",
   "{0} {1} no longer runs after the new train timetable. Your ticket is now on {2}, leaving {3} on {4} at {5}, with confirmed berths. Nothing more is charged.": "ಹೊಸ ವೇಳಾಪಟ್ಟಿಯ ನಂತರ {0} {1} ಇನ್ನು ಓಡುವುದಿಲ್ಲ. ನಿಮ್ಮ ಟಿಕೆಟ್ ಈಗ {2} ರೈಲಿನಲ್ಲಿದೆ, ಅದು {4} ರಂದು {5} ಕ್ಕೆ {3} ನಿಂದ ಹೊರಡುತ್ತದೆ, ನಿಮ್ಮ ಬರ್ತ್‌ಗಳು ಖಚಿತವಾಗಿವೆ. ಹೆಚ್ಚುವರಿ ಶುಲ್ಕ ಇಲ್ಲ.",
+  "Your new berths: {0}.": "ನಿಮ್ಮ ಹೊಸ ಬರ್ತ್‌ಗಳು: {0}.",
   "If it doesn't suit you, cancel before it leaves and get back everything you paid.": "ಇದು ಹೊಂದದಿದ್ದರೆ, ಹೊರಡುವ ಮೊದಲು ರದ್ದುಮಾಡಿ ಪಾವತಿಸಿದ ಪೂರ್ಣ ಹಣ ವಾಪಸ್ ಪಡೆಯಿರಿ.",
   "Surya moved this ticket to another train, so you get back everything you paid if you cancel before it leaves.": "ಸೂರ್ಯ ಈ ಟಿಕೆಟ್ ಅನ್ನು ಬೇರೆ ರೈಲಿಗೆ ಬದಲಾಯಿಸಿದೆ, ಹಾಗಾಗಿ ಹೊರಡುವ ಮೊದಲು ರದ್ದುಮಾಡಿದರೆ ಪಾವತಿಸಿದ ಪೂರ್ಣ ಹಣ ವಾಪಸ್ ಸಿಗುತ್ತದೆ.",
   "Your master list": "ನಿಮ್ಮ ಮಾಸ್ಟರ್ ಪಟ್ಟಿ",

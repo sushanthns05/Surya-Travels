@@ -4,6 +4,7 @@
  */
 import { formatDateIST, formatDuration } from "./time";
 import { formatINR } from "./pricing";
+import { bookedAs } from "./findSeat";
 import { QUOTA_NAMES, type Quota } from "./tatkal";
 import { ID_PROOF_LABELS, type IdProofType } from "./schemas";
 import { insuranceText, insuredNames, type BookingInsurance } from "./insurance";
@@ -34,6 +35,8 @@ export interface TicketPdfBooking {
   /** Photo ID given at booking (type and last 4 characters) and the position of its passenger. */
   idProof?: { type: string; last4: string; passenger: number } | null;
   insurance?: BookingInsurance | null;
+  /** Set when the ticket moved to another train. */
+  movedFrom?: unknown;
 }
 
 const GENDER: Record<string, string> = { M: "Male", F: "Female", O: "Other" };
@@ -149,8 +152,8 @@ export async function buildTicketPdf(b: TicketPdfBooking, support: { email: stri
     doc.text(p.name.slice(0, 36), cols[1], y);
     doc.text(String(p.age), cols[2], y);
     doc.text(GENDER[p.gender] ?? p.gender, cols[3], y);
-    const moved = b.mode === "train" && p.allocation?.bookingLabel && p.allocation.bookingLabel !== p.allocation.label;
-    doc.text(b.mode === "train" ? (p.allocation?.label ?? "-") + (moved ? ` (booked ${p.allocation!.bookingLabel})` : "") : `Seat ${p.seatId}`, cols[4], y);
+    const booked = b.mode === "train" ? bookedAs(p.allocation, !!b.movedFrom) : null;
+    doc.text(b.mode === "train" ? (p.allocation?.label ?? "-") + (booked && booked !== p.allocation?.label ? ` (booked ${booked})` : "") : `Seat ${p.seatId}`, cols[4], y);
     doc.setDrawColor(228, 231, 236);
     doc.line(40, y + 6, W - 40, y + 6);
   });

@@ -92,6 +92,13 @@ describe("Switching to the new train list", () => {
     expect(karwar.journey).toMatchObject({ trainNumber: "14132", trainName: "Surya Jaladhi Express", from: "KGI", to: "KAWR", journeyDate: day, departure: "19:46", classCode: "SL" });
     expect(karwar.chartAt).toBe(istToEpoch(day, "19:46") - CHART_LEAD_MS);
     expect(karwar.passengers.map((p: any) => p.allocation.status)).toEqual(["CNF", "CNF"]);
+    // The old train's berth is not shown as booked: Asha had S1 / 1 there. Ravi was RAC 1, which stays.
+    expect(karwar.passengers.map((p: any) => p.allocation.bookingLabel)).toEqual([karwar.passengers[0].allocation.label, "RAC 1"]);
+    // Tickets moved before this was put right still have it stored.
+    const stale = [{ ...karwar.passengers[0], allocation: { ...karwar.passengers[0].allocation, bookingLabel: "CNF / S5 / 42 / MB" } }, karwar.passengers[1]];
+    await bookings.doc("list-karwar").update({ passengers: stale });
+    const chart = await call(adminOps, ctx("ops_admin"), "getTrainChart", { trainId: karwar.journey.trainId, startDate: karwar.journey.startDate });
+    expect(chart.passengers.find((p: any) => p.bookingId === "list-karwar" && p.index === 0).allocation.bookingLabel).toBe(karwar.passengers[0].allocation.label);
 
     const tatkal = await get("list-tatkal");
     expect(tatkal.journey).toMatchObject({ trainNumber: "14109", departure: "18:50", quota: "GN", tatkalChargePaise: 7500 });

@@ -79,6 +79,16 @@ export function bookedPosition(a: { label?: string; bookingLabel?: string } | nu
 }
 
 /**
+ * The status a passenger was booked with, as shown next to the current one. On a ticket that moved to another train, a
+ * booked berth ("CNF / S5 / 42 / MB") was on the train it no longer uses, so it gives way to the berth they have now.
+ */
+export function bookedAs(a: { status?: string; label?: string; bookingLabel?: string } | null | undefined, moved: boolean): string | null {
+  if (!a?.bookingLabel) return a?.label ?? null;
+  if (!moved || !a.bookingLabel.includes(" / ")) return a.bookingLabel;
+  return a.status === "CAN" ? "CNF" : (a.label ?? null);
+}
+
+/**
  * The train a ticket was booked on before it moved to another: a waitlisted ticket when its chart was prepared, with
  * the customer's consent, or any ticket when the timetable changed (reason TIMETABLE).
  */

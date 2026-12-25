@@ -7,7 +7,7 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";
 import { writeAudit } from "../lib/audit";
-import { CHILD_FREE_AGE, quotaCounts, stockOf, TRAIN_CLASSES, type BoardingPoint, type Quota, type TrainClass } from "../shared";
+import { bookedAs, CHILD_FREE_AGE, quotaCounts, stockOf, TRAIN_CLASSES, type BoardingPoint, type Quota, type TrainClass } from "../shared";
 import { COACH_PREFIX, PER_COACH, berthSeq, cnfLabel, inventoryFromSnap, loadTrain, simulatedBerth, trainInventoryId, writeTrainInventory, type Berth, type Leg, type PassengerAllocation } from "./service";
 import { getSettings } from "../lib/settings";
 import { holdsBerth, isFreeFor, legsOverlap, moveRecord, occupyBerth, otherLegs, vacateBerth } from "./berths";
@@ -24,6 +24,7 @@ interface ChartBooking {
   journey: { trainId: string; trainNumber: string; trainName: string; startDate: string; journeyDate: string; from: string; to: string; classCode: TrainClass; quota?: Quota; boardAt?: BoardingPoint | null; currentBooking?: boolean };
   passengers: { name: string; age: number; gender: string; allocation?: PassengerAllocation }[];
   idProof?: { type: string; last4: string; passenger: number } | null;
+  movedFrom?: unknown;
   createdAt?: { toMillis(): number };
 }
 
@@ -67,7 +68,7 @@ export async function getTrainChart(q: { trainId?: string; trainNumber?: string;
       name: p.name,
       age: p.age,
       gender: p.gender,
-      allocation: p.allocation ?? null,
+      allocation: p.allocation ? { ...p.allocation, bookingLabel: bookedAs(p.allocation, !!b.movedFrom) ?? undefined } : null,
       idProof: b.idProof && b.idProof.passenger === index ? { type: b.idProof.type, last4: b.idProof.last4 } : null,
     }));
   });
