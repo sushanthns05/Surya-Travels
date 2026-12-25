@@ -958,6 +958,16 @@ describe("Website data through the API", () => {
     expect((await list(ctx("u-data"), ["users", "u-data", "savedPassengers"])).docs.map((d) => d.id)).toEqual([sp.id]);
     await expect(write(ctx("u-data"), "add", ["users", "u-data", "savedPassengers"], { name: "Old", age: 200, gender: "M" })).rejects.toThrow(); // rejected by validation (sent to the browser as invalid-argument)
     await expectCode(list(ctx("sup", "support"), ["users", "u-data", "savedPassengers"]), "permission-denied");
+    // Master list: relationship, date of birth and the end of a photo ID, changed only by their owner, up to 20 people.
+    const mine = ["users", "u-data", "savedPassengers"];
+    await write(ctx("u-data"), "update", [...mine, sp.id], { name: "Kid One", age: 99, bornOn: "2017-01-01", gender: "M", relation: "CHILD", berthPreference: "UPPER", idProof: { type: "AADHAAR", last4: "1234" } });
+    const kid = (await get(ctx("u-data"), [...mine, sp.id])).data as { age: number };
+    expect(kid).toMatchObject({ relation: "CHILD", berthPreference: "UPPER", bornOn: "2017-01-01", idProof: { type: "AADHAAR", last4: "1234" } });
+    expect(kid.age).toBeLessThan(20); // worked out by the server, not taken from the browser
+    await expect(write(ctx("u-data"), "update", [...mine, sp.id], { name: "Kid One", age: 9, gender: "M", idProof: { type: "AADHAAR", last4: "123412341234" } })).rejects.toThrow();
+    await expectCode(write(ctx("u-other"), "update", [...mine, sp.id], { name: "Hijack", age: 9, gender: "M" }), "permission-denied");
+    for (let i = 0; i < 19; i++) await write(ctx("u-data"), "add", mine, { name: `Person ${i}`, age: 30, gender: "F" });
+    await expectCode(write(ctx("u-data"), "add", mine, { name: "One Too Many", age: 30, gender: "F" }), "failed-precondition");
     await write(ctx("u-data"), "update", ["users", "u-data", "notifications", "n1"], { read: true });
     await expect(write(ctx("u-data"), "update", ["users", "u-data", "notifications", "n1"], { title: "Changed" })).rejects.toThrow(); // rejected by validation (sent to the browser as invalid-argument)
     expect((await get(ctx("u-data"), ["users", "u-data", "notifications", "n1"])).data).toMatchObject({ read: true, title: "Hi" });

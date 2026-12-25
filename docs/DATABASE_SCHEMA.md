@@ -6,7 +6,7 @@ dates are `YYYY-MM-DD` in IST; amounts are integer **paise**.
 | Collection | Key | Contents | Client access |
 | --- | --- | --- | --- |
 | `users/{uid}` | Auth uid | name, phone, email, role mirror, blocked flag, timestamps | owner read/limited update; admin read |
-| `users/{uid}/savedPassengers/{id}` | auto | name, age, gender, berth preference | owner |
+| `users/{uid}/savedPassengers/{id}` | auto | master list (up to 20): name, date of birth or age, gender, relationship, berth preference, nationality, photo ID type and last 4 characters | owner |
 | `users/{uid}/notifications/{id}` | auto | type, title, body, link, read | owner read, mark read |
 | `trains/{trainId}` | `st-<number>` | number, name, type, stops[] (code, arrival, departure, day, distanceKm), runningDays, classes, fares, quotas, serviceStartDate, active, provider | public read |
 | `buses/{busId}` | `st-bus-<from>-<to>-<HHMM>` | operator, fleetNo, AC/seat type, layoutKey, cities, times, boarding/dropping points, fares by seat category, ladies seats, amenities, runningDays, serviceStartDate, active | public read |

@@ -12,7 +12,7 @@ export const PHRASES: string[] = [
   "Opens and closes with Tatkal. The fare rises as berths are sold. Confirmed tickets are not refundable.",
   "Engine", "Pantry car", "General coach", "Luggage and guard's coach",
   "Aadhaar", "PAN card", "Voter ID", "Passport", "Driving licence",
-  "Father or mother", "Husband or wife", "Son or daughter", "Brother or sister",
+  "Father or mother", "Husband or wife", "Son or daughter", "Brother or sister", "Myself", "Someone else", "Enter a valid date of birth", "Your master list can have up to {0} people. Remove someone first.",
   "The train was cancelled", "The train was very late, so we did not travel", "We could not travel for another reason",
   "Book anyway (RAC or waitlist is fine)", "Only if everyone gets a confirmed berth", "Only if everyone is confirmed in the same coach", "Only if confirmed with at least one lower berth",
   "Daily", "lower", "upper", "sleeper", "seater",

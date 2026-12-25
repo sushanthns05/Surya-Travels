@@ -97,6 +97,12 @@ describe("customers (IDOR and ownership)", () => {
     const p = { name: "Asha Rao", age: 30, gender: "F", berthPreference: "LOWER", nationality: "Indian", updatedAt: serverTimestamp() };
     await assertSucceeds(setDoc(doc(user("alice"), "users/alice/savedPassengers/p1"), p));
     await assertFails(setDoc(doc(user("alice"), "users/alice/savedPassengers/p2"), { ...p, age: 200 }));
+    const full = { ...p, bornOn: "1996-05-01", relation: "SELF", idProof: { type: "PAN", last4: "123A" } };
+    await assertSucceeds(setDoc(doc(user("alice"), "users/alice/savedPassengers/p5"), full));
+    await assertSucceeds(setDoc(doc(user("alice"), "users/alice/savedPassengers/p6"), { ...p, bornOn: null, relation: null, idProof: null }));
+    await assertFails(setDoc(doc(user("alice"), "users/alice/savedPassengers/p7"), { ...full, relation: "BOSS" }));
+    await assertFails(setDoc(doc(user("alice"), "users/alice/savedPassengers/p7"), { ...full, idProof: { type: "AADHAAR", last4: "123412341234" } }));
+    await assertFails(setDoc(doc(user("alice"), "users/alice/savedPassengers/p7"), { ...full, idProof: { type: "AADHAAR", last4: "1234", number: "123412341234" } }));
     await assertFails(setDoc(doc(user("alice"), "users/alice/savedPassengers/p3"), { ...p, isAdmin: true }));
     await assertFails(setDoc(doc(user("bob"), "users/alice/savedPassengers/p4"), p));
     await assertFails(getDocs(collection(user("bob"), "users/alice/savedPassengers")));

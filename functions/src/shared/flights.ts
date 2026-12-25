@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { insuranceChoiceSchema, type BookingInsurance } from "./insurance";
+import { ageOn } from "./time";
 
 export const CABINS = ["economy", "premium_economy", "business", "first"] as const;
 export type Cabin = (typeof CABINS)[number];
@@ -251,12 +252,7 @@ export const flightBookingSchema = z.object({
 });
 export type FlightBookingInput = z.infer<typeof flightBookingSchema>;
 
-/** Completed years on a date. */
-export function ageOn(bornOn: string, date: string): number {
-  const [by, bm, bd] = bornOn.split("-").map(Number) as [number, number, number];
-  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
-  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
-}
+export { ageOn };
 /** Problems with the passengers for this trip, by field ("0.bornOn"). Empty when all is well. */
 export function passengerProblems(offer: Pick<FlightOffer, "slices" | "passengers" | "documentsRequired">, passengers: FlightPassengerInput[], today: string): Record<string, string> {
   const out: Record<string, string> = {};

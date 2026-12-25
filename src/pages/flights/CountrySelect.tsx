@@ -11,5 +11,5 @@ export function CountrySelect({ label, value, onChange, error }: { label: string
     const names = new Intl.DisplayNames([`${lang}-IN`, "en"], { type: "region" });
     return CODES.map((code) => ({ value: code, label: names.of(code) ?? code })).sort((a, b) => (a.value === "IN" ? -1 : b.value === "IN" ? 1 : a.label.localeCompare(b.label)));
   }, [lang]);
-  return <SelectInput label={label} required value={value} error={error} options={options} onChange={(e) => onChange(e.target.value)} />;
+  return <SelectInput label={label} required value={value} error={error} options={value ? options : [{ value: "", label: "—" }, ...options]} onChange={(e) => onChange(e.target.value)} />;
 }

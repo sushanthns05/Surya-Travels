@@ -33,12 +33,17 @@ service cloud.firestore {
       match /savedPassengers/{pid} {
         allow read, delete: if isOwner(uid);
         allow create, update: if isOwner(uid) && notBlocked()
-          && onlyKeys(['name', 'age', 'gender', 'berthPreference', 'nationality', 'updatedAt'])
+          && onlyKeys(['name', 'age', 'bornOn', 'gender', 'relation', 'berthPreference', 'nationality', 'idProof', 'updatedAt'])
           && str(request.resource.data.name, 2, 60)
           && request.resource.data.age is int && request.resource.data.age >= 1 && request.resource.data.age <= 120
           && request.resource.data.gender in ['M', 'F', 'O']
           && (!('berthPreference' in request.resource.data) || str(request.resource.data.berthPreference, 2, 20))
-          && (!('nationality' in request.resource.data) || str(request.resource.data.nationality, 2, 40));
+          && (!('nationality' in request.resource.data) || str(request.resource.data.nationality, 2, 40))
+          && request.resource.data.get('relation', null) in [null, 'SELF', 'PARENT', 'SPOUSE', 'CHILD', 'SIBLING', 'OTHER']
+          && (request.resource.data.get('bornOn', null) == null || request.resource.data.bornOn.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+          // Only the type and last 4 characters of a photo ID, never the full number.
+          && (request.resource.data.get('idProof', null) == null || (request.resource.data.idProof.keys().hasOnly(['type', 'last4'])
+            && str(request.resource.data.idProof.type, 2, 20) && request.resource.data.idProof.last4.matches('^[A-Z0-9]{4}$')));
       }
 
       match /notifications/{nid} {

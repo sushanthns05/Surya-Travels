@@ -3,7 +3,7 @@ import { Plus, Search, Trash2 } from "lucide-react";
 import { Alert, Button, Money, PageHeader, SelectInput, TextInput } from "@/components/common/ui";
 import { adminApi, errorMessage, publicApi } from "@/services/api";
 import { useAsync } from "@/hooks/useAsync";
-import { BERTH_LABELS } from "@/components/booking/PassengerForm";
+import { BERTH_LABELS } from "@/components/booking/berthLabels";
 import { InsurancePicker } from "@/components/booking/InsurancePicker";
 import { blankIdProof, idProofPayload, IdProofFields, validateIdProof } from "@/components/booking/IdProofFields";
 import { addDays, BERTH_RULE_LABELS, berthPreferencesFor, berthRulesFor, CHILD_FREE_AGE, formatDateIST, HELD_QUOTA_HELP, HELD_QUOTAS, isHeldQuota, isTatkalClass, QUOTA_NAMES, quotaOffered, quotaPassengerError, todayIST, TRAIN_CLASS_NAMES, type BerthRule, type InsuranceChoice, type FareBreakdown, type Quota, type QuotaSettings, type TrainClass } from "@shared";

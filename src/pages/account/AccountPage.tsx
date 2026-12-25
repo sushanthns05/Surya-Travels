@@ -2,22 +2,22 @@ import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "re
 import { Link, useNavigate, useParams } from "react-router";
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, updateDoc, deleteDoc } from "@/services/store";
 import { updatePassword, EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
-import { Bell, Bus, CreditCard, Download, KeyRound, LayoutGrid, Pencil, Plane, Plus, Ticket, Train, Trash2, User, Users, History, Ban } from "lucide-react";
-import { Alert, Button, DemoBadge, EmptyState, Modal, Money, PageHeader, SelectInput, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
+import { Bell, Bus, CreditCard, Download, KeyRound, LayoutGrid, Plane, Ticket, Train, Trash2, User, Users, History, Ban } from "lucide-react";
+import { Alert, Button, DemoBadge, EmptyState, Money, PageHeader, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { PushAlerts } from "@/components/common/PushAlerts";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsync } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { db } from "@/services/store";
 import { listMyBookings, listMyPayments, type Booking } from "@/services/bookings";
-import { addSavedPassenger, deleteSavedPassenger, listSavedPassengers, updateSavedPassenger, type SavedPassenger } from "@/services/savedPassengers";
 import { authErrorMessage } from "@/services/authErrors";
 import { downloadTicketPdf } from "@/utils/ticketPdf";
 import { useResume } from "@/app/newRelease";
-import { bookingTitle, GENDER_LABEL } from "@/utils/bookingText";
+import { bookingTitle } from "@/utils/bookingText";
 import { getPublicSettings } from "@/services/content";
-import { nameSchema, normalizeIndianPhone, INDIAN_MOBILE_RE, passengerSchema, zodFieldErrors, formatDateTimeIST } from "@shared";
+import { nameSchema, normalizeIndianPhone, INDIAN_MOBILE_RE, formatDateTimeIST } from "@shared";
 import { clsx } from "clsx";
+import { MasterListTab } from "./MasterListTab";
 
 const MyFlights = lazy(() => import("@/pages/flights/BookingPages").then((m) => ({ default: m.MyFlights })));
 
@@ -28,7 +28,7 @@ const TABS = [
   { key: "cancelled", label: "Cancelled", icon: Ban },
   { key: "flights", label: "My flights", icon: Plane },
   { key: "profile", label: "Profile", icon: User },
-  { key: "passengers", label: "Saved passengers", icon: Users },
+  { key: "passengers", label: "Master list", icon: Users },
   { key: "notifications", label: "Notifications", icon: Bell },
   { key: "payments", label: "Payment history", icon: CreditCard },
   { key: "security", label: "Security", icon: KeyRound },
@@ -88,7 +88,7 @@ export function AccountPage() {
           ) : active === "profile" ? (
             <ProfileTab />
           ) : active === "passengers" ? (
-            <SavedPassengersTab />
+            <MasterListTab />
           ) : active === "notifications" ? (
             <><PushAlerts className="mb-4" /><NotificationsTab /></>
           ) : active === "payments" ? (
@@ -208,69 +208,6 @@ function ProfileTab() {
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       <Button type="submit" loading={busy}>Save changes</Button>
     </form>
-  );
-}
-
-function SavedPassengersTab() {
-  const { user } = useAuth();
-  const list = useAsync(() => listSavedPassengers(user!.uid), [user?.uid]);
-  const [editing, setEditing] = useState<SavedPassenger | "new" | null>(null);
-  return (
-    <div>
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="font-semibold">Saved passengers</h2>
-        <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setEditing("new")}>Add passenger</Button>
-      </div>
-      {list.loading ? <Spinner /> : !list.data?.length ? (
-        <EmptyState icon={<Users className="size-6" />} title="No saved passengers">Save frequent travellers to fill booking forms faster.</EmptyState>
-      ) : (
-        <div className="card divide-y divide-line">
-          {list.data.map((p) => (
-            <div key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
-              <div><p className="font-medium">{p.name}</p><p className="text-xs text-muted">{p.age} yrs · {GENDER_LABEL[p.gender]} · {p.nationality ?? "Indian"}</p></div>
-              <div className="flex gap-1">
-                <button className="rounded p-2 hover:bg-canvas" aria-label={`Edit ${p.name}`} onClick={() => setEditing(p)}><Pencil className="size-4" /></button>
-                <button className="rounded p-2 text-red-700 hover:bg-red-50" aria-label={`Delete ${p.name}`} onClick={async () => { if (confirm(`Remove ${p.name} from saved passengers?`)) { await deleteSavedPassenger(user!.uid, p.id); void list.reload(); } }}><Trash2 className="size-4" /></button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {editing && <PassengerEditor initial={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void list.reload(); }} />}
-    </div>
-  );
-}
-
-function PassengerEditor({ initial, onClose, onSaved }: { initial: SavedPassenger | null; onClose: () => void; onSaved: () => void }) {
-  const { user } = useAuth();
-  const [p, setP] = useState({ name: initial?.name ?? "", age: String(initial?.age ?? ""), gender: initial?.gender ?? "", nationality: initial?.nationality ?? "Indian", berthPreference: initial?.berthPreference ?? "NO_PREF" });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    const r = passengerSchema.safeParse({ ...p, age: Number(p.age) });
-    if (!r.success) return setErrors(zodFieldErrors(r.error));
-    setBusy(true);
-    try {
-      const data = { name: r.data.name, age: r.data.age, gender: r.data.gender, nationality: r.data.nationality, berthPreference: r.data.berthPreference };
-      if (initial) await updateSavedPassenger(user!.uid, initial.id, data);
-      else await addSavedPassenger(user!.uid, data);
-      onSaved();
-    } catch {
-      setErrors({ _form: "Could not save. Please try again." });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal open onClose={onClose} title={initial ? "Edit passenger" : "Add passenger"} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={save} loading={busy}>Save</Button></>}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="sm:col-span-2"><TextInput label="Full name" value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} error={errors.name} /></div>
-        <TextInput label="Age" type="number" value={p.age} onChange={(e) => setP({ ...p, age: e.target.value })} error={errors.age} />
-        <SelectInput label="Gender" value={p.gender} onChange={(e) => setP({ ...p, gender: e.target.value as never })} error={errors.gender} options={[{ value: "", label: "Select" }, { value: "F", label: "Female" }, { value: "M", label: "Male" }, { value: "O", label: "Other" }]} />
-        <TextInput label="Nationality" value={p.nationality} onChange={(e) => setP({ ...p, nationality: e.target.value })} error={errors.nationality} />
-        {errors._form && <div className="sm:col-span-2"><Alert kind="error">{errors._form}</Alert></div>}
-      </div>
-    </Modal>
   );
 }
 

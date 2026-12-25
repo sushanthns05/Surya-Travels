@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { clsx } from "clsx";
 import { ArrowLeft, ArrowRight, Clock, MapPin, Radio, Route as RouteIcon, Train } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, Money, Spinner } from "@/components/common/ui";
+import { useMasterList } from "@/services/savedPassengers";
 import { PassengerForm, blankPassenger, validatePassengers, type PassengerRow } from "@/components/booking/PassengerForm";
 import { availabilityColor, availabilityText, DemandHint, isBookableStatus, quotaView } from "@/components/trains/TrainCard";
 import { AvailabilityCalendar } from "@/components/trains/AvailabilityCalendar";
@@ -82,6 +83,7 @@ export function TrainDetailsPage() {
   const [rows, setRows] = useState<PassengerRow[]>(resume?.passengers ?? [blankPassenger()]);
   const [contact, setContact] = useState(resume?.contact ?? { phone: "", email: user?.email ?? "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const masterList = useMasterList();
 
   useEffect(() => {
     if (user?.email && !contact.email) setContact((c) => ({ ...c, email: user.email! }));
@@ -288,7 +290,7 @@ export function TrainDetailsPage() {
           {journey && bookable && (
             <section className="card p-5" aria-labelledby="pax-h">
               <h2 id="pax-h" className="mb-4 font-semibold">{tr("Passenger details")}</h2>
-              <PassengerForm rows={rows} onChange={setRows} contact={contact} onContactChange={setContact} errors={errors} mode="train" max={maxPassengers} cls={selected?.classCode} />
+              <PassengerForm rows={rows} onChange={setRows} contact={contact} onContactChange={setContact} errors={errors} mode="train" max={maxPassengers} cls={selected?.classCode} date={date} list={masterList} />
               {quotaError && <Alert kind="error" className="mt-4">{quotaError}</Alert>}
             </section>
           )}

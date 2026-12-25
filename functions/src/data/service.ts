@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { CallContext } from "../lib/context";
 import { fail } from "../lib/errors";
 import { db } from "../lib/firebase";
+import { MASTER_LIST_MAX, masterPersonSchema } from "../shared";
 
 type Dict = Record<string, unknown>;
 const ADMIN = ["super_admin", "ops_admin", "support"];
@@ -115,15 +116,6 @@ export async function dataQuery(c: CallContext, q: z.infer<typeof querySchema>) 
 
 // ───────── the few documents customers write themselves ─────────
 const name = z.string().trim().min(2).max(60);
-const savedPassenger = z
-  .object({
-    name,
-    age: z.number().int().min(1).max(120),
-    gender: z.enum(["M", "F", "O"]),
-    berthPreference: z.string().min(2).max(20).optional(),
-    nationality: z.string().min(2).max(40).optional(),
-  })
-  .strict();
 
 export const writeSchema = z.object({
   action: z.enum(["add", "update", "delete"]),
@@ -157,8 +149,10 @@ export async function dataWrite(c: CallContext, w: z.infer<typeof writeSchema>):
         return { id: p.id! };
       }
       restricted();
-      const v = savedPassenger.parse(data);
+      const v = masterPersonSchema.parse(data);
       if (w.action === "add") {
+        const size = (await db().collection(w.path.join("/")).limit(MASTER_LIST_MAX).get()).size;
+        if (size >= MASTER_LIST_MAX) fail("failed-precondition", `Your master list can have up to ${MASTER_LIST_MAX} people. Remove someone first.`);
         const ref = await db().collection(w.path.join("/")).add({ ...v, updatedAt: now });
         return { id: ref.id };
       }

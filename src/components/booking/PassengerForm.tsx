@@ -1,27 +1,15 @@
-import { useEffect, useState } from "react";
 import { Plus, Trash2, UserRound } from "lucide-react";
 import { clsx } from "clsx";
 import { Button } from "@/components/common/ui";
-import { useAuth } from "@/contexts/AuthContext";
-import { listSavedPassengers, type SavedPassenger } from "@/services/savedPassengers";
-import { BERTH_PREFERENCES, berthPreferencesFor, contactSchema, passengerSchema, zodFieldErrors, type BerthPreference, type PassengerInput, type TrainClass } from "@shared";
+import type { MasterList } from "@/services/savedPassengers";
+import { blankPassenger, seatPerson, type PassengerRow, type Trip } from "@/utils/masterList";
+import { BERTH_PREFERENCES, berthPreferencesFor, contactSchema, passengerSchema, travelAge, zodFieldErrors, type BerthPreference, type TrainClass } from "@shared";
 import type { ContactInput } from "@/utils/draft";
 import { mark, say, tr, useLang } from "@/i18n";
+import { BERTH_LABELS } from "./berthLabels";
+import { MasterListPicker } from "./MasterListPicker";
 
-export const BERTH_LABELS: Record<string, string> = {
-  NO_PREF: mark("No preference"),
-  LOWER: mark("Lower"),
-  MIDDLE: mark("Middle"),
-  UPPER: mark("Upper"),
-  SIDE_LOWER: mark("Side lower"),
-  SIDE_UPPER: mark("Side upper"),
-  WINDOW: mark("Window"),
-  AISLE: mark("Aisle"),
-};
-
-export type PassengerRow = PassengerInput & { seatId?: string };
-
-export const blankPassenger = (seatId?: string): PassengerRow => ({ name: "", age: "" as unknown as number, gender: "" as never, berthPreference: "NO_PREF", nationality: "Indian", seatId });
+export { blankPassenger, type PassengerRow };
 
 /** Validates rows + contact. Returns a flat map like { "0.name": "…", "contact.phone": "…" }. */
 export function validatePassengers(rows: PassengerRow[], contact: ContactInput, opts: { ladiesSeats?: string[] } = {}): Record<string, string> {
@@ -48,6 +36,8 @@ export function PassengerForm({
   ladiesSeats = [],
   fixedCount = false,
   cls,
+  date,
+  list,
 }: {
   rows: PassengerRow[];
   onChange: (rows: PassengerRow[]) => void;
@@ -60,13 +50,12 @@ export function PassengerForm({
   fixedCount?: boolean;
   /** Train class: only the berth or seat types it has are offered. */
   cls?: TrainClass;
+  /** Journey date, for the ages of people on the master list. */
+  date: string;
+  list: MasterList;
 }) {
   useLang();
-  const { user } = useAuth();
-  const [saved, setSaved] = useState<SavedPassenger[]>([]);
-  useEffect(() => {
-    if (user) listSavedPassengers(user.uid).then(setSaved).catch(() => setSaved([]));
-  }, [user]);
+  const trip: Trip = { date, cls, max, fixedCount, ladiesSeats };
 
   const update = (i: number, patch: Partial<PassengerRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const preferences: readonly BerthPreference[] = cls ? berthPreferencesFor(cls) : BERTH_PREFERENCES;
@@ -74,6 +63,7 @@ export function PassengerForm({
 
   return (
     <div className="space-y-4">
+      <MasterListPicker list={list} rows={rows} onChange={onChange} trip={trip} />
       {rows.map((r, i) => (
         <fieldset key={i} className="rounded-xl border border-line p-4">
           <legend className="flex items-center gap-2 px-1 text-sm font-semibold">
@@ -84,25 +74,25 @@ export function PassengerForm({
               </span>
             )}
           </legend>
-          {saved.length > 0 && (
+          {fixedCount && list.people.length > 0 && (
             <div className="mb-3">
-              <label className="sr-only" htmlFor={`saved-${i}`}>{tr("Fill from saved passengers")}</label>
+              <label className="sr-only" htmlFor={`saved-${i}`}>{tr("Who sits here?")}</label>
               <select
                 id={`saved-${i}`}
                 className="input h-9 py-1 text-xs sm:w-64"
-                value=""
+                value={r.savedId ?? ""}
                 onChange={(e) => {
-                  const s = saved.find((x) => x.id === e.target.value);
-                  if (s) update(i, { name: s.name, age: s.age, gender: s.gender, berthPreference: s.berthPreference ?? "NO_PREF", nationality: s.nationality ?? "Indian" });
+                  const p = list.people.find((x) => x.id === e.target.value);
+                  if (p) onChange(seatPerson(rows, i, p, trip));
                 }}
               >
-                <option value="">{tr("Fill from saved passengers…")}</option>
-                {saved.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.age}, {s.gender})</option>)}
+                <option value="" disabled>{tr("Choose from master list…")}</option>
+                {list.people.map((p) => <option key={p.id} value={p.id}>{p.name} ({travelAge(p, date)}, {p.gender})</option>)}
               </select>
             </div>
           )}
           <div className={clsx("grid gap-3", mode === "train" ? "sm:grid-cols-2 lg:grid-cols-[2fr_0.7fr_1fr_1.2fr_1fr]" : "sm:grid-cols-[2fr_0.7fr_1fr]")}>
-            <Input id={`p${i}-name`} label={tr("Full name")} value={r.name} onChange={(v) => update(i, { name: v })} error={err(i, "name")} autoComplete="name" />
+            <Input id={`p${i}-name`} label={tr("Full name")} value={r.name} onChange={(v) => update(i, { name: v, savedId: undefined })} error={err(i, "name")} autoComplete="name" />
             <Input id={`p${i}-age`} label={tr("Age")} type="number" inputMode="numeric" value={String(r.age ?? "")} onChange={(v) => update(i, { age: v === "" ? ("" as unknown as number) : Number(v) })} error={err(i, "age")} />
             <div>
               <label htmlFor={`p${i}-gender`} className="label">{tr("Gender")}</label>

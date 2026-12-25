@@ -139,6 +139,15 @@
 - The first version of the list was too fast. Trains now average about 75 km/h between stops (38 km/h on a ghat, 70 km/h for Locals) plus 4 to 5 minutes a stop: 14109 leaves KSR at 18:50 and reaches Byndoor at 03:35, 1½ to 2 hours before an ordinary train. Departures from the first station, stops, halts and fares did not change. Trains already at 57 km/h or less overall kept their times.
 - Loading the timetable again brings loaded trains to these times. Tickets already booked on them get the new times by notice and email (same berth and fare); a run that has already left keeps the times it started with.
 
+## 2026-12-25 — Master list
+
+- My account → Master list replaces Saved passengers. Customers keep themselves and their family (up to 20 people) with relationship, date of birth or age, gender, berth preference, nationality and, if they like, the type and last 4 characters of a photo ID. People saved before stay on the list.
+- Ages come from the date of birth, for the day of travel. Someone saved with only an age is marked, because that age never changes.
+- Train and bus bookings show the list as boxes to tick. Each tick fills one passenger, up to the quota's limit. Buses fill the seats held, keep men out of seats for women, and let two passengers change places.
+- At checkout, the photo ID is filled in for the passenger who carries it, and is never replaced once typed by hand. Passengers typed in can be saved to the list with one tick (off by default). A failure to save never stops a booking.
+- Flights offer the same people for name, date of birth and gender. Passports stay in the separate, encrypted flight list.
+- Stored in `users/{uid}/savedPassengers`, read only by its owner. A full ID number is refused by the server.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

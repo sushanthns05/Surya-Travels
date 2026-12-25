@@ -50,6 +50,7 @@ export const SURYA_POLICIES = {
   privacy: [
     "Surya Travels collects only what is needed to book and run your journey: your name, email and mobile number, each passenger's name, age and gender, the type and last 4 characters of one passenger's photo ID, and your payment reference (UTR). We never ask for a full Aadhaar or other ID number, your UPI PIN or card details.",
     "Passenger details are visible only to you and to authorised Surya Travels staff who handle bookings and support. We use your contact details to send booking, payment, journey and refund updates.",
+    "If you save people to your master list, we keep their name, date of birth or age, gender, relationship, nationality, berth preference and, if you add it, the type and last 4 characters of their photo ID, to fill in your bookings. Only you can see the list in your account, and you can change or remove anyone at any time.",
     "If you choose travel insurance, we share the insured passengers' names, ages, genders and journey, and your contact details, with the insurance company you chose, so that it can cover them and settle claims.",
     "Location is used only on the live-tracking pages that need it, and only with your permission.",
     `To correct or delete your details, email ${SURYA_CONTACT.email}.`,

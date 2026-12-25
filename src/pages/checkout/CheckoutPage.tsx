@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { ArrowRight, Bus, Clock, Tag, Train } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState } from "@/components/common/ui";
-import { PassengerForm, validatePassengers, type PassengerRow } from "@/components/booking/PassengerForm";
+import { PassengerForm, validatePassengers } from "@/components/booking/PassengerForm";
 import { FareSummary } from "@/components/booking/FareSummary";
 import { blankIdProof, idProofPayload, IdProofFields, validateIdProof } from "@/components/booking/IdProofFields";
 import { InsurancePicker } from "@/components/booking/InsurancePicker";
@@ -10,11 +10,13 @@ import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useCountdown, formatCountdown } from "@/hooks/useCountdown";
 import { useAsync } from "@/hooks/useAsync";
 import { ApiError, customerApi, errorMessage, publicApi } from "@/services/api";
+import { addSavedPassenger, useMasterList } from "@/services/savedPassengers";
+import { newPeople } from "@/utils/masterList";
 import { doc, getDoc } from "@/services/store";
 import { db } from "@/services/store";
 import { useAuth } from "@/contexts/AuthContext";
 import { clearDraft, loadDraft, saveDraft, type BusDraft, type Draft, type TrainDraft } from "@/utils/draft";
-import { BERTH_RULE_LABELS, berthRulesFor, formatDateIST,getCity, getStation, isHeldQuota, QUOTA_NAMES, quotaPassengerError, TRAIN_CLASS_NAMES, type BerthRule, type CancellationSlab, type FareBreakdown, type Quota } from "@shared";
+import { BERTH_RULE_LABELS, berthRulesFor, formatDateIST,getCity, getStation, isHeldQuota, MASTER_LIST_MAX, QUOTA_NAMES, quotaPassengerError, TRAIN_CLASS_NAMES, type BerthRule, type CancellationSlab, type FareBreakdown, type MasterPerson, type Quota } from "@shared";
 import { sayDuration, mark, say, tr, useLang } from "@/i18n";
 
 interface QuoteResponse {
@@ -96,6 +98,22 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
       .catch(() => undefined);
   }, [user, needsPhone]);
 
+  // Photo ID: filled in from the master list for the passenger who will carry it, and changed with them until it is typed by hand.
+  const masterList = useMasterList();
+  const [saveNew, setSaveNew] = useState(false);
+  const carrier = draft?.passengers.find((p) => Number(p.age) >= 12)?.savedId;
+  useEffect(() => {
+    setDraft((d) => {
+      if (!d || masterList.loading || d.idFrom === carrier) return d;
+      const empty = !d.idProof?.type && !d.idProof?.last4;
+      const known = masterList.people.find((p) => p.id === carrier)?.idProof;
+      if ((!empty && !d.idFrom) || (empty && !known)) return d;
+      const next = { ...d, idProof: known ?? blankIdProof(), idFrom: known ? carrier : undefined } as Draft;
+      saveDraft(next);
+      return next;
+    });
+  }, [carrier, masterList]);
+
   if (!draft) {
     return (
       <div className="container-page py-10">
@@ -142,9 +160,11 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
 
   const offerAlternate = draft.mode === "train" && !!draft.waitlisted && quota === "GN" && berthRule === "NONE" && !!config?.booking?.alternateTrain;
 
+  const unsaved = masterList.uid && !masterList.loading && !masterList.error ? newPeople(draft.passengers, masterList.people).slice(0, MASTER_LIST_MAX - masterList.people.length) : [];
+
   const submit = async () => {
     setSubmitError(null);
-    const paxErrs = validatePassengers(draft.passengers as PassengerRow[], draft.contact, { ladiesSeats: draft.mode === "bus" ? draft.seats.filter((s) => s.ladies).map((s) => s.id) : [] });
+    const paxErrs = validatePassengers(draft.passengers, draft.contact, { ladiesSeats: draft.mode === "bus" ? draft.seats.filter((s) => s.ladies).map((s) => s.id) : [] });
     const errs = { ...paxErrs, ...validateIdProof(idProof, idRequired) };
     setErrors(errs);
     if (Object.keys(errs).length) {
@@ -163,9 +183,11 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
     try {
       const payload =
         draft.mode === "train"
-          ? { mode: "train", trainId: draft.trainId, date: draft.date, from: draft.from, to: draft.to, classCode: draft.classCode, quota: draft.quota ?? "GN", passengers: draft.passengers.map((p) => ({ ...p, age: Number(p.age) })), berthRule, ...(offerAlternate && draft.alternateOk ? { alternateOk: true } : {}), ...(quote ? { quotedTotalPaise: quote.totalPaise } : {}), idProof: idProofPayload(idProof), insurance: draft.insurance ?? null, contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey }
+          ? { mode: "train", trainId: draft.trainId, date: draft.date, from: draft.from, to: draft.to, classCode: draft.classCode, quota: draft.quota ?? "GN", passengers: draft.passengers.map(({ savedId: _, ...p }) => ({ ...p, age: Number(p.age) })), berthRule, ...(offerAlternate && draft.alternateOk ? { alternateOk: true } : {}), ...(quote ? { quotedTotalPaise: quote.totalPaise } : {}), idProof: idProofPayload(idProof), insurance: draft.insurance ?? null, contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey }
           : { mode: "bus", holdId: draft.holdId, quota: draft.quota ?? "GN", boardingPointId: draft.boarding.id, droppingPointId: draft.dropping.id, passengers: draft.passengers.map((p) => ({ name: p.name, age: Number(p.age), gender: p.gender, seatId: p.seatId })), idProof: idProofPayload(idProof), insurance: draft.insurance ?? null, contact: draft.contact, couponCode: coupon, idempotencyKey: draft.idempotencyKey };
       const res = await customerApi<{ bookingId: string }>("createBooking", payload);
+      // A list that can't be saved never holds up the booking.
+      if (saveNew) for (const p of unsaved) await addSavedPassenger(masterList.uid!, { name: p.name.trim(), age: Number(p.age), gender: p.gender, berthPreference: p.berthPreference as MasterPerson["berthPreference"], nationality: p.nationality }).catch(() => undefined);
       clearDraft(draft.mode);
       navigate(`/payment/${res.bookingId}`, { replace: true });
     } catch (e) {
@@ -209,7 +231,9 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
               {draft.mode === "train" && <Link to={`/trains/${draft.trainId}?from=${draft.from}&to=${draft.to}&date=${draft.date}&class=${draft.classCode}${quota !== "GN" ? `&quota=${quota}` : ""}`} className="text-sm font-semibold text-royal-700 hover:underline">{tr("Change class")}</Link>}
             </div>
             <PassengerForm
-              rows={draft.passengers as PassengerRow[]}
+              rows={draft.passengers}
+              date={draft.date}
+              list={masterList}
               onChange={(rows) => update({ passengers: rows } as Partial<TrainDraft>)}
               contact={draft.contact}
               onContactChange={(c) => update({ contact: c })}
@@ -220,8 +244,14 @@ function Checkout({ mode }: { mode: "train" | "bus" }) {
               cls={draft.mode === "train" ? draft.classCode : undefined}
               ladiesSeats={draft.mode === "bus" ? draft.seats.filter((s) => s.ladies).map((s) => s.id) : []}
             />
+            {unsaved.length > 0 && (
+              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-lg bg-canvas p-3 text-sm">
+                <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-royal-600" checked={saveNew} onChange={(e) => setSaveNew(e.target.checked)} />
+                <span className="min-w-0 break-words">{tr("Save {0} to my master list for next time", unsaved.map((p) => p.name.trim()).join(", "))}</span>
+              </label>
+            )}
             <div className="mt-4">
-              <IdProofFields value={idProof} onChange={(v) => update({ idProof: v })} errors={errors} required={idRequired} holder={lead?.name?.trim() || tr("one passenger aged 12 or over")} />
+              <IdProofFields value={idProof} onChange={(v) => update({ idProof: v, idFrom: undefined })} errors={errors} required={idRequired} holder={lead?.name?.trim() || tr("one passenger aged 12 or over")} />
             </div>
           </section>
           {draft.mode === "train" && (

@@ -14,6 +14,8 @@ import { formatCountdown, useCountdown } from "@/hooks/useCountdown";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { ApiError, errorMessage } from "@/services/api";
 import * as api from "@/services/flights";
+import { useMasterList } from "@/services/savedPassengers";
+import { splitName } from "@/utils/masterList";
 import { saveGeneratedFile } from "@/native/platform";
 import { loadRazorpay } from "@/utils/razorpay";
 import { formatDateTimeIST, formatINR, insurableFlyers, todayIST, type InsuranceChoice } from "@shared";
@@ -22,8 +24,8 @@ import { mark, say, tr, useLang } from "@/i18n";
 import { CountrySelect } from "./CountrySelect";
 
 const PAX: Record<PaxType, string> = { adult: mark("Adult"), child: mark("Child"), infant: mark("Infant") };
-interface Form { offerPassengerId: string; title: string; givenName: string; familyName: string; bornOn: string; gender: string; nationality: string; number: string; issuingCountry: string; expiresOn: string; travellerId: string | null; saved: string | null }
-const blank = (id: string): Form => ({ offerPassengerId: id, title: "", givenName: "", familyName: "", bornOn: "", gender: "", nationality: "IN", number: "", issuingCountry: "IN", expiresOn: "", travellerId: null, saved: null });
+interface Form { offerPassengerId: string; title: string; givenName: string; familyName: string; bornOn: string; gender: string; nationality: string; number: string; issuingCountry: string; expiresOn: string; travellerId: string | null; saved: string | null; pick: string }
+const blank = (id: string): Form => ({ offerPassengerId: id, title: "", givenName: "", familyName: "", bornOn: "", gender: "", nationality: "IN", number: "", issuingCountry: "IN", expiresOn: "", travellerId: null, saved: null, pick: "" });
 const toInput = (f: Form) => ({ offerPassengerId: f.offerPassengerId, title: f.title, givenName: f.givenName, familyName: f.familyName, bornOn: f.bornOn, gender: f.gender, nationality: f.nationality, passport: f.number ? { number: f.number, issuingCountry: f.issuingCountry, expiresOn: f.expiresOn } : null, travellerId: f.number ? null : f.travellerId });
 
 function OfferSummary({ offer }: { offer: FlightOffer }) {
@@ -45,6 +47,10 @@ export function FlightBookPage() {
   const config = useFlightConfig();
   const loaded = useAsync(() => api.getOffer(offerId), [offerId]);
   const travellers = useAsync(() => api.listTravellers().catch(() => ({ travellers: [] })), []);
+  const family = useMasterList();
+  // People whose flight details are saved already are offered once, with their passport.
+  const flyers = travellers.data?.travellers ?? [];
+  const others = family.people.filter((p) => !flyers.some((t) => `${t.givenName} ${t.familyName}`.trim().toLowerCase() === p.name.toLowerCase()));
   const offer = loaded.data?.offer;
   const [forms, setForms] = useState<Form[]>([]);
   const [contact, setContact] = useState({ email: user?.email ?? "", phone: "+91" });
@@ -133,11 +139,14 @@ export function FlightBookPage() {
                   <fieldset key={f.offerPassengerId} className="card p-5">
                     <legend className="float-left w-full font-semibold">{tr("Passenger {0}", i + 1)} · {say(PAX[slot.type])}</legend>
                     <div className="clear-both space-y-4 pt-3">
-                      {!!travellers.data?.travellers.length && (
-                        <SelectInput label={tr("Use a saved passenger")} value={f.travellerId ?? ""} onChange={(e) => {
-                          const t = travellers.data!.travellers.find((x) => x.id === e.target.value);
-                          set(i, t ? { title: t.title, givenName: t.givenName, familyName: t.familyName, bornOn: t.bornOn, gender: t.gender, nationality: t.nationality, number: "", expiresOn: "", travellerId: t.passport ? t.id : null, saved: t.passport?.masked ?? null } : { ...blank(f.offerPassengerId) });
-                        }} options={[{ value: "", label: tr("Type the details") }, ...travellers.data.travellers.map((t) => ({ value: t.id, label: `${t.givenName} ${t.familyName}` }))]} />
+                      {flyers.length + others.length > 0 && (
+                        <SelectInput label={tr("Use a saved passenger")} value={f.pick} onChange={(e) => {
+                          const pick = e.target.value;
+                          const m = others.find((x) => `m:${x.id}` === pick);
+                          if (m) return set(i, { ...blank(f.offerPassengerId), ...splitName(m.name), title: m.gender === "M" ? "mr" : "", bornOn: m.bornOn ?? "", gender: m.gender === "O" ? "" : m.gender.toLowerCase(), nationality: (m.nationality ?? "Indian") === "Indian" ? "IN" : "", pick });
+                          const t = flyers.find((x) => x.id === pick);
+                          set(i, t ? { pick, title: t.title, givenName: t.givenName, familyName: t.familyName, bornOn: t.bornOn, gender: t.gender, nationality: t.nationality, number: "", expiresOn: "", travellerId: t.passport ? t.id : null, saved: t.passport?.masked ?? null } : { ...blank(f.offerPassengerId) });
+                        }} options={[{ value: "", label: tr("Type the details") }, ...flyers.map((t) => ({ value: t.id, label: `${t.givenName} ${t.familyName}` })), ...others.map((p) => ({ value: `m:${p.id}`, label: p.name }))]} />
                       )}
                       <p className="text-xs text-muted">{tr("Enter names exactly as in the travel document. Airlines may refuse boarding if they differ.")}</p>
                       <div className="grid gap-4 sm:grid-cols-[7rem_1fr_1fr]">

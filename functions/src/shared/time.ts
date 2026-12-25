@@ -102,3 +102,10 @@ export function formatDateTimeIST(epochMs: number, lang = dateLang): string {
 export function runsOn(s: { runningDays: number[]; serviceStartDate?: string | null; serviceEndDate?: string | null }, date: string): boolean {
   return s.runningDays.includes(dayOfWeek(date)) && (!s.serviceStartDate || date >= s.serviceStartDate) && (!s.serviceEndDate || date <= s.serviceEndDate);
 }
+
+/** Completed years on a date. */
+export function ageOn(bornOn: string, date: string): number {
+  const [by, bm, bd] = bornOn.split("-").map(Number) as [number, number, number];
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
+}
