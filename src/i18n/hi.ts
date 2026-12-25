@@ -1235,7 +1235,7 @@ const words: Record<string, string> = {
   "Launch": "शुरुआत",
   "Surya Travels was launched and began running.": "सूर्या ट्रैवल्स की शुरुआत हुई और सेवाएँ चलने लगीं।",
   "Vice Chairman, Surya Group": "उपाध्यक्ष (वाइस चेयरमैन), सूर्या ग्रुप",
-  "President": "प्रेसिडेंट",
+  "President, Surya Travels": "प्रेसिडेंट, सूर्या ट्रैवल्स",
   "Vice President, Surya Travels": "वाइस प्रेसिडेंट, सूर्या ट्रैवल्स",
   "Your Journey. Our Responsibility.": "आपकी यात्रा। हमारी ज़िम्मेदारी।",
   "Surya Travels runs its own trains, buses and flights, and is part of the Surya Group of Industries. You book, travel and get help in one place.": "सूर्या ट्रैवल्स अपनी ट्रेनें, बसें और उड़ानें खुद चलाता है और सूर्या ग्रुप ऑफ़ इंडस्ट्रीज़ का हिस्सा है। बुकिंग, यात्रा और मदद, सब एक ही जगह।",
@@ -1260,5 +1260,10 @@ const words: Record<string, string> = {
   "Our commitment": "हमारा वादा",
   "We want travel to be convenient, accessible and dependable. We keep improving how you book, the quality of our service, passenger support and our technology.": "हम चाहते हैं कि यात्रा सुविधाजनक, सबकी पहुँच में और भरोसेमंद हो। हम बुकिंग, सेवा की गुणवत्ता, यात्री सहायता और तकनीक को लगातार बेहतर बनाते हैं।",
   "Kalyan Nagar, Bengaluru, Karnataka": "कल्याण नगर, बेंगलुरु, कर्नाटक",
+  "Company details": "कंपनी का विवरण",
+  "Business name": "व्यवसाय का नाम",
+  "Founded": "स्थापना",
+  "Registered office": "पंजीकृत कार्यालय",
+  "Website": "वेबसाइट",
 };
 export default words;

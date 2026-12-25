@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowRight, Bus, Eye, HeartHandshake, Languages, Mail, MapPin, Phone, Plane, Radio, Target, TrainFront } from "lucide-react";
+import { ArrowRight, Bus, Eye, HeartHandshake, Languages, Plane, Radio, Target, TrainFront } from "lucide-react";
 import founder from "@/assets/founder.jpg";
 import { useAsync } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -18,7 +18,7 @@ const STORY = [
 /** Names are shown as written, in every language. */
 const TEAM = [
   { name: "Vikas D K", initials: "VD", role: mark("Vice Chairman, Surya Group") },
-  { name: "Yashas Gowda H R", initials: "YG", role: mark("President") },
+  { name: "Yashas Gowda H R", initials: "YG", role: mark("President, Surya Travels") },
   { name: "Yashwanth S B", initials: "YS", role: mark("Vice President, Surya Travels") },
 ];
 
@@ -95,12 +95,17 @@ export default function AboutPage() {
             <h2 id="commitment" className="text-xl font-bold">{tr("Our commitment")}</h2>
             <p className="mt-2 text-sm text-muted">{tr("We want travel to be convenient, accessible and dependable. We keep improving how you book, the quality of our service, passenger support and our technology.")}</p>
           </div>
-          <address className="space-y-2 text-sm not-italic">
-            <h2 className="text-xl font-bold">{tr("Contact")}</h2>
-            <p className="flex gap-2"><MapPin className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />{tr("Kalyan Nagar, Bengaluru, Karnataka")}</p>
-            <p className="flex gap-2"><Phone className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden /><a className="text-royal-700 hover:underline" href={`tel:${contact.phone.replace(/\s/g, "")}`}>{contact.phone}</a></p>
-            <p className="flex gap-2"><Mail className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden /><a className="break-all text-royal-700 hover:underline" href={`mailto:${contact.email}`}>{contact.email}</a></p>
-          </address>
+          <div>
+            <h2 className="text-xl font-bold">{tr("Company details")}</h2>
+            <dl className="mt-3 divide-y divide-line text-sm">
+              <Detail label={tr("Business name")}>Surya Travels</Detail>
+              <Detail label={tr("Founded")}>2019</Detail>
+              <Detail label={tr("Registered office")}>{tr("Kalyan Nagar, Bengaluru, Karnataka")}</Detail>
+              <Detail label={tr("Website")}><a className="text-royal-700 hover:underline" href="https://suryatravels.web.app">suryatravels.web.app</a></Detail>
+              <Detail label={tr("Customer support")}><a className="text-royal-700 hover:underline" href={`tel:${contact.phone.replace(/\s/g, "")}`}>{contact.phone}</a></Detail>
+              <Detail label={tr("Email")}><a className="break-all text-royal-700 hover:underline" href={`mailto:${contact.email}`}>{contact.email}</a></Detail>
+            </dl>
+          </div>
         </section>
       </div>
     </div>
@@ -126,4 +131,13 @@ function Offer({ icon, title, to, children }: { icon: ReactNode; title: string; 
     </>
   );
   return <li>{to ? <Link to={to} className="card block h-full p-5 hover:border-royal-700">{body}</Link> : <div className="card h-full p-5">{body}</div>}</li>;
+}
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex justify-between gap-4 py-2">
+      <dt className="shrink-0 text-muted">{label}</dt>
+      <dd className="min-w-0 text-right font-medium">{children}</dd>
+    </div>
+  );
 }
