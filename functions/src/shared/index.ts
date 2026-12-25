@@ -27,3 +27,4 @@ export * from "./railTrack";
 export * from "./zones";
 export * from "./insurance";
 export * from "./masterList";
+export * from "./companyNumbers";

@@ -10,7 +10,7 @@ import { plannedQuotas, runDepartureEpoch, scheduleId, tatkalRulesFor } from "..
 import { confirmWaitingPassengers, syncBerthRecords } from "../trains/berthRecords";
 import { busInventoryId } from "../buses/service";
 import type {
-  announcementSchema,
+  aboutSchema, announcementSchema,
   busSchema,
   couponSchema,
   faqSchema,
@@ -221,6 +221,18 @@ export async function upsertAnnouncement(ctx: CallContext, input: z.infer<typeof
 export async function upsertFaq(ctx: CallContext, input: z.infer<typeof faqSchema>) {
   const id = input.id ?? db().collection("faqs").doc().id;
   return { id: await auditedUpsert(ctx, "faqs", id, { ...input, id: undefined }, "faq") };
+}
+
+/** Saves the About page. The log names each photo change without keeping the picture. */
+export async function updateAbout(ctx: CallContext, input: z.infer<typeof aboutSchema>) {
+  const ref = db().collection("appSettings").doc("about");
+  const forLog = (d: DocumentData | null) => d && { ...d, leaders: ((d.leaders ?? []) as { photo?: string }[]).map((l) => ({ ...l, photo: l.photo?.startsWith("data:") ? `photo, ${Math.round(l.photo.length / 1370)} KB` : l.photo })) };
+  await db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    tx.set(ref, { ...input, updatedAt: FieldValue.serverTimestamp(), updatedBy: ctx.uid });
+    writeAudit(ctx, { action: `about.${snap.exists ? "update" : "create"}`, entityType: "settings", entityId: "about", before: forLog(snap.exists ? snap.data()! : null), after: forLog(input) }, tx);
+  });
+  return { ok: true };
 }
 
 export async function updateSettingsDoc(ctx: CallContext, docId: "public" | "operations" | "tatkal", data: DocumentData) {

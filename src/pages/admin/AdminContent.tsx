@@ -5,16 +5,17 @@ import { Alert, Badge, Button, Modal, PageHeader, SelectInput, Spinner, StatusBa
 import { db } from "@/services/store";
 import { adminApi, ApiError, errorMessage } from "@/services/api";
 import type { Announcement, Faq, PublicSettings } from "@/services/content";
+import { AdminAbout } from "./AdminAbout";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection, TableWrap, usePagedQuery } from "./adminCommon";
 
 export function AdminContent() {
-  const [tab, setTab] = useState<"announcements" | "faqs" | "site">("announcements");
+  const [tab, setTab] = useState<"announcements" | "faqs" | "about" | "site">("announcements");
   return (
     <div className="space-y-4">
-      <PageHeader title="Content" subtitle="Homepage announcements and promotional banners, FAQs, contact and support details, and policies." />
-      <Tabs value={tab} onChange={setTab} tabs={[{ value: "announcements", label: "Announcements & banners" }, { value: "faqs", label: "FAQs" }, { value: "site", label: "Contact & policies" }]} />
-      {tab === "announcements" ? <Announcements /> : tab === "faqs" ? <Faqs /> : <SiteSettings />}
+      <PageHeader title="Content" subtitle="Homepage announcements and promotional banners, FAQs, the About page, contact and support details, and policies." />
+      <Tabs value={tab} onChange={setTab} tabs={[{ value: "announcements", label: "Announcements & banners" }, { value: "faqs", label: "FAQs" }, { value: "about", label: "About page" }, { value: "site", label: "Contact & policies" }]} />
+      {tab === "announcements" ? <Announcements /> : tab === "faqs" ? <Faqs /> : tab === "about" ? <AdminAbout /> : <SiteSettings />}
     </div>
   );
 }

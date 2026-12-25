@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { INSURANCE_MAX_PAISE, INSURANCE_MIN_PAISE, INSURANCE_MODES, MAX_CONCESSION_PCT, TRAIN_CLASSES, dateSchema, timeSchema, getLayout, getStation, getCity } from "../shared";
+import { INSURANCE_MAX_PAISE, INSURANCE_MIN_PAISE, INSURANCE_MODES, MAX_CONCESSION_PCT, TRAIN_CLASSES, dateSchema, timeSchema, registrationProblem, getLayout, getStation, getCity } from "../shared";
 
 const slugId = z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,63}$/, "Use lowercase letters, digits and hyphens (2–64 chars)");
 const days = z.array(z.number().int().min(0).max(6)).min(1, "Select at least one running day").max(7);
@@ -139,6 +139,37 @@ export const publicSettingsSchema = z.object({
   support: z.object({ hours: z.string().max(120), email: z.string().max(120), phone: z.string().max(30) }),
   companyName: z.string().max(120),
   policies: z.object({ terms: z.string().max(20000), cancellation: z.string().max(20000), privacy: z.string().max(20000) }),
+});
+
+const words = (max: number) => z.string().trim().max(max);
+const needed = (max: number, what: string) => words(max).min(1, `Enter ${what}`);
+
+/** The About page. An empty text shows Surya's standard one. Photos arrive already made small by the editor. */
+export const aboutSchema = z.object({
+  tagline: words(120),
+  intro: words(600),
+  vision: words(1000),
+  mission: words(1000),
+  commitment: words(1500),
+  story: z.array(z.object({ when: needed(60, "when it happened"), title: needed(80, "a heading"), text: words(500) })).min(1, "Keep at least one step in the story").max(15),
+  leaders: z
+    .array(
+      z.object({
+        name: needed(80, "the person's name"),
+        role: needed(120, "the person's position"),
+        photo: z.union([z.literal(""), z.literal("founder"), z.string().max(110_000, "The photo is too big").regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/, "Choose a JPG, PNG or WebP photo")]),
+      }),
+    )
+    .min(1, "Keep at least one leader")
+    .max(12),
+  services: z.object({ trains: words(300), buses: words(300), flights: words(300), tracking: words(300), language: words(300), help: words(300) }),
+  company: z
+    .array(z.object({ label: needed(60, "what the detail is"), value: needed(200, "the detail") }))
+    .max(15)
+    .superRefine((rows, ctx) => {
+      const problem = registrationProblem(rows);
+      if (problem) ctx.addIssue({ code: "custom", message: problem });
+    }),
 });
 
 const concessionPct = z.number().int().min(0).max(MAX_CONCESSION_PCT);

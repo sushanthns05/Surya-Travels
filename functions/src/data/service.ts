@@ -55,7 +55,7 @@ function canRead(c: CallContext, parts: string[], data: Dict | undefined): boole
     if (p.sub === "notifications") return c.uid === p.ownerUid || isAdmin(c);
     return c.uid === p.ownerUid || isAdmin(c);
   }
-  if (p.top === "appSettings") return p.id === "public" || (p.id === "operations" && isAdmin(c));
+  if (p.top === "appSettings") return p.id === "public" || p.id === "about" || (p.id === "operations" && isAdmin(c));
   if (PUBLIC.has(p.top)) return true;
   if (ADMIN_ONLY.has(p.top)) return isAdmin(c);
   if (OPS_ONLY.has(p.top)) return isOps(c);

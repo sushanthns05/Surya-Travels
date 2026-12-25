@@ -574,6 +574,7 @@ export const adminOps: OpMap = {
   upsertCoupon: op({ schema: S.couponSchema, access: OPS, handler: (ctx, i) => admin.upsertCoupon(ctx, i) }),
   upsertAnnouncement: op({ schema: S.announcementSchema, access: OPS, handler: (ctx, i) => admin.upsertAnnouncement(ctx, i) }),
   upsertFaq: op({ schema: S.faqSchema, access: OPS, handler: (ctx, i) => admin.upsertFaq(ctx, i) }),
+  updateAbout: op({ schema: S.aboutSchema, access: OPS, handler: (ctx, i) => admin.updateAbout(ctx, i) }),
   updatePublicSettings: op({ schema: S.publicSettingsSchema, access: OPS, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "public", i) }),
   /** Since when the timetable on real track distances has applied, or how many tickets would move if it started now. */
   getRealTimetable: op({ schema: z.object({}).optional(), access: OPS, handler: (ctx) => import("./trains/realTimetableSwitch").then((m) => m.realTimetableStatus(ctx.now)) }),
