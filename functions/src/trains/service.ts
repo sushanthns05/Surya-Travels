@@ -380,7 +380,8 @@ export async function nearbyTrainStations(q: { from: string; to: string; classCo
   const fromSt = getStation(q.from);
   const toSt = getStation(q.to);
   if (!fromSt || !toSt || fromSt.city === toSt.city) return [];
-  const all = (await catalog<Omit<Train, "id">>("trains", now)) as Train[];
+  const today = todayIST(now);
+  const all = ((await catalog<Omit<Train, "id">>("trains", now)) as Train[]).filter((t) => !t.serviceEndDate || t.serviceEndDate >= today);
   const { matches } = matchTrains(all, sameCityCodes(q.from), new Set(sameCityCodes(q.to)), q.classCode);
   const counts = new Map<string, number>();
   for (const m of matches) counts.set(`${m.from}|${m.to}`, (counts.get(`${m.from}|${m.to}`) ?? 0) + 1);

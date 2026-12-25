@@ -219,7 +219,7 @@ export function BookingDetails({ id, onClose, onChanged }: { id: string; onClose
               {canCancelSome(b) && <div className="mt-2"><CancelPassengers booking={b} selected={picked ?? everyone} onChange={(x) => { setPicked(x); setQuote(null); }} disabled={busy} /></div>}
               {!quote ? <Button className="mt-2" size="sm" variant="outline" disabled={picked?.length === 0} onClick={review}>Review cancellation</Button> : (
                 <div className="mt-2 space-y-2">
-                  <p>{quote.allowed ? <>Refund per policy: <b>{formatINR(quote.refundPaise)}</b> ({quote.refundPercent}% of fare). Convenience fee and taxes are non-refundable.</> : <>Policy: {quote.reason}</>}</p>
+                  <p>{quote.allowed ? <>Refund per policy: <b>{formatINR(quote.refundPaise)}</b> ({quote.refundPercent}% of fare). {b.freeCancel && quote.refundPercent === 100 ? "The ticket was moved to another train by Surya, so everything paid is refunded." : "Convenience fee and taxes are non-refundable."}</> : <>Policy: {quote.reason}</>}</p>
                   <TextInput label="Reason (shared with customer and audited)" value={reason} onChange={(e) => setReason(e.target.value)} />
                   <Button size="sm" variant="danger" loading={busy} disabled={reason.trim().length < 3} onClick={cancel}>{partial ? `Cancel ${picked!.length} passenger${picked!.length === 1 ? "" : "s"}` : "Cancel booking"}</Button>
                 </div>

@@ -15,6 +15,8 @@ import { dispatch } from "../lib/dispatcher";
 import type { CallContext } from "../lib/context";
 import { adminOps, customerOps, paymentOps, publicOps } from "../api";
 import { seedDemoCatalog } from "../admin/seed";
+import { removeTestTrains } from "./cleanUp";
+import { buildDemoTrains } from "../catalog/demoCatalog";
 import { setDeliveryFetch } from "../notifications/delivery";
 import { retryFailedEmails } from "../notifications/messages";
 import { prepareDueCharts } from "../trains/waitlist";
@@ -837,8 +839,8 @@ describe("Substations on tracking", () => {
     Object.assign(process.env, { TRAIN_TRACKING_PROVIDER: "timetable", ALLOW_TIMETABLE_ESTIMATES: "true" });
     const { getTrainTrackingProvider } = await import("../tracking/train.provider");
     const date = addDays(DATE, 4);
-    // The OneTime Superfast runs KSR Bengaluru – Kengeri – Channapatna – Mandya – Mysuru, through the halts and smaller stations in between.
-    const live = await getTrainTrackingProvider().getLiveStatus("142002", date, Date.now());
+    // 14118 runs KSR Bengaluru – Kengeri – Channapatna – Mandya – Mysuru, through the halts and smaller stations in between.
+    const live = await getTrainTrackingProvider().getLiveStatus("14118", date, Date.now());
     const kgi = live.stops.find((x) => x.code === "KGI")!;
     expect(kgi.passThrough!.map((h) => h.code)).toEqual(["HJL", "BID"]);
     expect(live.stops.find((x) => x.code === "CPT")!.passThrough!.map((h) => h.code)).toEqual(["MAD"]);
@@ -846,7 +848,7 @@ describe("Substations on tracking", () => {
     expect(bid.passed).toBe(false);
     expect(bid.expectedPass!).toBeGreaterThan(kgi.expectedDeparture!);
     expect(live.stops.some((x) => x.code === "BID")).toBe(false);
-    const local = await getTrainTrackingProvider().getLiveStatus("95001", date, Date.now());
+    const local = await getTrainTrackingProvider().getLiveStatus("14137", date, Date.now());
     expect(local.stops.some((x) => x.code === "BID")).toBe(true);
     expect(local.stops.every((x) => (x.passThrough ?? []).length === 0)).toBe(true);
   });
@@ -856,7 +858,7 @@ describe("Train search by station", () => {
   it("lists only trains that stop at the stations searched, and offers nearby stations when there are none", async () => {
     const date = addDays(DATE, 3);
     const kgi = await call<{ results: TrainSearchResult[]; nearby: unknown[] }>(publicOps, ctx(null), "searchTrains", { from: "KGI", to: "BYNR", date });
-    expect(kgi.results.length).toBeGreaterThanOrEqual(5);
+    expect(kgi.results.length).toBeGreaterThanOrEqual(4);
     expect(kgi.results.every((r) => r.from === "KGI" && r.to === "BYNR")).toBe(true);
     const sbc = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "BYNR", date });
     expect(sbc.results.every((r) => r.from === "SBC")).toBe(true);
@@ -1000,8 +1002,13 @@ describe("Admin changes show on the website at once", () => {
 
 describe("Faster Express timetable", () => {
   it("lists the booked journeys that move, moves them when switched on, and restores them when switched off", async () => {
+    // Trains of the list of 26 December 2026 are never retimed, so this needs one from before it.
+    const old = buildDemoTrains("2026-12-20").find((x) => ["Express", "Superfast"].includes(x.type) && x.stationCodes[0] === "SBC" && x.stationCodes.includes("UD") && !x.serviceEndDate)!;
+    const ref = db().collection("trains").doc("retime-test");
+    await ref.set({ ...JSON.parse(JSON.stringify(old)), id: "retime-test", number: "99872", updatedBy: "staff" }); // edited by staff: keeps its own times
+    await catalogChanged("trains");
     const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "UD", date: DATE });
-    const t = s.results.find((r) => ["Express", "Superfast"].includes(r.type) && r.from === "SBC")!;
+    const t = s.results.find((r) => r.trainId === "retime-test")!;
     expect(t).toBeTruthy();
     const c = await call<{ bookingId: string; reference: string }>(customerOps, ctx("u-retime"), "createBooking", {
       mode: "train", trainId: t.trainId, date: DATE, from: t.from, to: t.to, classCode: t.classes[0]!.classCode,
@@ -1029,6 +1036,8 @@ describe("Faster Express timetable", () => {
     expect((await db().collection("bookings").doc(c.bookingId).get()).data()!.journey.arrival).toBe(t.arrival);
     const s3 = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "UD", date: DATE });
     expect(s3.results.find((r) => r.trainId === t.trainId)!.arrival).toBe(t.arrival);
+    await removeTestTrains(["retime-test"]);
+    await catalogChanged("trains");
   });
 });
 

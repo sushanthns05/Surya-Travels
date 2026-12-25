@@ -3,7 +3,7 @@ import { Database, Plus, Trash2 } from "lucide-react";
 import { Alert, Button, PageHeader, Spinner, TextInput } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { adminApi, errorMessage } from "@/services/api";
-import { CONCESSION_KINDS, CONCESSION_NAMES, DEFAULT_CONCESSIONS, MAX_CONCESSION_PCT, type ConcessionKind, type ConcessionSettings, DEFAULT_SMART_FARE_RULES, TATKAL_CHARGE_RUPEES, TRAIN_CLASSES, DEFAULT_BOOKING_SETTINGS, type BookingSettings, type CancellationRules, type CancellationSlab, type FeeSettings, type SmartFareRules } from "@shared";
+import { CONCESSION_KINDS, CONCESSION_NAMES, DEFAULT_CONCESSIONS, MAX_CONCESSION_PCT, type ConcessionKind, type ConcessionSettings, DEFAULT_SMART_FARE_RULES, TATKAL_CHARGE_RUPEES, TRAIN_CLASSES, DEFAULT_BOOKING_SETTINGS, type BookingSettings, type CancellationRules, type CancellationSlab, type FeeSettings, type SmartFareRules, formatDateIST } from "@shared";
 
 interface Ops { fees: FeeSettings; cancellation: CancellationRules; smartFare?: SmartFareRules; booking?: BookingSettings; concessions?: ConcessionSettings }
 
@@ -261,25 +261,35 @@ function DemoCatalog() {
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
-    const real = await adminApi<{ from: number | null; tickets: number }>("getRealTimetable").catch(() => null);
+    const [real, list] = await Promise.all([
+      adminApi<{ from: number | null; tickets: number }>("getRealTimetable").catch(() => null),
+      adminApi<{ from: string; done: boolean; trains: number; move: number; cancel: number; refundPaise: number }>("getTrainListPlan").catch(() => null),
+    ]);
     setBusy(false);
+    if (!list) return setMsg({ kind: "error", text: "Could not check which tickets the new train list affects. Nothing was changed. Try again in a minute." });
+    const n = (k: number) => `${k} ticket${k === 1 ? "" : "s"}`;
+    const newList = list.done && !list.move && !list.cancel
+      ? ""
+      : `NEW TRAIN LIST from ${formatDateIST(list.from)}: ${list.trains.toLocaleString("en-IN")} trains start. Every other train is removed: it runs for the last time the day before, and trains already on the way finish.\n\nBooked tickets: ${n(list.move)} will move to the new train nearest their time, and each passenger is emailed. ${n(list.cancel)} with no new train between the same stations will be cancelled with a full refund (₹${(list.refundPaise / 100).toLocaleString("en-IN")} in all). This cannot be undone.\n\n`;
     const change =
       real && real.from === null
         ? `New timings start now: every train leaving from this moment runs on real track distances. ${real.tickets} booked ticket${real.tickets === 1 ? "" : "s"} will move to the new times (same coach, berth and fare), and those passengers get a notice and their updated e-ticket by email.\n\n`
         : real?.tickets
           ? `${real.tickets} booked ticket${real.tickets === 1 ? "" : "s"} will move to new times because the train now makes other stops (same coach, berth and fare). Those passengers get a notice and their updated e-ticket by email.\n\n`
           : "";
-    if (prompt(change + 'This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and launch coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; the stop times, fares and last day of service of timetable trains that no admin has edited are brought up to date.\n\nTickets on trains that no longer run on their journey date (after a timetable change) are cancelled with a full refund and the passengers are emailed.\n\nType LOAD_TIMETABLE to continue.') !== "LOAD_TIMETABLE") return;
+    if (prompt(newList + (newList ? "" : change) + 'This adds the Surya Travels timetable (trains, buses, service lines, routes), default FAQs and launch coupons, starting service tomorrow unless SERVICE_START_DATE is set. Existing documents are kept; the stop times, fares and last day of service of timetable trains that no admin has edited are brought up to date.\n\nTickets on trains that no longer run on their journey date (after a timetable change) are cancelled with a full refund and the passengers are emailed.\n\nType LOAD_TIMETABLE to continue.') !== "LOAD_TIMETABLE") return;
     setBusy(true); setMsg(null);
     try {
-      const r = await adminApi<{ inserted: Record<string, number>; withdrawn?: { cancelled: number; refundedPaise: number; failed: string[] }; retimed?: { moved: number; emailed: number } }>("seedDemoCatalog", { confirm: "LOAD_TIMETABLE" });
+      const r = await adminApi<{ inserted: Record<string, number>; withdrawn?: { cancelled: number; refundedPaise: number; failed: string[] }; retimed?: { moved: number; emailed: number }; switched?: { moved: number; emailed: number; failed: { text: string }[] } }>("seedDemoCatalog", { confirm: "LOAD_TIMETABLE" });
       const w = r.withdrawn;
       setMsg({
-        kind: w?.failed.length ? "error" : "success",
+        kind: w?.failed.length || r.switched?.failed.length ? "error" : "success",
         text:
           `Done: ${Object.entries(r.inserted).map(([k, v]) => `${v} ${k}`).join(", ")}.` +
           (w ? ` Tickets on withdrawn trains: ${w.cancelled} cancelled with a full refund of ₹${(w.refundedPaise / 100).toLocaleString("en-IN")} in all.` : "") +
           (r.retimed?.moved ? ` ${r.retimed.moved} tickets moved to the new timings, ${r.retimed.emailed} updated e-tickets emailed.` : "") +
+          (r.switched?.moved ? ` ${r.switched.moved} tickets moved to the new trains, ${r.switched.emailed} passengers emailed.` : "") +
+          (r.switched?.failed.length ? ` Not moved yet, load again to retry: ${r.switched.failed.map((f) => f.text).join("; ")}` : "") +
           (w?.failed.length ? ` Could not cancel: ${w.failed.join("; ")}` : ""),
       });
     } catch (e) { setMsg({ kind: "error", text: errorMessage(e) }); } finally { setBusy(false); }

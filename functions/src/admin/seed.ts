@@ -1,5 +1,7 @@
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
-import { buildDemoBuses, buildDemoRoutes, buildDemoTrains, DEMO_OPERATORS } from "../catalog/demoCatalog";
+import { buildDemoBuses, buildDemoRoutes, DEMO_OPERATORS } from "../catalog/demoCatalog";
+import { buildTrainList } from "../catalog/trainList";
+import { listStartDate, retireOtherTrains, trainListFrom } from "../trains/trainListSwitch";
 import {
   DEFAULT_CANCELLATION_RULES,
   DEFAULT_FEE_SETTINGS,
@@ -57,7 +59,7 @@ async function replacePlaceholderContent(db: Firestore): Promise<number> {
  * One pass over the catalogue trains (each document read once): inserts missing trains and brings stop times and
  * fares of untouched Surya trains up to date. Trains an admin has edited (updatedBy set) are never changed.
  */
-async function syncCatalogTrains(db: Firestore, trains: ReturnType<typeof buildDemoTrains>): Promise<{ inserted: number; updated: number }> {
+async function syncCatalogTrains(db: Firestore, trains: ReturnType<typeof buildTrainList>): Promise<{ inserted: number; updated: number }> {
   let inserted = 0;
   let updated = 0;
   const now = Date.now();
@@ -157,11 +159,14 @@ export async function seedDemoCatalog(db: Firestore): Promise<Record<string, num
     counts[collection] = n;
   };
 
-  const start = defaultServiceStartDate();
-  const trains = buildDemoTrains(start);
-  const synced = await syncCatalogTrains(db, trains);
+  // The train list of 26 December 2026. The first time, every train before it gets its last day of service.
+  const switched = await trainListFrom();
+  const empty = !switched && (await db.collection("trains").limit(1).get()).empty;
+  const start = switched ?? (empty ? defaultServiceStartDate() : listStartDate(Date.now()));
+  const synced = await syncCatalogTrains(db, buildTrainList(start));
   counts.trains = synced.inserted;
   counts.trainsUpdated = synced.updated;
+  if (!switched) counts.trainsRetired = await retireOtherTrains(start);
   // Buses are already on the road: a bus route added now runs from yesterday, so its overnight buses are running.
   const busSync = await syncCatalogBuses(db, buildDemoBuses(addDays(todayIST(), -1)));
   counts.buses = busSync.inserted;

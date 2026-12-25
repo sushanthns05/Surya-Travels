@@ -6,6 +6,7 @@ import { getFaqs, getPublicSettings } from "@/services/content";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { addDays, getCity, getStation, todayIST } from "@shared";
 import { Spinner } from "@/components/common/ui";
+import { NewTimetableBanner } from "@/components/home/NewTimetableBanner";
 import { LiveActivity } from "@/components/home/LiveActivity";
 import { mark, say, tr, useLang } from "@/i18n";
 
@@ -37,6 +38,7 @@ export function HomePage() {
   const tomorrow = addDays(todayIST(), 1);
   return (
     <>
+      <NewTimetableBanner />
       <section className="relative bg-navy-900">
         <div className="absolute inset-x-0 bottom-0 h-24 bg-canvas" aria-hidden />
         <div className="container-page relative pb-6 pt-10 sm:pt-14">

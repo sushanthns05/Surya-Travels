@@ -9,6 +9,7 @@ delete process.env.DUFFEL_API_TOKEN;
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { seedDemoCatalog } from "../admin/seed";
+import { removeTestTrains } from "./cleanUp";
 import { adminOps, customerOps, paymentOps, publicOps } from "../api";
 import { finalizeBooking } from "../bookings/service";
 import { setFlightProvider } from "../flights/search";
@@ -50,6 +51,12 @@ async function book(uid: string, date: string, ages: number[], extra: object = {
 }
 const insured = async (from: string, to = from) => (await admin("listInsuredPassengers", { from, to })).rows as any[];
 
+/** The other flight tests enter flights with the same numbers. */
+const noFlights = async () => {
+  for (const d of (await db().collection("suryaFlights").get()).docs) await d.ref.delete();
+  forgetSuryaFlights();
+};
+
 beforeAll(async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("FIRESTORE_EMULATOR_HOST not set");
   await seedDemoCatalog(db());
@@ -63,7 +70,12 @@ beforeEach(async () => {
   low.companyId = (await admin("upsertInsuranceCompany", company())).id;
   high.companyId = (await admin("upsertInsuranceCompany", company({ name: "Second Insurance", premiumPaise: 75, modes: ["train"] }))).id;
 });
-afterAll(() => setFlightProvider(undefined));
+afterAll(async () => {
+  setFlightProvider(undefined);
+  await noFlights();
+  await removeTestTrains([TRAIN]);
+  await catalogChanged("trains");
+});
 
 describe("insurance companies", () => {
   it("are set up by operations staff, within the price limits, and shown cheapest first", async () => {
@@ -181,6 +193,7 @@ describe("on other journeys", () => {
   });
   it("covers each way of a return flight, and stays out of the airline's refund", async () => {
     setFlightProvider(null);
+    await noFlights();
     await db().collection("appSettings").doc("flights").set({ salesEnabled: true, rates: {}, rateMaxAgeHours: 72, marginPercent: 10, serviceFeePaise: 10_000 });
     const [out, back] = [day(), day()];
     const flight = (o: object) => ({ from: "BLR", to: "DEL", departTime: "10:00", arriveTime: "12:45", arriveDay: 0, days: [0, 1, 2, 3, 4, 5, 6], firstDate: todayIST(), lastDate: addDays(todayIST(), 90), aircraft: "Test type", fromTerminal: "1", toTerminal: "", cabins: [{ cabin: "economy", seats: 9, farePaise: 400_000, taxPaise: 50_000, infantPaise: 100_000, checkedBags: 1, cabinBags: 1 }], refund: { allowed: true, feePaise: 0, untilHours: 1 }, onSale: true, ...o });

@@ -10,6 +10,7 @@ import { dispatch } from "../lib/dispatcher";
 import type { CallContext } from "../lib/context";
 import { adminOps, customerOps, publicOps } from "../api";
 import { seedDemoCatalog } from "../admin/seed";
+import { removeTestTrains } from "./cleanUp";
 import { catalogChanged } from "../lib/catalogCache";
 import { clearSettingsCache } from "../lib/settings";
 import { finalizeBooking } from "../bookings/service";
@@ -31,6 +32,8 @@ const [A, B] = ["SBC", "MYS"];
 const ids = { main: "fs-main", later: "fs-later", early: "fs-early", tooLate: "fs-toolate", feeder: "fs-feeder", tight: "fs-tight", onward: "fs-onward" };
 const cap = (n: number) => ({ EC: { capacity: n, fareRupees: 1000 } });
 let base: Train;
+/** Timetable trains switched off while these tests run. */
+let off: string[] = [];
 async function train(id: string, stops: ReturnType<typeof stop>[], classes: object, extra: object = {}) {
   const { featured: _f, ...rest } = base as Train & { featured?: boolean };
   await db().collection("trains").doc(id).set({ ...rest, id, number: String(70000 + Object.values(ids).indexOf(id)), name: `Test ${id}`, stops, stationCodes: stops.map((s) => s.code), classes, runningDays: [0, 1, 2, 3, 4, 5, 6], serviceStartDate: null, serviceEndDate: null, active: true, isDemo: false, tatkal: { enabled: false }, ...extra });
@@ -56,7 +59,8 @@ beforeAll(async () => {
   // Nothing else may offer this class between these stations.
   const all = await db().collection("trains").where("stationCodes", "array-contains", A).get();
   base = all.docs[0]!.data() as Train;
-  const ec = all.docs.filter((d) => (d.data() as Train).classes.EC && !d.id.startsWith("fs-"));
+  const ec = all.docs.filter((d) => (d.data() as Train).classes.EC && !d.id.startsWith("fs-") && d.data().active);
+  off = ec.map((d) => d.id);
   for (const d of ec) await d.ref.update({ active: false });
   await train(ids.main, [stop(A, null, "14:00", 0), stop(B, "16:30", null, 140)], cap(2));
   await train(ids.early, [stop(A, null, "13:30", 0), stop(B, "16:00", null, 140)], cap(50));
@@ -72,7 +76,8 @@ beforeAll(async () => {
 afterEach(() => settings());
 afterAll(async () => {
   await db().collection("appSettings").doc("operations").delete();
-  for (const id of Object.values(ids)) await db().collection("trains").doc(id).delete();
+  await removeTestTrains(Object.values(ids));
+  for (const id of off) await db().collection("trains").doc(id).update({ active: true });
   await catalogChanged("trains");
   clearSettingsCache();
 });

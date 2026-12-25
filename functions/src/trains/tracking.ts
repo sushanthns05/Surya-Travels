@@ -4,7 +4,7 @@ import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { writeAudit } from "../lib/audit";
 import type { CallContext } from "../lib/context";
-import { addDays, buildRunStops, getStation, runsOn, todayIST, TRAIN_DELAY_REASONS, type DelayUpdate, type Train, trainOn, type TrainDelayReason } from "../shared";
+import { addDays, buildRunStops, getStation, lastRunOver, runsOn, todayIST, TRAIN_DELAY_REASONS, type DelayUpdate, type Train, trainOn, type TrainDelayReason } from "../shared";
 import { getSettings } from "../lib/settings";
 import { delayAlertDue, notifyTrainDelay } from "../notifications/disruptions";
 import { loadTrain, scheduleId } from "./service";
@@ -87,11 +87,11 @@ export async function getRunningStatus(trainId: string, startDate: string | unde
 }
 
 /** Light-weight train lookup by number or name for the running-status page. */
-export async function findTrains(q: string) {
+export async function findTrains(q: string, now = Date.now()) {
   const term = q.trim().toLowerCase();
   const all = (await catalog<Omit<Train, "id">>("trains")) as Train[];
   return all
-    .filter((t) => t.active)
+    .filter((t) => t.active && !lastRunOver(t, now))
     .filter((t) => t.number.startsWith(term) || t.name.toLowerCase().includes(term))
     .sort((a, b) => a.number.localeCompare(b.number))
     .slice(0, 12)

@@ -97,7 +97,10 @@ export function ConfirmationPage() {
         {b.transfer && confirmed && (
           <Alert kind="info" title={tr("Ticket transferred")} className="mb-4">{tr("{0}. It can't be transferred again.", b.transfer.passengers.map((p) => tr("{0} travels instead of {1}", p.toName, p.fromName)).join(". "))}</Alert>
         )}
-        {b.movedFrom && confirmed && (
+        {b.movedFrom?.reason === "TIMETABLE" && confirmed && (
+          <Alert kind="warning" title={tr("Your train has changed")} className="mb-4">{tr("{0} {1} no longer runs after the new train timetable. Your ticket is now on {2}, leaving {3} on {4} at {5}, with confirmed berths. Nothing more is charged.", b.movedFrom.trainNumber, b.movedFrom.trainName, <b>{j.trainNumber} {j.trainName}</b>, j.fromName, formatDateIST(j.journeyDate), <b>{j.departure}</b>)}{b.freeCancel && upcoming && <> {tr("If it doesn't suit you, cancel before it leaves and get back everything you paid.")}</>}</Alert>
+        )}
+        {b.movedFrom && b.movedFrom.reason !== "TIMETABLE" && confirmed && (
           <Alert kind="success" title={tr("You are now on another train")} className="mb-4">{tr("{0} {1} had no berth for you when its chart was prepared. As you agreed, your ticket is now on {2}, leaving {3} on {4} at {5}, with confirmed berths. Nothing more was charged.", b.movedFrom.trainNumber, b.movedFrom.trainName, <b>{j.trainNumber} {j.trainName}</b>, j.fromName, formatDateIST(j.journeyDate), <b>{j.departure}</b>)}</Alert>
         )}
         {confirmed && upcoming && <PushAlerts offer className="mb-4" />}
@@ -290,7 +293,7 @@ export function CancelDialog({ open, onClose, booking }: { open: boolean; onClos
             <Alert kind="warning">{quote.reason}</Alert>
           ) : (
             <>
-          <p>{tr("Departure is in about {0}, so {1} of the fare is refundable under the cancellation policy.", <b>{tr("{0} hours", Math.floor(quote.hoursBeforeDeparture ?? 0))}</b>, <b>{quote.refundPercent}%</b>)}</p>
+          <p>{quote.refundPercent === 100 && booking.freeCancel ? tr("Surya moved this ticket to another train, so you get back everything you paid if you cancel before it leaves.") : tr("Departure is in about {0}, so {1} of the fare is refundable under the cancellation policy.", <b>{tr("{0} hours", Math.floor(quote.hoursBeforeDeparture ?? 0))}</b>, <b>{quote.refundPercent}%</b>)}</p>
           <dl className="space-y-1.5 rounded-lg bg-canvas p-3">
             <div className="flex justify-between"><dt>{whole ? tr("Total paid") : tr("Paid for these passengers")}</dt><dd><Money paise={quote.totalPaidPaise ?? booking.fare.totalPaise} /></dd></div>
             <div className="flex justify-between text-muted"><dt>{tr("Cancellation charges")}</dt><dd>− <Money paise={quote.cancellationChargePaise ?? 0} /></dd></div>

@@ -134,7 +134,7 @@ function TrainPicker({ onPick }: { onPick: (t: TrainHit) => void }) {
     <div>
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Train number or name, e.g. 90101")} className="input h-12 pl-10" aria-label={tr("Train number or name")} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Train number or name, e.g. 14118")} className="input h-12 pl-10" aria-label={tr("Train number or name")} />
       </div>
       {term.length >= 2 && (
         <div className="mt-3">

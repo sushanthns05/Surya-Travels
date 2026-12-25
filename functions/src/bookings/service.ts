@@ -141,6 +141,8 @@ export interface BookingDoc {
   alternateOk?: boolean;
   /** The train this ticket was booked on, after such a move. */
   movedFrom?: MovedFrom | null;
+  /** Surya moved the ticket to another train: cancelling before departure returns everything paid. */
+  freeCancel?: boolean;
   /** Photo ID to be checked on board: type and last 4 characters only, with the position of the passenger it belongs to. */
   idProof?: (IdProof & { passenger: number }) | null;
   /** Passengers cancelled while the others still travel, one entry per request. */
@@ -1107,13 +1109,24 @@ type RefundRules = Awaited<ReturnType<typeof getSettings>>["cancellation"];
 /** Positions of the passengers still travelling on a ticket. */
 export const activePassengers = (b: BookingDoc) => b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [] : [i]));
 
+/** Everything paid, fees and insurance included, less what was paid for passengers cancelled earlier. */
+function refundInFull(b: BookingDoc): number {
+  const earlier = b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [i] : []));
+  return b.payment ? b.fare.totalPaise - netFareOf(b, earlier) - premiumFor(b, earlier) : 0;
+}
+
 /** Fare after discount paid for the passengers at these positions (fees excluded). */
 export function netFareOf(b: BookingDoc, positions: number[]): number {
   const shares = passengerShares(Math.max(0, b.fare.basePaise - b.fare.discountPaise), b.passengers.map((p) => p.age), b.fare);
   return positions.reduce((n, i) => n + shares[i]!, 0);
 }
 
+/** Surya moved this ticket to another train, so until that leaves it can be cancelled for everything paid. */
+const cancelsFree = (b: BookingDoc, now: number) => !!b.freeCancel && now < b.journey.departureEpoch;
+
 function refundQuoteFor(b: BookingDoc, now: number, rules: RefundRules, positions: number[]) {
+  if (cancelsFree(b, now))
+    return { allowed: true, refundPaise: netFareOf(b, positions) + premiumFor(b, positions), refundPercent: 100, cancellationChargePaise: 0, slab: null, hoursBeforeDeparture: (b.journey.departureEpoch - now) / 3_600_000, reason: undefined };
   if (b.mode === "bus")
     return computeRefund(rules, { mode: "bus", basePaise: b.fare.basePaise, discountPaise: b.fare.discountPaise, departureEpoch: b.journey.departureEpoch, now, chargeablePassengers: chargeablePassengers(b.passengers.map((p) => p.age)) });
   const j = b.journey as { classCode?: TrainClass; quota?: Quota };
@@ -1167,14 +1180,19 @@ export async function quoteCancellation(ctx: CallContext, bookingId: string, asA
   if (b.status !== "CONFIRMED") return { allowed: false, reason: "Only confirmed bookings can be cancelled.", refundPaise: 0 };
   const { positions, whole } = cancellationScope(b, passengers);
   const q = refundQuoteFor(b, ctx.now, cancellation, positions);
-  // Insurance is not refunded when the customer cancels.
+  // Insurance is not refunded when the customer cancels, unless Surya changed their train.
   const premium = premiumFor(b, positions);
+  const kept = cancelsFree(b, ctx.now) ? 0 : premium;
   const fees = b.fare.convenienceFeePaise + b.fare.taxPaise;
+  if (cancelsFree(b, ctx.now) && whole) {
+    const paid = refundInFull(b);
+    return { ...q, refundPaise: paid, whole, nonRefundablePaise: 0, totalPaidPaise: paid, rules: cancellation[b.mode] };
+  }
   // For part of a ticket: what was paid for those passengers. The booking fee covers the whole ticket and stays with it.
   return {
     ...q,
     whole,
-    nonRefundablePaise: (whole ? fees : 0) + premium,
+    nonRefundablePaise: (whole ? fees : 0) + kept,
     totalPaidPaise: b.mode === "bus" ? b.fare.totalPaise : netFareOf(b, positions) + (whole ? fees : 0) + premium,
     rules: cancellation[b.mode],
   };
@@ -1224,10 +1242,10 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
     let quote = null;
     if (opts.claim) refundPaise = opts.claim.refundPaise;
     else if (b.status === "CONFIRMED" && opts.fullRefund) {
-      // Surya cancelled the journey (e.g. a timetable change): everything paid is refunded, fees included.
-      // Passengers cancelled earlier have had their own refund.
-      const earlier = b.passengers.flatMap((p, i) => (p.allocation?.status === "CAN" ? [i] : []));
-      refundPaise = b.payment ? b.fare.totalPaise - netFareOf(b, earlier) - premiumFor(b, earlier) : 0;
+      // Surya cancelled the journey (e.g. a timetable change).
+      refundPaise = refundInFull(b);
+    } else if (b.status === "CONFIRMED" && cancelsFree(b, ctx.now)) {
+      refundPaise = refundInFull(b);
     } else if (b.status === "CONFIRMED") {
       quote = refundQuoteFor(b, ctx.now, cancellation, positions);
       if (!quote.allowed) fail("failed-precondition", quote.reason ?? "This booking can no longer be cancelled.");
@@ -1244,7 +1262,7 @@ export async function cancelBooking(ctx: CallContext, bookingId: string, reason:
       ...(opts.claim ? { claimId: opts.claim.id } : {}),
       reason: reason.slice(0, 300),
       refundPaise,
-      refundPercent: opts.claim ? Math.min(100, Math.round((refundPaise / Math.max(1, b.fare.totalPaise)) * 100)) : opts.fullRefund ? 100 : (quote?.refundPercent ?? 0),
+      refundPercent: opts.claim ? Math.min(100, Math.round((refundPaise / Math.max(1, b.fare.totalPaise)) * 100)) : opts.fullRefund || cancelsFree(b, ctx.now) ? 100 : (quote?.refundPercent ?? 0),
       hoursBeforeDeparture: quote ? Math.round(quote.hoursBeforeDeparture * 10) / 10 : null,
     };
     tx.update(ref, {
@@ -1402,9 +1420,9 @@ export async function lookupBooking(reference: string, contact: string) {
 /**
  * After a timetable change: cancels every ticket on a train that no longer runs on the ticket's journey (its
  * start date is after the train's last day of service), with a full refund (fees included) and an email to the
- * passenger. Safe to run again: cancelled tickets are skipped.
+ * passenger. Safe to run again: cancelled tickets are skipped, and so are the bookings in `except`.
  */
-export async function cancelBookingsOnEndedTrains(ctx: CallContext): Promise<{ cancelled: number; refundedPaise: number; failed: string[] }> {
+export async function cancelBookingsOnEndedTrains(ctx: CallContext, except: ReadonlySet<string> = new Set()): Promise<{ cancelled: number; refundedPaise: number; failed: string[] }> {
   const ended = new Map<string, string>();
   for (const d of (await db().collection("trains").get()).docs) {
     const end = (d.data() as { serviceEndDate?: string | null }).serviceEndDate;
@@ -1415,7 +1433,7 @@ export async function cancelBookingsOnEndedTrains(ctx: CallContext): Promise<{ c
   const snap = await db().collection("bookings").where("mode", "==", "train").get();
   for (const d of snap.docs) {
     const b = d.data() as BookingDoc;
-    if (b.status !== "CONFIRMED" && b.status !== "PENDING_PAYMENT") continue;
+    if (except.has(d.id) || (b.status !== "CONFIRMED" && b.status !== "PENDING_PAYMENT")) continue;
     const j = b.journey as { trainId?: string; startDate?: string; journeyDate: string };
     const end = j.trainId ? ended.get(j.trainId) : undefined;
     if (!end || (j.startDate ?? j.journeyDate) <= end) continue;

@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, GripVertical, Plus, Pencil, Power, Trash2, Search, 
 import { Alert, Badge, Button, DemoBadge, Modal, PageHeader, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { db } from "@/services/store";
 import { adminApi, ApiError, errorMessage } from "@/services/api";
-import { TRAIN_CLASSES, TRAIN_CLASS_NAMES, runningDaysLabel, type Train, type TrainClass, type TrainStop } from "@shared";
+import { TRAIN_CLASSES, TRAIN_CLASS_NAMES, formatDateIST, lastRunOver, runningDaysLabel, type Train, type TrainClass, type TrainStop } from "@shared";
 import { useCanEdit } from "./AdminApp";
 import { FasterTimetableCard } from "@/components/admin/FasterTimetableCard";
 import { CoachOrderEditor } from "@/components/admin/CoachOrderEditor";
@@ -19,7 +19,7 @@ export function AdminTrains() {
   const [coaches, setCoaches] = useState<Train | null>(null);
   const [q, setQ] = useState("");
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-  const rows = useMemo(() => list.items.filter((t) => !q || `${t.number} ${t.name} ${t.stationCodes?.join(" ")}`.toLowerCase().includes(q.toLowerCase())), [list.items, q]);
+  const rows = useMemo(() => list.items.filter((t) => !lastRunOver(t, Date.now())).filter((t) => !q || `${t.number} ${t.name} ${t.stationCodes?.join(" ")}`.toLowerCase().includes(q.toLowerCase())), [list.items, q]);
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     setMsg(null);
@@ -51,7 +51,7 @@ export function AdminTrains() {
                     <td className="font-mono font-semibold">{t.number}</td>
                     <td>{t.name} {t.isDemo && <DemoBadge />}</td>
                     <td className="text-xs">{t.stops[0]?.code} {t.stops[0]?.departure} → {t.stops.at(-1)?.code} {t.stops.at(-1)?.arrival} <span className="text-muted">({t.stops.length} stops)</span></td>
-                    <td className="text-xs">{runningDaysLabel(t.runningDays)}</td>
+                    <td className="text-xs">{runningDaysLabel(t.runningDays)}{t.serviceEndDate && <span className="block text-red-700">Last run {formatDateIST(t.serviceEndDate)}</span>}</td>
                     <td className="text-xs">{Object.keys(t.classes).join(", ")}</td>
                     <td><StatusBadge status={t.active ? "AVAILABLE" : "CLOSED"} label={t.active ? "Active" : "Inactive"} /></td>
                     <td className="whitespace-nowrap text-right">

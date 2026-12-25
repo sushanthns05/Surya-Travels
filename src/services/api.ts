@@ -4,6 +4,8 @@ import { fetchRetry } from "@/services/fetchRetry";
 
 type Fn = "publicApi" | "customerApi" | "paymentApi" | "adminApi";
 const cache = new Map<Fn, HttpsCallable<unknown, unknown>>();
+/** Loading the whole timetable saves thousands of trains one by one, so it gets longer than other calls. */
+const timeLimit = (op: string) => (op === "seedDemoCatalog" ? 600_000 : 60_000);
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") || "";
 
 function callableFor(name: Fn) {
@@ -36,7 +38,7 @@ async function callHttp<T>(fn: Fn, op: string, data: unknown): Promise<T> {
   let res: Response;
   try {
     const url = `${API_BASE_URL}/api/${fn}`;
-    const init = () => ({ method: "POST", headers, body: JSON.stringify({ op, data }), signal: AbortSignal.timeout(60_000) });
+    const init = () => ({ method: "POST", headers, body: JSON.stringify({ op, data }), signal: AbortSignal.timeout(timeLimit(op)) });
     // Searches and look-ups are safe to repeat; bookings, payments and changes are sent once only.
     res = fn === "publicApi" && op !== "dataWrite" ? await fetchRetry(url, init) : await fetch(url, init());
   } catch {

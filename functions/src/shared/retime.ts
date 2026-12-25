@@ -12,13 +12,24 @@ export const RETIMED_TRAIN_TYPES = new Set(["Express", "Superfast", "Night Expre
 /** The start date the faster timetable was planned for. */
 export const EXPRESS_RETIME_DATE = "2026-12-24";
 
-export const isRetimedType = (train: Pick<Train, "type">) => RETIMED_TRAIN_TYPES.has(train.type);
+/** Start of the route id of a train on the list of 26 December 2026 (catalog/trainList.ts), whose times are final. */
+export const LISTED_ROUTE = "st-route-list-";
+export const isListedTrain = (train: Pick<Train, "routeId">) => !!train.routeId?.startsWith(LISTED_ROUTE);
+
+export const isRetimedType = (train: Pick<Train, "type" | "routeId">) => RETIMED_TRAIN_TYPES.has(train.type) && !isListedTrain(train);
 
 /** 5–10 minutes, fixed for a train and station so the timetable never changes from one call to the next. */
 export function retimeMargin(trainNumber: string, code: string): number {
   let h = 2166136261;
   for (const ch of `${trainNumber}|${code}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   return 5 + ((h >>> 0) % 6);
+}
+
+/** Whether a train that has been withdrawn has finished its last run (so it is left out of lists and lookups). */
+export function lastRunOver(train: Pick<Train, "stops" | "serviceEndDate">, now: number): boolean {
+  const end = train.stops[train.stops.length - 1];
+  // Six hours are allowed for a late arrival.
+  return !!train.serviceEndDate && !!end && istToEpoch(train.serviceEndDate, end.arrival ?? "23:59", end.dayOffset) + 6 * 3_600_000 < now;
 }
 
 const absMinutes = (time: string, day: number) => timeToMinutes(time) + day * 1440;

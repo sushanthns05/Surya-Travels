@@ -577,6 +577,7 @@ export const adminOps: OpMap = {
   updatePublicSettings: op({ schema: S.publicSettingsSchema, access: OPS, handler: (ctx, i) => admin.updateSettingsDoc(ctx, "public", i) }),
   /** Since when the timetable on real track distances has applied, or how many tickets would move if it started now. */
   getRealTimetable: op({ schema: z.object({}).optional(), access: OPS, handler: (ctx) => import("./trains/realTimetableSwitch").then((m) => m.realTimetableStatus(ctx.now)) }),
+  getTrainListPlan: op({ schema: z.object({}).optional(), access: OPS, handler: (ctx) => import("./trains/trainListSwitch").then((m) => m.trainListPlan(ctx.now)) }),
   getExpressRetime: op({ schema: z.object({}).optional(), access: OPS, handler: (ctx) => import("./trains/retime").then((m) => m.getExpressRetime(ctx.now)) }),
   setExpressRetime: op({
     schema: z.object({ enabled: z.boolean(), emailPassengers: z.boolean().default(false) }),
@@ -743,9 +744,12 @@ export const adminOps: OpMap = {
       // From now on runs keep the timetable on real distances; tickets on them move to its times.
       const retimed = await import("./trains/realTimetableSwitch").then((m) => m.startRealTimetable(ctx));
       // Tickets on trains that no longer run on their date (a timetable change): cancelled with a full refund.
-      const withdrawn = await cancelBookingsOnEndedTrains(ctx);
-      await writeAuditAsync(ctx, { action: "demo.seed", entityType: "catalog", entityId: "demo", after: { ...counts, ticketsCancelled: withdrawn.cancelled, ticketsRetimed: retimed.moved } });
-      return { inserted: counts, withdrawn, retimed };
+      const { moveTicketsToList } = await import("./trains/trainListSwitch");
+      // Tickets on trains that have ended move to the new train nearest their time, and only then is the rest cancelled.
+      const switched = await moveTicketsToList(ctx);
+      const withdrawn = await cancelBookingsOnEndedTrains(ctx, new Set(switched.failed.map((f) => f.id)));
+      await writeAuditAsync(ctx, { action: "demo.seed", entityType: "catalog", entityId: "demo", after: { ...counts, ticketsCancelled: withdrawn.cancelled, ticketsRetimed: retimed.moved, ticketsSwitched: switched.moved } });
+      return { inserted: counts, withdrawn, retimed, switched };
     },
   }),
 };

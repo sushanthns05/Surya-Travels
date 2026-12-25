@@ -48,6 +48,8 @@ export interface Booking {
   alternateOk?: boolean;
   /** The train first booked, after such a move. */
   movedFrom?: MovedFrom | null;
+  /** Surya moved the ticket to another train: cancelling before departure returns everything paid. */
+  freeCancel?: boolean;
   /** The latest refund claim. */
   claim?: BookingClaim | null;
   lastPaymentError?: string;

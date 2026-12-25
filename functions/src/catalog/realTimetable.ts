@@ -11,7 +11,7 @@
  */
 import RAIL_KM from "./railKm.json";
 import { classConfig } from "./fareRates";
-import { isGhatSection, isRetimedType, minutesToTime, retimeMargin, setRealTimetable, timetableRunMs, timeToMinutes, type Train, type TrainClass, type TrainStop } from "../shared";
+import { isGhatSection, isListedTrain, isRetimedType, minutesToTime, retimeMargin, setRealTimetable, timetableRunMs, timeToMinutes, type Train, type TrainClass, type TrainStop } from "../shared";
 
 const KM = RAIL_KM as Record<string, number>;
 
@@ -22,7 +22,7 @@ export const trackKm = (a: string, b: string): number | null => KM[a < b ? `${a}
 const START_STOP_MIN = 4;
 
 /** Minutes a train needs from one stop to the next. `oldMin` and `oldKm` are what the train's own timetable has. */
-function runMinutes(train: Pick<Train, "number" | "type">, a: string, b: string, km: number, oldMin: number, oldKm: number): number {
+function runMinutes(train: Pick<Train, "number" | "type" | "routeId">, a: string, b: string, km: number, oldMin: number, oldKm: number): number {
   const line = Math.ceil(timetableRunMs(km, isGhatSection(a, b)) / 60_000) + START_STOP_MIN;
   const sameSpeed = Math.round((oldMin * km) / Math.max(1, oldKm));
   return Math.max(line + 1, isRetimedType(train) ? Math.min(sameSpeed, line + retimeMargin(train.number, b)) : sameSpeed);
@@ -31,7 +31,7 @@ function runMinutes(train: Pick<Train, "number" | "type">, a: string, b: string,
 const clock = (abs: number) => minutesToTime(((abs % 1440) + 1440) % 1440);
 
 /** A train's stops with real distances (whole km from the start) and the times that follow from them. */
-export function realStops(train: Pick<Train, "number" | "type" | "stops">): TrainStop[] {
+export function realStops(train: Pick<Train, "number" | "type" | "stops" | "routeId">): TrainStop[] {
   const src = train.stops;
   let last = -Infinity;
   // The train's own times in minutes from midnight on its start date.
@@ -67,6 +67,7 @@ const alreadyReal = (t: Train) => !!t.routeId?.startsWith("st-route-local-");
 
 /** The train on real distances, or null when it keeps its own timetable. Applying it twice changes nothing more. */
 export function realTrain<T extends Train>(train: T): T | null {
+  if (isListedTrain(train)) return train;
   if (train.provider !== "surya" || (train as { updatedBy?: string }).updatedBy || train.stops.length < 2 || alreadyReal(train)) return null;
   let stops = cache.get(train.stops);
   if (!stops) {

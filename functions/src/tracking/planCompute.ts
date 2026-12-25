@@ -3,11 +3,12 @@
  * running line control over them. Pure (no database), so it can run in a worker thread and keep the server
  * free to answer requests while it works — see planWorker.ts and lineControl.ts.
  */
-import { useRealTimetable } from "../catalog/realTimetable";
+import { trackKm, useRealTimetable } from "../catalog/realTimetable";
 import {
   addDays,
   autoTracks,
   buildRunStops,
+  isListedTrain,
   planLine,
   runsOn,
   sectionKey,
@@ -50,7 +51,27 @@ export interface PlanInput {
 
 export type PlanOutput = LinePlanResult & { sections: Map<string, SectionInfo> };
 
+/** Stretches this long have passing loops along the way, so trains going opposite ways need not wait at their ends. */
+const LOOP_KM = 25;
+/** Lines with this many trains a day are double track. */
+const DOUBLE_FROM = 16;
+
+/**
+ * Trains of the list of 26 December 2026 are planned on their own, apart from the last runs of the timetable before
+ * it: those keep the plan they left with, so nothing jumps on the map while they finish.
+ */
 export function computePlan(input: PlanInput): PlanOutput {
+  const last = input.trains.filter((t) => t.serviceEndDate && !isListedTrain(t));
+  if (!last.length || !input.trains.some(isListedTrain)) return planTogether(input);
+  const ended = new Set(last.map((t) => t.id));
+  const before = planTogether({ ...input, trains: last });
+  const now = planTogether({ ...input, trains: input.trains.filter((t) => !ended.has(t.id)) });
+  const [a, b] = [before.stats, now.stats];
+  const sum = Object.fromEntries(Object.keys(b).map((k) => [k, k === "maxHoldMinutes" ? Math.max(a[k], b[k]) : a[k as keyof typeof a] + b[k as keyof typeof b]])) as unknown as typeof b;
+  return { runs: new Map([...before.runs, ...now.runs]), rejected: [...before.rejected, ...now.rejected], stats: sum, sections: now.sections };
+}
+
+function planTogether(input: PlanInput): PlanOutput {
   // The worker thread has its own copy of this setting.
   if (input.realFrom !== undefined) useRealTimetable(input.realFrom);
   const { trains, from, to } = input;
@@ -58,9 +79,11 @@ export function computePlan(input: PlanInput): PlanOutput {
   const cancelled = new Set(input.cancelled);
   const overrides = new Map(input.overrides);
 
+  const listed = trains.some(isListedTrain);
   const sections = new Map<string, SectionInfo>();
   for (const [key, v] of sectionLoads(trains)) {
-    const auto = autoTracks(v.trainsPerDay, v.busyMinutes);
+    let auto = autoTracks(v.trainsPerDay, v.busyMinutes);
+    if (auto === 1 && listed && (v.trainsPerDay >= DOUBLE_FROM || (trackKm(v.a, v.b) ?? 0) >= LOOP_KM)) auto = 2;
     const o = overrides.get(key);
     sections.set(key, { key, a: v.a, b: v.b, trainsPerDay: Math.round(v.trainsPerDay * 10) / 10, busyMinutes: Math.round(v.busyMinutes), autoTracks: auto, tracks: o ?? auto, source: o ? "admin" : "auto" });
   }

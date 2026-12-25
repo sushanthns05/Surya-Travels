@@ -130,6 +130,13 @@
 - Refunds: the premium stays with the insurance company when a customer cancels. It is returned when Surya cancels the service or a waitlisted ticket is not confirmed.
 - Admin → Insurance → Insured passengers lists up to 31 days with the amount due to each company, and downloads as CSV. Nothing is sent to insurance companies automatically.
 
+## 2026-12-25 — New train list from 26 December 2026
+
+- `functions/src/catalog/trainList.json` holds Surya's own list: 978 routes with one train a day each way (14101–15078, back 24101–25078), and a train every 2 hours each way on six busy routes (15101–15209, back 25101–25209). No two trains leave the same station at the same time, and journeys take as long as before.
+- The switch happens once, when a Super Admin loads the Surya timetable (Admin → Settings). It starts on 26 December, or the day after it is loaded if that is later. Every other train gets its last day of service the day before; its record stays for old tickets, refunds and trains still on their way.
+- Tickets on those trains move to the new train nearest their time (same class, confirmed berths, same PNR, nothing more to pay), and the passenger is emailed and may cancel before departure for everything paid. A ticket no new train can take is cancelled with a full refund. The page shows the numbers first; loading again finishes an interrupted switch.
+- The home page has a large announcement in three languages until 15 January 2027 (`NewTimetableBanner.tsx`).
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

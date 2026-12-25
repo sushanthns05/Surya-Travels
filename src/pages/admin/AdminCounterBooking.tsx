@@ -175,7 +175,7 @@ export function AdminCounterBooking() {
               void find();
             }}
           >
-            <TextInput label="Train number" inputMode="numeric" placeholder="e.g. 93701" value={number} onChange={(e) => setNumber(e.target.value)} />
+            <TextInput label="Train number" inputMode="numeric" placeholder="e.g. 14109" value={number} onChange={(e) => setNumber(e.target.value)} />
             <Button type="submit" loading={busy === "find"} icon={<Search className="size-4" />}>Find train</Button>
           </form>
 

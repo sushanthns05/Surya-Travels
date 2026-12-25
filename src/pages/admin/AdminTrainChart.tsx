@@ -66,7 +66,7 @@ export function AdminTrainChart() {
   const [info, setInfo] = useState<TrainInfo | null>(null);
 
   const load = async (keepMsg = false) => {
-    if (!/^\d{4,6}$/.test(trainNumber.trim())) return setError("Enter a train number, for example 93701.");
+    if (!/^\d{4,6}$/.test(trainNumber.trim())) return setError("Enter a train number, for example 14109.");
     setLoading(true);
     setError(null);
     if (!keepMsg) setMsg(null);
@@ -191,7 +191,7 @@ export function AdminTrainChart() {
           void load();
         }}
       >
-        <TextInput label="Train number" inputMode="numeric" placeholder="e.g. 93701" value={trainNumber} onChange={(e) => setTrainNumber(e.target.value)} />
+        <TextInput label="Train number" inputMode="numeric" placeholder="e.g. 14109" value={trainNumber} onChange={(e) => setTrainNumber(e.target.value)} />
         <TextInput label="Start date (from the first station)" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         <Button type="submit" loading={loading} icon={<Search className="size-4" />}>Show chart</Button>
       </form>

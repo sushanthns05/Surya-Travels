@@ -78,7 +78,10 @@ export function bookedPosition(a: { label?: string; bookingLabel?: string } | nu
   return m ? Number(m[1]) : null;
 }
 
-/** Another train a waitlisted ticket was moved to when its chart was prepared, with the customer's consent. */
+/**
+ * The train a ticket was booked on before it moved to another: a waitlisted ticket when its chart was prepared, with
+ * the customer's consent, or any ticket when the timetable changed (reason TIMETABLE).
+ */
 export interface MovedFrom {
   trainId: string;
   trainNumber: string;
@@ -86,4 +89,8 @@ export interface MovedFrom {
   startDate: string;
   departureEpoch: number;
   at: number;
+  reason?: "TIMETABLE";
+  /** Departure from the passenger's station as booked (timetable changes). */
+  departure?: string;
+  journeyDate?: string;
 }

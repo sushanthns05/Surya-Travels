@@ -58,7 +58,7 @@ const shown = async (now?: number, date = DATE) => {
 beforeAll(async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("FIRESTORE_EMULATOR_HOST not set");
   if ((await db().collection("trains").limit(1).get()).empty) await seedDemoCatalog(db());
-  const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "MYS", date: DATE });
+  const s = await call<{ results: TrainSearchResult[] }>(publicOps, ctx(null), "searchTrains", { from: "SBC", to: "UD", date: DATE });
   for (const r of s.results) {
     const d = (await db().collection("trains").doc(r.trainId).get()).data() as Train;
     const c = d.stops.map((x) => x.code);

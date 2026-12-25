@@ -5,7 +5,7 @@ import { Alert, Badge, Button, EmptyState, Modal, PageHeader, SelectInput, Spinn
 import { SeatMap, type DeckView, type SeatView } from "@/components/seats/SeatMap";
 import { db } from "@/services/store";
 import { adminApi, errorMessage } from "@/services/api";
-import { addDays, dayOfWeek, formatDateIST, getCity, todayIST, type Bus, type ClassAvailability, type Train, type TrainClass, BUS_DELAY_REASONS, TRAIN_DELAY_REASONS } from "@shared";
+import { addDays, dayOfWeek, formatDateIST, getCity, lastRunOver, todayIST, type Bus, type ClassAvailability, type Train, type TrainClass, BUS_DELAY_REASONS, TRAIN_DELAY_REASONS } from "@shared";
 import { useCanEdit } from "./AdminApp";
 import { AdminSection, TableWrap } from "./adminCommon";
 
@@ -29,7 +29,7 @@ export function AdminSchedules() {
     const coll = mode === "train" ? "trains" : "buses";
     getDocs(query(collection(db, coll), orderBy(mode === "train" ? "number" : "fleetNo")))
       .then((s) => {
-        const list = s.docs.map((d) => {
+        const list = s.docs.filter((d) => mode !== "train" || !lastRunOver(d.data() as Train, Date.now())).map((d) => {
           const raw = { id: d.id, ...d.data() } as Train | Bus;
           const label = mode === "train" ? `${(raw as Train).number} ${(raw as Train).name}` : `${(raw as Bus).fleetNo} · ${(raw as Bus).operatorName} · ${getCity((raw as Bus).fromCityId)?.name} → ${getCity((raw as Bus).toCityId)?.name} ${(raw as Bus).departureTime}`;
           return { id: d.id, label, runningDays: raw.runningDays, raw };

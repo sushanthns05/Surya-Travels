@@ -11,6 +11,7 @@ import { dispatch } from "../lib/dispatcher";
 import type { CallContext } from "../lib/context";
 import { adminOps, customerOps, publicOps } from "../api";
 import { seedDemoCatalog } from "../admin/seed";
+import { removeTestTrains } from "./cleanUp";
 import { catalogChanged } from "../lib/catalogCache";
 import { clearSettingsCache } from "../lib/settings";
 import { finalizeBooking } from "../bookings/service";
@@ -65,7 +66,7 @@ afterEach(() => settings());
 afterAll(async () => {
   setPushSender(null);
   await db().collection("appSettings").doc("operations").delete();
-  await db().collection("trains").doc(T1).delete();
+  await removeTestTrains([T1]);
   for (const d of (await db().collection("mealItems").get()).docs) await d.ref.delete();
   await catalogChanged("trains");
   clearSettingsCache();

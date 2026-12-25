@@ -356,7 +356,7 @@ export function TrainTrackingSearchPage() {
           {loading && <Spinner label="Searching trains..." className="py-10" />}
           {!loading && results.length === 0 && (
             <div className="rounded-xl border border-line bg-white p-8 text-center text-sm text-muted">
-              No matching trains found. Try a Surya train number such as <strong>92611</strong> or a station such as <strong>Karwar</strong>.
+              No matching trains found. Try a Surya train number such as <strong>14109</strong> or a station such as <strong>Karwar</strong>.
             </div>
           )}
           {!loading &&

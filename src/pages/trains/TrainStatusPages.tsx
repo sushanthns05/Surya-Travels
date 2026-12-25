@@ -117,7 +117,7 @@ export function TrainStatusLookupPage() {
       <p className="mt-1 text-xs text-muted">{tr("Travelling by bus? {0} · Looking for an empty berth? {1}", <Link to="/bus-status" className="font-semibold text-royal-700">{tr("Live bus status")}</Link>, <Link to="/vacant-berths" className="font-semibold text-royal-700">{tr("Vacant berths")}</Link>)}</p>
       <div className="relative mt-5">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("e.g. 90101 or Mysuru")} className="input h-12 pl-10" aria-label={tr("Train number or name")} />
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("e.g. 14118 or Mysuru")} className="input h-12 pl-10" aria-label={tr("Train number or name")} />
       </div>
       <div className="mt-5">
         {term.length < 2 ? (

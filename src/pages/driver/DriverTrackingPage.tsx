@@ -123,7 +123,7 @@ export function DriverTrackingPage() {
   const handleStart = async () => {
     setError(null);
     if (vehicle === "train") {
-      if (!/^\d{4,6}$/.test(trainNumber.trim())) return setError("Enter the train number, e.g. 93801.");
+      if (!/^\d{4,6}$/.test(trainNumber.trim())) return setError("Enter the train number, e.g. 14109.");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(tripId)) return setError("Enter the date the train started from its first station (YYYY-MM-DD).");
       setTrainReply(null);
       setStatus("ACTIVE");
@@ -224,7 +224,7 @@ export function DriverTrackingPage() {
               <input
                 value={trainNumber}
                 inputMode="numeric"
-                placeholder="e.g. 93801"
+                placeholder="e.g. 14109"
                 disabled={status === "ACTIVE" || status === "PAUSED"}
                 onChange={(e) => setTrainNumber(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-line px-3 py-2.5 text-sm text-navy-900 outline-none focus:border-navy-900"
