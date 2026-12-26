@@ -66,6 +66,7 @@ export function BusTrackingSearchPage() {
         </div>
 
         <input
+          aria-label={tr("Bus number, city or booking reference")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={tr("e.g. KA-01, Bengaluru, Mysuru, or booking reference")}

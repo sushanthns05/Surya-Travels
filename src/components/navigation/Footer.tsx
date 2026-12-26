@@ -13,14 +13,14 @@ export function Footer() {
     <footer className="mt-16 text-white/80 no-print">
       <FooterSkyline />
       <div className="bg-navy-900">
-      <div className="container-page grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="md:col-span-1">
+      <div className="container-page grid grid-cols-2 gap-x-6 gap-y-10 py-12 lg:grid-cols-4">
+        <div className="col-span-2 sm:col-span-1">
           <Logo light />
           <p className="mt-4 text-sm leading-relaxed text-white/70">
-            {tr("One place to discover, compare and book train and bus journeys across India.")}
+            {tr("One place to discover, compare and book train, bus and flight journeys.")}
           </p>
           <p className="mt-3 inline-block rounded-md bg-sun-500/15 px-2 py-1 text-xs font-medium text-sun-400">
-            {tr("Surya Travels runs its own trains and buses. Tickets are Surya tickets, not Indian Railways e-tickets.")}
+            {tr("Surya Travels runs its own trains, buses and flights. Tickets are Surya tickets, not Indian Railways e-tickets.")}
           </p>
         </div>
         <FooterCol title={tr("Book")}>
@@ -38,7 +38,7 @@ export function Footer() {
           <Link to="/policies/privacy">{tr("Privacy policy")}</Link>
           <Link to="/help">{tr("Help & FAQs")}</Link>
         </FooterCol>
-        <div>
+        <div className="col-span-2 min-w-0 sm:col-span-1">
           <h3 className="text-sm font-semibold text-white">{tr("Contact")}</h3>
           <ul className="mt-3 space-y-2 text-sm">
             <li className="flex gap-2"><Mail className="mt-0.5 size-4 shrink-0" aria-hidden />{contact?.email || DEFAULT_CONTACT.email}</li>

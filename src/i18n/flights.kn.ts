@@ -199,7 +199,7 @@ export const flights: Record<string, string> = {
   "Government website": "ಸರ್ಕಾರಿ ಜಾಲತಾಣ",
   "Compare time zones": "ಸಮಯ ವಲಯಗಳನ್ನು ಹೋಲಿಸಿ",
   "Flights across India and the world": "ಭಾರತ ಮತ್ತು ವಿಶ್ವದಾದ್ಯಂತ ವಿಮಾನಗಳು",
-  "Real fares from the airlines. Your seat is confirmed only when the airline confirms it.": "ವಿಮಾನಯಾನ ಸಂಸ್ಥೆಗಳ ನಿಜ ದರಗಳು. ಸಂಸ್ಥೆ ದೃಢಪಡಿಸಿದಾಗ ಮಾತ್ರ ನಿಮ್ಮ ಸೀಟು ದೃಢ.",
+  "Surya's own flights at Surya's own fares. Your seat is confirmed only when Surya Airlines confirms it.": "ಸೂರ್ಯನ ಸ್ವಂತ ವಿಮಾನಗಳು, ಸೂರ್ಯನ ಸ್ವಂತ ದರಗಳು. ಸೂರ್ಯ ಏರ್‌ಲೈನ್ಸ್ ದೃಢಪಡಿಸಿದಾಗ ಮಾತ್ರ ನಿಮ್ಮ ಸೀಟು ದೃಢ.",
   "No flights are open for booking yet": "ಇನ್ನೂ ಯಾವುದೇ ವಿಮಾನದ ಬುಕಿಂಗ್ ತೆರೆದಿಲ್ಲ",
   "Surya Airlines flies from 25 December 2026. Its flights appear here as soon as they open for booking. Airport information below works today.": "Surya Airlines 2026ರ ಡಿಸೆಂಬರ್ 25ರಿಂದ ಹಾರಾಟ ನಡೆಸುತ್ತದೆ. ಬುಕಿಂಗ್ ತೆರೆದ ತಕ್ಷಣ ಅದರ ವಿಮಾನಗಳು ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ. ಕೆಳಗಿನ ವಿಮಾನ ನಿಲ್ದಾಣಗಳ ಮಾಹಿತಿ ಇಂದೂ ಲಭ್ಯವಿದೆ.",
   "Free cancellation within {0} hours of booking": "ಬುಕಿಂಗ್ ಮಾಡಿದ {0} ಗಂಟೆಗಳೊಳಗೆ ಉಚಿತ ರದ್ದತಿ",

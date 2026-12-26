@@ -5,6 +5,7 @@ import { SearchWidget } from "@/components/booking/SearchWidget";
 import { BusCard } from "@/components/buses/BusCard";
 import { EmptyState, Skeleton } from "@/components/common/ui";
 import { Chip, FilterGroup, FilterPanel, SortBar } from "@/components/common/FilterPanel";
+import { SlowServer } from "@/components/common/SlowServer";
 import { useAsync } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { publicApi } from "@/services/api";
@@ -91,7 +92,7 @@ export function BusSearchPage() {
               />
             </div>
             {loading ? (
-              <div className="space-y-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-40 w-full rounded-xl" />)}</div>
+              <div className="space-y-4"><SlowServer key={`${from}${to}${date}`} onRetry={() => void reload()} />{[0, 1, 2].map((i) => <Skeleton key={i} className="h-40 w-full rounded-xl" />)}</div>
             ) : error ? (
               <EmptyState icon={<TriangleAlert className="size-6" />} title={tr("We couldn't load buses")} action={<button className="text-sm font-semibold text-royal-700" onClick={() => void reload()}>{tr("Try again")}</button>}>{error}</EmptyState>
             ) : results.length === 0 ? (

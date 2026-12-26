@@ -64,6 +64,17 @@ describe("Supabase adapter", () => {
     expect((await db.collection("trains").where("n", ">=", 2400).get()).size).toBe(100);
   });
 
+  it("gives the next page, not the first one again", async () => {
+    for (let i = 0; i < 2100; i++) rows.set(key("paged", String(i).padStart(4, "0")), { collection: "paged", id: String(i).padStart(4, "0"), data: { n: i, group: 1 } });
+    const seen: number[] = [];
+    for (let at = 0; ; at += 500) {
+      const page = await db.collection("paged").where("group", "==", 1).orderBy("group", "asc").offset(at).limit(500).get();
+      seen.push(...page.docs.map((d: any) => d.data().n));
+      if (page.size < 500) break;
+    }
+    expect(seen).toEqual(Array.from({ length: 2100 }, (_, i) => i));
+  });
+
   it("reads every row once, in order, whatever the size", async () => {
     for (const n of [999, 1000, 1001, 4000, 4500]) {
       const name = `pages-${n}`;

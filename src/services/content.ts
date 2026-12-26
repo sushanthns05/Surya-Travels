@@ -37,6 +37,8 @@ export async function getFaqs(): Promise<Faq[]> {
 }
 
 export const DEFAULT_CONTACT = SURYA_CONTACT;
+/** Shown until the saved support details arrive, and when they can't be read. */
+export const DEFAULT_SUPPORT = SURYA_SUPPORT;
 
 export async function getPublicSettings(): Promise<PublicSettings | null> {
   const s = await getDoc(doc(db, "appSettings", "public"));

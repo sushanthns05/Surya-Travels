@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { ArrowRight, BadgeCheck, Bus, CircleHelp, Clock, CreditCard, Headphones, LockKeyhole, MapPinned, Plane, Search, ShieldCheck, Ticket, Train, Armchair, Smartphone } from "lucide-react";
 import { SearchWidget } from "@/components/booking/SearchWidget";
 import { useAsync } from "@/hooks/useAsync";
-import { getFaqs, getPublicSettings } from "@/services/content";
+import { DEFAULT_SUPPORT, getFaqs, getPublicSettings } from "@/services/content";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { addDays, getCity, getStation, todayIST } from "@shared";
 import { Spinner } from "@/components/common/ui";
@@ -44,7 +44,7 @@ export function HomePage() {
         <div className="container-page relative pb-6 pt-10 sm:pt-14">
           <div className="max-w-2xl text-white">
             <p className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/90">
-              <span className="size-1.5 rounded-full bg-sun-400" aria-hidden />{" "}{tr("Trains and buses across India, in one place")}
+              <span className="size-1.5 rounded-full bg-sun-400" aria-hidden />{" "}{tr("Trains, buses and flights, all in one place")}
             </p>
             <h1 className="text-3xl font-bold leading-tight text-white sm:text-[2.6rem]">{tr("Where would you like to travel?")}</h1>
             <p className="mt-3 text-base text-white/75 sm:text-lg">{tr("Discover, compare and book your next journey with Surya Travels.")}</p>
@@ -220,6 +220,7 @@ function Feature({ icon, title, children }: { icon: React.ReactNode; title: stri
 function SupportCard() {
   useLang();
   const { data } = useAsync(getPublicSettings, []);
+  const support = data?.support ?? DEFAULT_SUPPORT;
   return (
     <div className="card p-6">
       <div className="flex items-center gap-3">
@@ -227,9 +228,9 @@ function SupportCard() {
         <h2 className="text-lg font-semibold">{tr("Customer support")}</h2>
       </div>
       <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-        <div><dt className="text-muted">{tr("Email")}</dt><dd className="font-medium">{data?.support.email ?? "—"}</dd></div>
-        <div><dt className="text-muted">{tr("Phone")}</dt><dd className="font-medium">{data?.support.phone ?? "—"}</dd></div>
-        <div className="sm:col-span-2"><dt className="flex items-center gap-1 text-muted"><Clock className="size-3.5" />{" "}{tr("Hours")}</dt><dd className="font-medium">{data?.support.hours ?? "—"}</dd></div>
+        <div><dt className="text-muted">{tr("Email")}</dt><dd className="font-medium">{support.email}</dd></div>
+        <div><dt className="text-muted">{tr("Phone")}</dt><dd className="font-medium">{support.phone}</dd></div>
+        <div className="sm:col-span-2"><dt className="flex items-center gap-1 text-muted"><Clock className="size-3.5" />{" "}{tr("Hours")}</dt><dd className="font-medium">{support.hours}</dd></div>
       </dl>
       <div className="mt-5 flex flex-wrap gap-2">
         <Link to="/help#contact" className="inline-flex h-10 items-center gap-2 rounded-lg bg-navy-900 px-4 text-sm font-semibold text-white hover:bg-navy-800"><CircleHelp className="size-4" />{" "}{tr("Raise a request")}</Link>

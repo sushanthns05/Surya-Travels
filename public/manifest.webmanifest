@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Surya Travels — Train & Bus Booking",
+  "name": "Surya Travels — Train, Bus & Flight Booking",
   "short_name": "Surya Travels",
-  "description": "Discover, compare and book Surya Travels train and bus journeys, download e-tickets and track your bus or train live.",
+  "description": "Discover, compare and book Surya Travels train, bus and flight journeys, download e-tickets and track your bus or train live.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",

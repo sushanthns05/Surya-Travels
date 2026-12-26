@@ -12,7 +12,7 @@ import { useAsync } from "@/hooks/useAsync";
 import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { errorMessage, publicApi } from "@/services/api";
-import { getPublicSettings } from "@/services/content";
+import { DEFAULT_SUPPORT, getPublicSettings } from "@/services/content";
 import { db } from "@/services/store";
 import { formatDateIST, type BoardingPoint } from "@shared";
 import { dateLocale, mark, say, tr, useLang } from "@/i18n";
@@ -37,7 +37,7 @@ export function ModeLandingPage({ mode }: { mode: "train" | "bus" }) {
     <div className="pb-8">
       <SunriseHero
         scene={mode}
-        eyebrow={tr("Surya Travels runs its own trains and buses")}
+        eyebrow={tr("Surya Travels runs its own trains, buses and flights")}
         title={mode === "train" ? tr("Book train tickets") : tr("Book bus tickets")}
         subtitle={mode === "train" ? tr("Search by station name, code or city. Results list the trains that stop at the stations you choose.") : tr("Compare AC, non-AC, sleeper and seater buses and pick your exact seat.")}
       >
@@ -258,6 +258,7 @@ export function HelpPage() {
   useDocumentTitle(tr("Help & support"));
   const { user } = useAuth();
   const { data: settings } = useAsync(getPublicSettings, []);
+  const support = settings?.support ?? DEFAULT_SUPPORT;
   const [form, setForm] = useState({ subject: "", message: "", category: "booking", bookingReference: "" });
   const [state, setState] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -299,9 +300,9 @@ export function HelpPage() {
           <div className="card p-5 text-sm">
             <h2 className="font-semibold">{tr("Contact support")}</h2>
             <dl className="mt-3 space-y-1.5">
-              <div className="flex justify-between gap-3"><dt className="text-muted">{tr("Email")}</dt><dd>{settings?.support.email ?? "—"}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-muted">{tr("Phone")}</dt><dd>{settings?.support.phone ?? "—"}</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-muted">{tr("Hours")}</dt><dd className="text-right">{settings?.support.hours ?? "—"}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">{tr("Email")}</dt><dd>{support.email}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">{tr("Phone")}</dt><dd>{support.phone}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">{tr("Hours")}</dt><dd className="text-right">{support.hours}</dd></div>
             </dl>
           </div>
           <form onSubmit={submit} className="card space-y-3 p-5" noValidate>
@@ -358,7 +359,7 @@ export function NotFoundPage() {
   useDocumentTitle(tr("Page not found"));
   return (
     <div className="container-page py-16">
-      <EmptyState title={tr("We couldn't find that page")} action={<Link to="/"><Button>{tr("Go to homepage")}</Button></Link>}>{tr("The link may be broken or the page may have moved.")}</EmptyState>
+      <EmptyState heading="h1" title={tr("We couldn't find that page")} action={<Link to="/"><Button>{tr("Go to homepage")}</Button></Link>}>{tr("The link may be broken or the page may have moved.")}</EmptyState>
     </div>
   );
 }

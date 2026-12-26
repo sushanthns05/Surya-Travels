@@ -297,6 +297,7 @@ class SbQuery {
     protected readonly filters: FilterSpec[] = [],
     protected readonly orders: OrderSpec[] = [],
     protected readonly maxDocs: number | null = null,
+    protected readonly skip = 0,
   ) {}
   doc(id?: string): SbDocRef {
     return new SbDocRef(this.collectionPath, id || crypto.randomBytes(10).toString("hex"));
@@ -307,20 +308,20 @@ class SbQuery {
     return ref;
   }
   where(field: string, op: string, value: unknown): SbQuery {
-    return new SbQuery(this.collectionPath, [...this.filters, { field, op, value }], this.orders, this.maxDocs);
+    return new SbQuery(this.collectionPath, [...this.filters, { field, op, value }], this.orders, this.maxDocs, this.skip);
   }
   orderBy(field: string, dir: "asc" | "desc" = "asc"): SbQuery {
-    return new SbQuery(this.collectionPath, this.filters, [...this.orders, { field, dir }], this.maxDocs);
+    return new SbQuery(this.collectionPath, this.filters, [...this.orders, { field, dir }], this.maxDocs, this.skip);
   }
   select(..._fields: string[]): SbQuery {
     return this;
   }
+  /** Leaves out the first n documents: "Load more" asks for the next page this way. */
   offset(n: number): SbQuery {
-    void n;
-    return this;
+    return new SbQuery(this.collectionPath, this.filters, this.orders, this.maxDocs, n);
   }
   limit(n: number): SbQuery {
-    return new SbQuery(this.collectionPath, this.filters, this.orders, n);
+    return new SbQuery(this.collectionPath, this.filters, this.orders, n, this.skip);
   }
   count() {
     return {
@@ -364,7 +365,7 @@ class SbQuery {
         return 0;
       });
     }
-    if (this.maxDocs !== null) rows = rows.slice(0, this.maxDocs);
+    if (this.skip || this.maxDocs !== null) rows = rows.slice(this.skip, this.maxDocs === null ? undefined : this.skip + this.maxDocs);
     const docs = rows.map((r) => new SbDocSnapshot(r.id, new SbDocRef(this.collectionPath, r.id), r.data));
     return { empty: docs.length === 0, size: docs.length, docs };
   }

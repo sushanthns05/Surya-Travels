@@ -2,14 +2,25 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Bus, MapPin, Navigation, Radio, Search, ShieldCheck, Train } from "lucide-react";
 import { Button } from "@/components/common/ui";
+import { useAuth } from "@/contexts/AuthContext";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { useIsDriver } from "@/hooks/useIsDriver";
 import { todayDateInput } from "@/services/tracking";
 import { tr, useLang } from "@/i18n";
+
+/** Trains to try, from the list that runs from 26 December 2026 (a test checks they are in it). */
+export const SAMPLE_TRAINS = [
+  { number: "14109", name: "Surya Eshwar Express" },
+  { number: "14127", name: "Surya NS SuperFast Express" },
+  { number: "14101", name: "Surya Akasha Express" },
+];
 
 export function TrackingHubPage() {
   useLang();
   useDocumentTitle(tr("Live Tracking — Trains & Buses"));
   const navigate = useNavigate();
+  const { role } = useAuth();
+  const isDriver = useIsDriver();
   const [trainQuery, setTrainQuery] = useState("");
   const [busQuery, setBusQuery] = useState("");
 
@@ -39,7 +50,7 @@ export function TrackingHubPage() {
             {tr("Where is my Train & Bus?")}
           </h1>
           <p className="mt-2 text-muted">
-            {tr("Track live running status, route timelines, delays, and estimated arrivals powered by our Render real-time engine.")}
+            {tr("Track live running status, route timelines, delays, and estimated arrivals.")}
           </p>
         </div>
 
@@ -56,9 +67,10 @@ export function TrackingHubPage() {
             </div>
             <form onSubmit={handleTrainGo} className="mt-5 flex gap-2">
               <input
+                aria-label={tr("Train number, name or station")}
                 value={trainQuery}
                 onChange={(e) => setTrainQuery(e.target.value)}
-                placeholder={tr("e.g. 12007 or Shatabdi")}
+                placeholder={tr("e.g. 14109 or Karwar")}
                 className="min-w-0 flex-1 rounded-lg border border-line px-3 py-2.5 text-sm outline-none focus:border-navy-900"
               />
               <Button type="submit">
@@ -66,15 +78,11 @@ export function TrackingHubPage() {
               </Button>
             </form>
             <div className="mt-4 flex flex-wrap gap-2 text-xs">
-              <Link to={`/tracking/trains/12007/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                {tr("12007 Shatabdi")}
-              </Link>
-              <Link to={`/tracking/trains/16515/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                {tr("16515 Karwar Exp")}
-              </Link>
-              <Link to={`/tracking/trains/12951/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
-                {tr("12951 Rajdhani")}
-              </Link>
+              {SAMPLE_TRAINS.map((t) => (
+                <Link key={t.number} to={`/tracking/trains/${t.number}/${todayDateInput()}`} className="rounded-full bg-canvas px-3 py-1 font-medium text-navy-900 hover:bg-navy-50">
+                  {t.number} {t.name}
+                </Link>
+              ))}
             </div>
           </div>
 
@@ -90,6 +98,7 @@ export function TrackingHubPage() {
             </div>
             <form onSubmit={handleBusGo} className="mt-5 flex gap-2">
               <input
+                aria-label={tr("Bus number, city or booking reference")}
                 value={busQuery}
                 onChange={(e) => setBusQuery(e.target.value)}
                 placeholder={tr("e.g. KA-01 or Bengaluru")}
@@ -110,8 +119,8 @@ export function TrackingHubPage() {
           </div>
         </div>
 
-        <div className="mt-6 grid gap-4 sm:grid-cols-2">
-          <Link to="/driver/tracking" className="flex items-center justify-between rounded-xl border border-line bg-white p-4 hover:border-navy-900">
+        {(isDriver || role) && <div className="mt-6 grid gap-4 sm:grid-cols-2">
+          {isDriver && <Link to="/driver/tracking" className="flex items-center justify-between rounded-xl border border-line bg-white p-4 hover:border-navy-900">
             <div className="flex items-center gap-3">
               <Navigation className="size-5 text-navy-900" />
               <div>
@@ -120,8 +129,8 @@ export function TrackingHubPage() {
               </div>
             </div>
             <span className="text-xs font-semibold text-navy-900">{tr("Open →")}</span>
-          </Link>
-          <Link to="/admin/live-tracking" className="flex items-center justify-between rounded-xl border border-line bg-white p-4 hover:border-navy-900">
+          </Link>}
+          {role && <Link to="/admin/live-tracking" className="flex items-center justify-between rounded-xl border border-line bg-white p-4 hover:border-navy-900">
             <div className="flex items-center gap-3">
               <ShieldCheck className="size-5 text-navy-900" />
               <div>
@@ -130,8 +139,8 @@ export function TrackingHubPage() {
               </div>
             </div>
             <span className="text-xs font-semibold text-navy-900">{tr("Open →")}</span>
-          </Link>
-        </div>
+          </Link>}
+        </div>}
       </div>
     </div>
   );

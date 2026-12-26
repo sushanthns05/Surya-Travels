@@ -151,7 +151,7 @@ export function RegisterPage() {
   };
 
   return (
-    <AuthShell title="Create your account" subtitle="Book trains and buses, manage trips and get updates." footer={<>Already registered? <Link to="/login" state={state} className="font-semibold text-royal-700">Sign in</Link></>}>
+    <AuthShell title="Create your account" subtitle="Book trains, buses and flights, manage trips and get updates." footer={<>Already registered? <Link to="/login" state={state} className="font-semibold text-royal-700">Sign in</Link></>}>
       <form onSubmit={submit} noValidate className="space-y-4">
         <TextInput label="Full name" autoComplete="name" value={form.fullName} onChange={set("fullName")} error={errors.fullName} required />
         <TextInput label="Email" type="email" autoComplete="email" value={form.email} onChange={set("email")} error={errors.email} required />

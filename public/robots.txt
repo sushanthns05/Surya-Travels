@@ -1,0 +1,14 @@
+User-agent: *
+Disallow: /admin
+Disallow: /account
+Disallow: /my-bookings
+Disallow: /checkout
+Disallow: /payment
+Disallow: /booking
+Disallow: /flights/book/
+Disallow: /flights/pay/
+Disallow: /flights/booking/
+Disallow: /driver
+Disallow: /track/share
+
+Sitemap: https://suryatravels.web.app/sitemap.xml

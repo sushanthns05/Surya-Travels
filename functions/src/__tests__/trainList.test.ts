@@ -39,6 +39,10 @@ describe("Train list from 26 December 2026", () => {
     expect(at("14110")).toEqual(["Surya Beshwar Express", "YPR", "15:30", "MRDW"]);
     expect(at("14127")).toEqual(["Surya NS SuperFast Express", "KGI", "20:30", "KAWR"]);
     expect(at("14128")).toEqual(["Surya Minchan Express", "SMET", "17:50", "KAWR"]);
+    // Set by Surya on 26 December: 24109 leaves Karwar at 18:00 and is in Bengaluru at 05:30, 24132 leaves at 21:45.
+    expect(at("24109")).toEqual(["Surya Eshwar Express", "KAWR", "18:00", "SBC"]);
+    expect(by.get("24109")!.stops.at(-1)).toMatchObject({ arrival: "05:30", dayOffset: 1 });
+    expect(at("24132")).toEqual(["Surya Jaladhi Express", "KAWR", "21:45", "SMVB"]);
     expect(route("14127")).toContain("KGI-YPR-KNGL-CNPT-HAS-SKLR-SBHR");
   });
 

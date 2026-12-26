@@ -35,7 +35,7 @@ export function FlightsHomePage() {
         scene="plane"
         eyebrow={tr("Surya Flights")}
         title={tr("Flights across India and the world")}
-        subtitle={tr("Real fares from the airlines. Your seat is confirmed only when the airline confirms it.")}
+        subtitle={tr("Surya's own flights at Surya's own fares. Your seat is confirmed only when Surya Airlines confirms it.")}
       >
         <FlightSearchForm key={start.key} initial={start.q} onSearch={go} />
       </SunriseHero>

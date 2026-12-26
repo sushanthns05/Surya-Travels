@@ -9,6 +9,7 @@ import { drawnHead, type MapStation } from "@/components/tracking/station3d";
 import { type Horn, type HornPlace, useTrainHorn } from "@/components/tracking/trainHorn";
 import { DayStrip } from "@/components/tracking/DayStrip";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { tr, useLang } from "@/i18n";
 import { publicUrl } from "@/native/platform";
 import { TimeCell } from "@/components/tracking/TimeCell";
 import {
@@ -291,6 +292,7 @@ function HaltTime({ scheduled, actual, className }: { scheduled: number | null |
 }
 
 export function TrainTrackingSearchPage() {
+  useLang();
   useDocumentTitle("Track Train — Search");
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -335,13 +337,15 @@ export function TrainTrackingSearchPage() {
 
         <div className="grid gap-3 rounded-2xl border border-line bg-white p-4 shadow-sm sm:grid-cols-[1fr_11rem]">
           <input
+            aria-label={tr("Train number, name or station")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search train number, name, or station (e.g. 12007, SBC, Shatabdi)"
+            placeholder="Search train number, name, or station (e.g. 14109, SBC, Karwar)"
             className="rounded-lg border border-line px-3 py-2.5 text-sm outline-none focus:border-navy-900"
           />
           <input
             type="date"
+            aria-label={tr("Journey date")}
             value={date}
             onChange={(e) => setDate(e.target.value)}
             className="rounded-lg border border-line px-3 py-2.5 text-sm outline-none focus:border-navy-900"

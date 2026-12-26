@@ -139,11 +139,12 @@ export function Alert({ kind = "info", title, children, className }: { kind?: ke
   );
 }
 
-export function EmptyState({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
+/** `heading` is "h1" where this is the whole page. */
+export function EmptyState({ icon, title, children, action, heading: Heading = "h3" }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode; heading?: "h1" | "h3" }) {
   return (
     <div className="card flex flex-col items-center px-6 py-12 text-center">
       {icon && <div className="mb-3 rounded-full bg-canvas p-3 text-muted">{icon}</div>}
-      <h3 className="text-base font-semibold">{title}</h3>
+      <Heading className="text-base font-semibold">{title}</Heading>
       {children && <div className="mt-1 max-w-md text-sm text-muted">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
