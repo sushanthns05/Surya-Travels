@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "../shared/zod";
 import { INSURANCE_MAX_PAISE, INSURANCE_MIN_PAISE, INSURANCE_MODES, MAX_CONCESSION_PCT, TRAIN_CLASSES, dateSchema, timeSchema, registrationProblem, getLayout, getStation, getCity } from "../shared";
 
 const slugId = z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,63}$/, "Use lowercase letters, digits and hyphens (2–64 chars)");
@@ -24,7 +24,7 @@ export const trainSchema = z
     type: z.string().trim().min(2).max(30).default("Express"),
     stops: z.array(trainStopSchema).min(2, "A train needs at least an origin and a destination"),
     runningDays: days,
-    classes: z.record(z.enum(TRAIN_CLASSES), classConfig).refine((c) => Object.keys(c).length > 0, "Configure at least one class"),
+    classes: z.partialRecord(z.enum(TRAIN_CLASSES), classConfig).refine((c) => Object.keys(c).length > 0, "Configure at least one class"),
     active: z.boolean().default(true),
     routeId: z.string().max(64).nullable().optional(),
   })
@@ -97,7 +97,7 @@ export const scheduleSchema = z.object({
   bookingOpen: z.boolean(),
   cancelled: z.boolean().default(false),
   note: z.string().max(200).optional(),
-  capacity: z.record(z.enum(TRAIN_CLASSES), z.number().int().min(0).max(2000)).optional(),
+  capacity: z.partialRecord(z.enum(TRAIN_CLASSES), z.number().int().min(0).max(2000)).optional(),
 });
 
 export const couponSchema = z.object({
@@ -188,7 +188,7 @@ export const operationsSettingsSchema = z.object({
   cancellation: z.object({
     train: z.array(z.object({ hoursBefore: z.number().min(0), refundPercent: z.number().min(0).max(100) })).min(1),
     bus: z.array(z.object({ hoursBefore: z.number().min(0), refundPercent: z.number().min(0).max(100) })).min(1),
-    trainFlatChargeRupees: z.record(z.enum(TRAIN_CLASSES), z.number().min(0).max(2000)),
+    trainFlatChargeRupees: z.partialRecord(z.enum(TRAIN_CLASSES), z.number().min(0).max(2000)),
   }),
   smartFare: z
     .object({
@@ -304,7 +304,7 @@ export const tatkalSettingsSchema = z.object({
 
 const heldQuotaSchema = z.object({
   enabled: z.boolean(),
-  berths: z.record(z.enum(TRAIN_CLASSES), z.number().int().min(0).max(500)),
+  berths: z.partialRecord(z.enum(TRAIN_CLASSES), z.number().int().min(0).max(500)),
   maxPassengers: z.number().int().min(1).max(6),
 });
 export const quotaSettingsSchema = z.object({

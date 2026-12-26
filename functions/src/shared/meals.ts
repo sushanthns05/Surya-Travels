@@ -1,5 +1,5 @@
 /** Meals ordered before the journey and paid for in cash or by UPI when they are handed over. Surya takes no payment online. */
-import { z } from "zod";
+import { z } from "./zod";
 
 export interface MealItem {
   id: string;

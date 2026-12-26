@@ -8,7 +8,7 @@
  * Timestamps travel as { __ts: milliseconds }.
  */
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { z } from "zod";
+import { z } from "../shared/zod";
 import type { CallContext } from "../lib/context";
 import { fail } from "../lib/errors";
 import { db } from "../lib/firebase";
@@ -120,7 +120,7 @@ const name = z.string().trim().min(2).max(60);
 export const writeSchema = z.object({
   action: z.enum(["add", "update", "delete"]),
   path: pathSchema,
-  data: z.record(z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
 });
 
 export async function dataWrite(c: CallContext, w: z.infer<typeof writeSchema>): Promise<{ id: string }> {

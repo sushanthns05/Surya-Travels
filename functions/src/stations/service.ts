@@ -4,7 +4,7 @@
  * editors and tracking all see them. Every process refreshes its copy at most once a minute.
  */
 import { FieldValue } from "firebase-admin/firestore";
-import { z } from "zod";
+import { z } from "../shared/zod";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import { writeAudit } from "../lib/audit";

@@ -51,7 +51,7 @@
     "recharts": "^3.11.3",
     "socket.io-client": "^4.8.4",
     "three": "^0.188.0",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",

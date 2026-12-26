@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "../shared/zod";
 
 const MAX_PAST_MS = 5 * 60 * 1000; // 5 min clock skew / offline queue buffer
 const MAX_FUTURE_MS = 60 * 1000; // 1 min clock skew

@@ -2,7 +2,7 @@
  * The customer's master list: themselves and their family, saved once and ticked while booking. Kept in
  * users/{uid}/savedPassengers, which only the customer can read.
  */
-import { z } from "zod";
+import { z } from "./zod";
 import { FAMILY_RELATION_LABELS, FAMILY_RELATIONS } from "./afterBooking";
 import { BERTH_PREFERENCES } from "./berths";
 import { dateSchema, idProofSchema } from "./schemas";

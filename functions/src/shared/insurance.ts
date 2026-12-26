@@ -2,7 +2,7 @@
  * Optional travel insurance, sold with a ticket for an insurance company. Each company has its own small premium for
  * each passenger and journey. Surya Travels only passes it on: the company gives the cover and settles claims.
  */
-import { z } from "zod";
+import { z } from "./zod";
 import type { FareBreakdown } from "./types";
 
 export const INSURANCE_MIN_PAISE = 25;

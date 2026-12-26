@@ -1,6 +1,6 @@
 import { HttpsError, type FunctionsErrorCode } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
-import { ZodError } from "zod";
+import { z } from "../shared/zod";
 
 /** Errors that are safe to show to customers. */
 export class AppError extends Error {
@@ -20,7 +20,7 @@ export const fail = (code: FunctionsErrorCode, message: string, details?: Record
 export function toHttpsError(err: unknown, op: string): HttpsError {
   if (err instanceof HttpsError) return err;
   if (err instanceof AppError) return new HttpsError(err.code, err.message, err.details);
-  if (err instanceof ZodError) {
+  if (err instanceof z.ZodError) {
     const fields: Record<string, string> = {};
     for (const i of err.issues) fields[i.path.join(".") || "_form"] ??= i.message;
     return new HttpsError("invalid-argument", "Some details are invalid. Please check and try again.", { fields });

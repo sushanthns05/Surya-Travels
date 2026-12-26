@@ -10,7 +10,7 @@ import { availabilityCalendar, findAlternatives, findConnections } from "./train
 import * as live from "./realtime/tatkal";
 import * as tatkal from "./tatkal/service";
 import { reserveBusTatkal } from "./buses/tatkal";
-import { z } from "zod";
+import { z } from "./shared/zod";
 import { op, type OpMap } from "./lib/dispatcher";
 import { db } from "./lib/firebase";
 import { fail } from "./lib/errors";
@@ -291,7 +291,7 @@ export const customerOps: OpMap = {
     handler: (ctx, q) => quoteBooking(ctx, q),
   }),
   validateCoupon: op({
-    schema: z.object({ code: couponCodeSchema, mode: z.enum(["train", "bus"]), trainId: docId.optional(), classCode: trainClassSchema.optional(), quota: trainQuotaSchema.optional(), date: dateSchema.optional(), from: stationCode.optional(), to: stationCode.optional(), passengers: z.array(z.object({ age: z.number(), gender: quoteGender })).optional(), busId: docId.optional(), seatIds: z.array(z.string()).optional() }),
+    schema: z.object({ code: couponCodeSchema, mode: z.enum(["train", "bus"]), trainId: docId.optional(), classCode: trainClassSchema.optional(), quota: trainQuotaSchema.optional(), date: dateSchema.optional(), from: stationCode.optional(), to: stationCode.optional(), passengers: z.array(z.object({ age: z.number(), gender: quoteGender })).max(6).optional(), busId: docId.optional(), seatIds: z.array(z.string()).max(10).optional() }),
     access: "user",
     rate: { limit: 20, windowSec: 60 },
     handler: async (ctx, q) => {
@@ -401,15 +401,15 @@ export const customerOps: OpMap = {
             index: z.number().int().min(0).max(5),
             name: nameSchema,
             age: z.number().int().min(1).max(120),
-            gender: z.enum(["M", "F", "O"], { errorMap: () => ({ message: "Select a gender" }) }),
-            relation: z.enum(FAMILY_RELATIONS, { errorMap: () => ({ message: "Choose how they are related" }) }),
+            gender: z.enum(["M", "F", "O"], { error: "Select a gender" }),
+            relation: z.enum(FAMILY_RELATIONS, { error: "Choose how they are related" }),
           }),
         )
         .min(1, "Choose who to replace")
         .max(6),
       idProof: idProofSchema.optional().nullable(),
       // The customer declares that the new passengers are family.
-      declaration: z.literal(true, { errorMap: () => ({ message: "Confirm that the new passengers are family members" }) }),
+      declaration: z.literal(true, { error: "Confirm that the new passengers are family members" }),
     }),
     access: "user",
     rate: { limit: 10, windowSec: 300 },

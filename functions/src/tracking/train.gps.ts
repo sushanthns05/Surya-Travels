@@ -3,7 +3,7 @@
  * position from the crew page every few seconds. The tracker then shows the real position and speed, and works
  * out the delay and the arrival times ahead from where the train really is, instead of from the timetable.
  */
-import { z } from "zod";
+import { z } from "../shared/zod";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";

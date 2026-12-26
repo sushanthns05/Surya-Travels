@@ -26,7 +26,7 @@ Each callable function receives `{ op, data }`. The dispatcher looks the operati
 1. **App Check** — enforced when `ENFORCE_APP_CHECK=true`.
 2. **Access** — `"public"`, `"user"` (signed-in, not blocked) or a list of admin roles read from the `stRole` custom claim.
 3. **Rate limit** — per user/IP window stored in Firestore.
-4. **Validation** — zod schema; unknown fields are stripped.
+4. **Validation** — zod schema; unknown fields are stripped. Import `z` from `shared/zod.ts`, never from `"zod"`. Give every list a `.max()`: only then is an oversized one refused without checking each item.
 5. **Handler** — domain logic, Firestore transactions.
 6. **Errors** — `AppError` codes map to `HttpsError`; unexpected errors are logged without passenger data and returned as `internal`.
 

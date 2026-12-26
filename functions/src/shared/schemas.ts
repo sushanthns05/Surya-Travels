@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "./zod";
 import { TRAIN_CLASSES, ADMIN_ROLES } from "./types";
 import { isValidDateString, isValidTime } from "./time";
 import { BERTH_PREFERENCES, BERTH_RULES } from "./berths";
@@ -35,7 +35,7 @@ export const nameSchema = z
 export const passengerSchema = z.object({
   name: nameSchema,
   age: z.coerce.number().int("Age must be a whole number").min(1, "Age must be at least 1").max(120, "Enter a valid age"),
-  gender: z.enum(["M", "F", "O"], { errorMap: () => ({ message: "Select a gender" }) }),
+  gender: z.enum(["M", "F", "O"], { error: "Select a gender" }),
   berthPreference: z.enum(BERTH_PREFERENCES).optional().default("NO_PREF"),
   nationality: z.string().trim().min(2).max(40).optional().default("Indian"),
   seatId: z.string().max(8).optional(),
@@ -61,7 +61,7 @@ export const ID_PROOF_LABELS: Record<IdProofType, string> = {
 };
 export const idProofSchema = z
   .object({
-    type: z.enum(ID_PROOF_TYPES, { errorMap: () => ({ message: "Choose a photo ID" }) }),
+    type: z.enum(ID_PROOF_TYPES, { error: "Choose a photo ID" }),
     last4: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4}$/, "Enter only the last 4 characters of the ID"),
   })
   .refine((v) => v.type !== "AADHAAR" || /^\d{4}$/.test(v.last4), { message: "Enter the last 4 digits of the Aadhaar number", path: ["last4"] });

@@ -3,7 +3,7 @@ import { assertCrewAuthorized, storeTrainFix, trainGpsSchema } from "./train.gps
 import { liteTrainStatus } from "./railTrack";
 import { forgetTrainStatus } from "./train.provider";
 import { emitTrainStatusUpdate } from "./socket.server";
-import { z } from "zod";
+import { z } from "../shared/zod";
 import type { CallContext } from "../lib/context";
 import { fail, toHttpsError } from "../lib/errors";
 import { supabaseEnabled } from "../lib/supabase";

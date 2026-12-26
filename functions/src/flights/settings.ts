@@ -1,6 +1,6 @@
 /** What an administrator sets for flights (appSettings/flights), and what the server's environment has set up. */
 import { FieldValue } from "firebase-admin/firestore";
-import { z } from "zod";
+import { z } from "../shared/zod";
 import type { CallContext } from "../lib/context";
 import { writeAuditAsync } from "../lib/audit";
 import { db } from "../lib/firebase";

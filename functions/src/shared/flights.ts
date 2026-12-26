@@ -2,7 +2,7 @@
  * Flights: types, input rules and pure helpers used by the server and the website, for Surya Airlines (suryaFlights.ts)
  * and for other airlines alike. Nothing in here makes up a flight, a price or a position: these only describe and sort what a provider returned.
  */
-import { z } from "zod";
+import { z } from "./zod";
 import { insuranceChoiceSchema, type BookingInsurance } from "./insurance";
 import { ageOn } from "./time";
 
@@ -224,11 +224,11 @@ export const passportSchema = z.object({
 export const flightPassengerSchema = z.object({
   /** The passenger's id inside the offer. */
   offerPassengerId: z.string().min(3).max(80),
-  title: z.enum(["mr", "ms", "mrs", "miss"], { errorMap: () => ({ message: "Choose a title" }) }),
+  title: z.enum(["mr", "ms", "mrs", "miss"], { error: "Choose a title" }),
   givenName: travelName,
   familyName: travelName,
   bornOn: isoDate,
-  gender: z.enum(["m", "f"], { errorMap: () => ({ message: "Choose the gender shown in the travel document" }) }),
+  gender: z.enum(["m", "f"], { error: "Choose the gender shown in the travel document" }),
   nationality: country,
   passport: passportSchema.nullish(),
   /** Use the passport kept with this saved traveller, so its number never has to come back to the browser. */

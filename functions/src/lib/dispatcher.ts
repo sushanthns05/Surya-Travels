@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "../shared/zod";
 import type { AdminRole } from "../shared";
 import type { CallContext } from "./context";
 import { fail } from "./errors";
@@ -7,7 +7,7 @@ import { ensureCustomStations } from "../stations/service";
 
 export type Access = "public" | "user" | "verified-user" | AdminRole[];
 
-export interface OpDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
+export interface OpDef<S extends z.ZodType = z.ZodType> {
   schema: S;
   access: Access;
   /** Requests per window per caller (uid, or IP for anonymous callers). */
@@ -15,7 +15,7 @@ export interface OpDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
   handler: (ctx: CallContext, input: z.infer<S>) => Promise<unknown>;
 }
 
-export const op = <S extends z.ZodTypeAny>(def: OpDef<S>): OpDef => def as unknown as OpDef;
+export const op = <S extends z.ZodType>(def: OpDef<S>): OpDef => def as unknown as OpDef;
 
 export type OpMap = Record<string, OpDef>;
 

@@ -134,7 +134,7 @@ function FlightForm({ start, isNew, onSaved }: { start: Form; isNew: boolean; on
   const text = (k: "number" | "aircraft" | "fromTerminal" | "toTerminal" | "refundFee" | "refundHours", label: string, hint?: string) => <TextInput label={label} hint={hint} value={f[k]} error={errors[k]} onChange={(e) => set({ [k]: e.target.value })} />;
   const save = async () => {
     const parsed = fromForm(f);
-    if (!parsed.success) return setErrors(Object.fromEntries(parsed.error.issues.map((i) => [i.path.filter((p) => p !== "refund").map((p) => NAMES[p] ?? p).join("."), i.message === "Required" || i.code === "invalid_type" ? "Fill this in" : i.message])));
+    if (!parsed.success) return setErrors(Object.fromEntries(parsed.error.issues.map((i) => [i.path.filter((p) => p !== "refund").map((p) => NAMES[String(p)] ?? p).join("."), i.message === "Required" || i.code === "invalid_type" ? "Fill this in" : i.message])));
     setErrors({});
     setBusy(true);
     try {

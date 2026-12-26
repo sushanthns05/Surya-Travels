@@ -112,8 +112,7 @@ supplier: no call with a real Duffel, FlightAware, Mapbox or Razorpay key has be
 - [x] A test payment can never reach a real airline order.
 - [x] Request limits on public, booking and position calls. Admin changes are written to the audit log.
 - [x] The live security policy (`firebase.json`) was tried with the map and the 3D: nothing was blocked.
-- [ ] `zod` older than 4.6.6 has a high-severity alert. It was in use before this work, across the whole site, and the
-  update changes how it behaves, so it needs its own piece of work.
+- [x] The high-severity alert for `zod` older than 4.6.6 is closed: the whole site uses 4.6.7 (see `DEVELOPMENT_LOG.md`).
 
 ## Known limits
 

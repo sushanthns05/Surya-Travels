@@ -1,5 +1,5 @@
 import { FieldValue, type DocumentData } from "firebase-admin/firestore";
-import type { z } from "zod";
+import type { z } from "../shared/zod";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";

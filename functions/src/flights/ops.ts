@@ -1,5 +1,5 @@
 /** Flight operations, added to the public, customer, payment and admin APIs in api.ts. */
-import { z } from "zod";
+import { z } from "../shared/zod";
 import { op, type OpMap } from "../lib/dispatcher";
 import type { AdminRole } from "../shared";
 import { departureUpdateSchema, draftDatesSchema, positionReportSchema, suryaFlightSchema, suryaNumber } from "../shared/suryaFlights";

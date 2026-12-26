@@ -1,6 +1,6 @@
 /** Saved flight passengers. Everything about the person is sealed; lists show the name and the end of the passport number. */
 import { FieldValue } from "firebase-admin/firestore";
-import { z } from "zod";
+import { z } from "../shared/zod";
 import type { CallContext } from "../lib/context";
 import { db } from "../lib/firebase";
 import { fail } from "../lib/errors";

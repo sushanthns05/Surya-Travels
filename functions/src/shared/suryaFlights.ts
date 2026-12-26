@@ -2,7 +2,7 @@
  * Surya Airlines: Surya's own flights. The timetable, seats and fares are what staff enter in Admin, Aviation; nothing
  * is filled in for them. Other airlines' flights never come from here.
  */
-import { z } from "zod";
+import { z } from "./zod";
 import { CABINS, type Cabin } from "./flights";
 import { daysBetween, todayIST } from "./time";
 

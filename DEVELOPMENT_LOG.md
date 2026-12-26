@@ -158,6 +158,24 @@
 - `/about` (menu and footer) has the vision, mission, story since 2018, the founder and leaders, what Surya runs and how to reach it, in three languages. The details came from the founder.
 - Registration numbers and awards are left out until they are checked against the certificates.
 
+## 2026-12-26 — Tracking, wording and first download
+
+- The tracking page suggests trains from the running list. "Driver GPS Portal" is shown only to drivers and "Admin Fleet Dashboard" only to admins; the pages stay guarded as before.
+- The homepage, footer, page description and app name say that Surya runs its own trains, buses and flights.
+- The timetable notice is a slim strip with Details; dismissing it is remembered in the browser. Support contacts show the standard ones until the saved ones arrive. A search longer than 5 seconds says the server is waking up and can be retried.
+- `public/robots.txt`, `public/sitemap.xml` and Open Graph tags (`public/og-image.png`). Add new public pages to the sitemap.
+- Less-used pages load on demand (`router.tsx`): the first script went from 867 KB to 450 KB. Checkout and payment stay in it.
+- 24109 leaves Karwar at 18:00 and reaches Bengaluru at 05:30; 24132 leaves Karwar at 21:45. Live once the timetable is loaded in Admin.
+- Fixed: `offset` did nothing on Supabase, so "Load more" in Admin repeated the first page and trains looked duplicated.
+
+## 2026-12-26 — zod 4 (security update)
+
+- `zod` 3.25.76 → 4.6.7 on the server and the website, for the high-severity alert GHSA-mrhx-c7xc-m3w5: a huge list in one request could use up the server's memory.
+- `functions/src/shared/zod.ts` sets zod up once. It keeps the short error texts of zod 3 ("Required") and stops zod from building code from text, which the website's security policy blocks.
+- Tables by class (fares, capacity, held berths, flat charges) may still list only some classes (`z.partialRecord`).
+- The coupon check now takes at most 6 passengers and 10 seats, like the fare quote. Without a limit the update alone did not protect it.
+- Checked by running old and new rules side by side on random requests. Differences left: an oversized list gets one message instead of one per item, an emoji counts as one character, and numbers beyond 2^53 are refused.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.
