@@ -2,6 +2,7 @@
 import { lazy, Suspense, type ComponentType } from "react";
 import { Outlet, type RouteObject } from "react-router";
 import { Spinner } from "@/components/common/ui";
+import { NeedsLatest } from "@/components/update/UpdateNotice";
 import { FlightsNav } from "@/components/flights/bits";
 
 const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) => {
@@ -33,7 +34,7 @@ export const flightAccountRoutes: RouteObject = {
   path: "/flights",
   element: <Shell />,
   children: [
-    { path: "book/:offerId", element: page(booking, "FlightBookPage") },
+    { path: "book/:offerId", element: <NeedsLatest>{page(booking, "FlightBookPage")}</NeedsLatest> },
     { path: "pay/:id", element: page(booking, "FlightPayPage") },
     { path: "booking/:id", element: page(booking, "FlightBookingPage") },
   ],

@@ -1,9 +1,12 @@
 /**
- * A page left open while a new version is published asks for program files that no longer exist. The page then refreshes
- * itself, once, and goes on with what the customer had asked for.
+ * Program files come from the version saved on the device (installed.ts), so publishing a new one breaks nothing. They can
+ * still be missing: before the first version was saved, in a browser that saves none, or after its storage was cleared.
+ * The page then refreshes itself, once, and goes on with what the customer had asked for. If the saved version has lost
+ * files, the refresh brings the latest version; a complete one is kept.
  */
 import { useEffect, useRef } from "react";
 import { tr } from "@/i18n";
+import { dropDamaged } from "./installed";
 
 const REFRESHED = "surya-refreshed";
 const RESUME = "surya-resume";
@@ -11,7 +14,7 @@ const RESUME = "surya-resume";
 const GONE = /dynamically imported module|importing a module script failed|not a valid javascript mime type|unable to preload css/i;
 export const isOldPage = (e: unknown) => e instanceof Error && GONE.test(e.message);
 
-export const page = { reload: () => window.location.reload() };
+export const page = { reload: () => void dropDamaged().catch(() => undefined).finally(() => window.location.reload()) };
 /** False when it would not help: without internet, or when the page was refreshed a moment ago. */
 export function refreshForNewRelease(resume?: string): boolean {
   try {

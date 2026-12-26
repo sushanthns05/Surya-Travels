@@ -61,7 +61,10 @@ npm run emulators   # separate terminal
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm --prefix functions run test:integration
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npx vitest run --config tests/rules/vitest.config.mts
 npm run build
+npm run test:update                              # real browser: installed version stays until "Install update"
 ```
+
+Every website release needs a higher `version` in `package.json` and notes in `release.json`: see [UPDATES.md](UPDATES.md).
 
 ## Deploy (in this order)
 
@@ -81,7 +84,8 @@ firebase deploy --only hosting:suryatravels --project surya-4f39a            # w
 
 ## Rollback
 
-- Hosting: Firebase console → Hosting → suryatravels → release history → *Rollback*.
+- Hosting: publish the older code under a higher version. *Rollback* in the Firebase console only helps new visitors;
+  people who installed the bad version keep it (see [UPDATES.md](UPDATES.md)).
 - Functions: redeploy the previous commit with `--only functions:surya-travels`.
 - Rules: redeploy the previous `firestore.rules`.
 

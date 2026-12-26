@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { Mail, MapPin, Phone } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
+import { AppVersionButton } from "@/components/update/UpdateNotice";
 import { useAsync } from "@/hooks/useAsync";
 import { DEFAULT_CONTACT, getPublicSettings } from "@/services/content";
 import { tr, useLang } from "@/i18n";
@@ -37,6 +38,7 @@ export function Footer() {
           <Link to="/policies/cancellation">{tr("Cancellation & refunds")}</Link>
           <Link to="/policies/privacy">{tr("Privacy policy")}</Link>
           <Link to="/help">{tr("Help & FAQs")}</Link>
+          <AppVersionButton className="text-left hover:text-white" />
         </FooterCol>
         <div className="col-span-2 min-w-0 sm:col-span-1">
           <h3 className="text-sm font-semibold text-white">{tr("Contact")}</h3>

@@ -4,6 +4,7 @@ import { Layout } from "./Layout";
 import { RouteErrorPage } from "./RouteErrorPage";
 import { RequireAdmin, RequireAuth } from "@/routes/guards";
 import { Spinner } from "@/components/common/ui";
+import { NeedsLatest, UpdateBanner } from "@/components/update/UpdateNotice";
 import { HomePage } from "@/pages/home/HomePage";
 import { TrainSearchPage } from "@/pages/trains/TrainSearchPage";
 import { BusSearchPage } from "@/pages/buses/BusSearchPage";
@@ -65,7 +66,7 @@ export const router = createBrowserRouter([
       { path: "/track/share/:shareToken", element: lazyEl(<BusTrackingDetailPage shareMode />) },
       { path: "/buses", element: <ModeLandingPage mode="bus" /> },
       { path: "/buses/search", element: <BusSearchPage /> },
-      { path: "/buses/:busId/seats", element: lazyEl(<BusSeatsPage />) },
+      { path: "/buses/:busId/seats", element: <NeedsLatest>{lazyEl(<BusSeatsPage />)}</NeedsLatest> },
       flightRoutes,
       { path: "/pnr-status", element: <PnrStatusPage /> },
       { path: "/help", element: <HelpPage /> },
@@ -77,7 +78,7 @@ export const router = createBrowserRouter([
       {
         element: <RequireAuth />,
         children: [
-          { path: "/checkout/:bookingType", element: <CheckoutPage /> },
+          { path: "/checkout/:bookingType", element: <NeedsLatest><CheckoutPage /></NeedsLatest> },
           { path: "/payment/:bookingId", element: <PaymentPage /> },
           { path: "/booking/confirmation/:bookingId", element: lazyEl(<ConfirmationPage />) },
           flightAccountRoutes,
@@ -93,7 +94,7 @@ export const router = createBrowserRouter([
   },
   {
     path: "/admin",
-    element: <RequireAdmin />,
+    element: <><UpdateBanner /><RequireAdmin /></>,
     errorElement: <RouteErrorPage />,
     children: [{ path: "*", element: lazyEl(<AdminApp />) }, { index: true, element: lazyEl(<AdminApp />) }],
   },

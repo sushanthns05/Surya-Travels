@@ -7,14 +7,25 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// One version number for the website and the app: "version" in package.json. 1.2.3 becomes versionCode 10203, so every
+// new version has a higher code, as Android requires.
+def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version as String
+def (vMajor, vMinor, vPatch) = appVersion.tokenize('.')*.toInteger()
+if (vMinor > 99 || vPatch > 99) throw new GradleException("package.json: ${appVersion} has a part over 99, which versionCode cannot hold")
+
+// The signing key is never in the project. Its place and passwords come from ~/.gradle/gradle.properties or the
+// environment. See docs/MOBILE_APP.md.
+def signingValue = { name -> providers.gradleProperty(name).orElse(providers.environmentVariable(name)).getOrNull() }
+def keyFile = signingValue('SURYA_KEYSTORE')
+
 android {
     namespace = "in.suryatravels.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "in.suryatravels.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode vMajor * 10000 + vMinor * 100 + vPatch
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,8 +33,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (keyFile) {
+                storeFile file(keyFile)
+                storePassword signingValue('SURYA_KEYSTORE_PASSWORD')
+                keyAlias signingValue('SURYA_KEY_ALIAS') ?: 'surya'
+                keyPassword signingValue('SURYA_KEY_PASSWORD') ?: signingValue('SURYA_KEYSTORE_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -39,6 +61,13 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+// An APK without the key, or with another one, could not be installed over the app people have.
+gradle.taskGraph.whenReady { graph ->
+    if (!keyFile && graph.allTasks.any { it.project == project && it.name in ['packageRelease', 'bundleRelease'] }) {
+        throw new GradleException('No signing key: set SURYA_KEYSTORE and SURYA_KEYSTORE_PASSWORD in ~/.gradle/gradle.properties (docs/MOBILE_APP.md, "Signing key").')
+    }
 }
 
 apply from: 'capacitor.build.gradle'

@@ -1,0 +1,10 @@
+{
+  "required": false,
+  "lastRequired": null,
+  "apk": null,
+  "notes": {
+    "en": ["New versions are now installed only when you choose to.", "Check your version any time with \"App version\" in the menu."],
+    "hi": ["नया वर्शन अब तभी इंस्टॉल होगा जब आप चाहेंगे।", "मेन्यू में \"ऐप वर्शन\" से अपना वर्शन कभी भी देखें।"],
+    "kn": ["ಹೊಸ ಆವೃತ್ತಿ ಇನ್ನು ಮುಂದೆ ನೀವು ಆರಿಸಿದಾಗ ಮಾತ್ರ ಇನ್‌ಸ್ಟಾಲ್ ಆಗುತ್ತದೆ.", "ಮೆನುವಿನ \"ಆ್ಯಪ್ ಆವೃತ್ತಿ\" ಮೂಲಕ ನಿಮ್ಮ ಆವೃತ್ತಿಯನ್ನು ಯಾವಾಗ ಬೇಕಾದರೂ ನೋಡಿ."]
+  }
+}

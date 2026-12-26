@@ -11,6 +11,11 @@ ui-debug.log*
 # Never commit credentials
 *service-account*.json
 *-adminsdk-*.json
+# Android signing keys
+*.jks
+*.keystore
+*.p12
+keystore.properties
 .secret.local
 .DS_Store
 test-results/

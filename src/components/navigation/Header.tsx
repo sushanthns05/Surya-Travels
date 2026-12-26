@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { clsx } from "clsx";
-import { Bus, ChevronDown, CircleHelp, House, Info, Plane, LayoutDashboard, LogOut, Menu, Ticket, Train, User, X, ScanSearch, Radio } from "lucide-react";
+import { Bus, ChevronDown, CircleHelp, House, Info, Plane, LayoutDashboard, LogOut, Menu, Ticket, Train, User, X, ScanSearch, Radio, RefreshCw } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { LanguageSwitch } from "@/components/navigation/LanguageSwitch";
 import { Button } from "@/components/common/ui";
+import { AppVersionButton } from "@/components/update/UpdateNotice";
 import { useAuth } from "@/contexts/AuthContext";
 import { mark, say, tr, useLang } from "@/i18n";
 import { FLIGHT_NAV } from "@/components/flights/nav";
@@ -112,6 +113,7 @@ export function Header() {
                   <MenuLink to="/account" icon={<User className="size-4" />}>{tr("My account")}</MenuLink>
                   <MenuLink to="/account/bookings" icon={<Ticket className="size-4" />}>{tr("My bookings")}</MenuLink>
                   {role && <MenuLink to="/admin" icon={<LayoutDashboard className="size-4" />}>{tr("Admin dashboard")}</MenuLink>}
+                  <AppVersionButton role="menuitem" onClick={() => setMenuOpen(false)} icon={<RefreshCw className="size-4 shrink-0 text-muted" />} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-ink hover:bg-canvas" />
                   <button role="menuitem" onClick={doLogout} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-700 hover:bg-red-50">
                     <LogOut className="size-4" />{" "}{tr("Sign out")}
                   </button>
@@ -138,6 +140,7 @@ export function Header() {
                 {say(n.label)}
               </NavLink>
             ))}
+            <AppVersionButton onClick={() => setMobileOpen(false)} icon={<RefreshCw className="size-5 shrink-0 text-muted" aria-hidden />} className="flex items-center gap-3 rounded-lg px-3 py-3 text-left text-sm font-medium text-ink hover:bg-canvas" />
             {!user && !initializing && (
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <Link to="/login"><Button variant="outline" block>{tr("Login")}</Button></Link>

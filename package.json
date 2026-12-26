@@ -1,7 +1,7 @@
 {
   "name": "surya-travels",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Surya Travels â€” train and bus booking platform (India)",
   "scripts": {
@@ -16,6 +16,8 @@
     "test:all": "npm run test && npm run test:functions && npm run test:emulators",
     "emulators": "node scripts/emulators.mjs",
     "seed:emulator": "node scripts/seed-demo.mjs --emulator",
+    "release:check": "node scripts/check-release.mjs",
+    "test:update": "node tests/update/run.mjs",
     "deploy:hosting": "npm run build && firebase deploy --only hosting:suryatravels",
     "icons": "python scripts/generate-app-icons.py",
     "cap:sync": "npm run build && cap sync",

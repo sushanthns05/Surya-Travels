@@ -22,19 +22,21 @@ Files:
   `public/logo/surya-mark.svg` by `npm run icons` (`scripts/generate-app-icons.py`, needs Python with Pillow).
 - `public/sw.js`: the service worker, registered by `src/main.tsx` in production builds on the website only.
 - `index.html`: `<link rel="manifest">`, the Apple touch icon and the app-capable meta tags.
-- `firebase.json`: `/sw.js` and `/manifest.webmanifest` are served `no-cache`, so updates reach users straight away.
+- `firebase.json`: `/sw.js`, `/version.json`, `/precache.json` and `/manifest.webmanifest` are served `no-cache`. `/version.json` may be read from anywhere, because the Android app asks for it from `https://localhost`.
 
-Service worker cache rules (kept conservative for a booking site):
+### Which version the website serves
 
-- Only **same-origin GET** requests are handled. API calls to Render, Firebase/Firestore, Razorpay, map tiles and
-  every other cross-origin request bypass the service worker and are **never cached**. `/api/*` and Firebase's
-  reserved `/__/*` paths are skipped as well.
-- Page loads are **network-first**: a fresh `index.html` is fetched every time the device is online, so a new
-  deploy shows up on the next load. The cached copy is used only offline; with nothing cached, a small
-  "You are offline" page is shown.
-- `/assets/*` (content-hashed Vite output) is cache-first, capped at 120 entries.
-- Icons, logo, favicon and manifest are stale-while-revalidate.
-- To throw away every old cache, bump `VERSION` in `public/sw.js`.
+The customer keeps the version they have until they press **Install update** (see [UPDATES.md](UPDATES.md)).
+
+- A whole version (`index.html`, every file in `/assets`, icons and manifest) is saved in the cache `surya-v-<version>`.
+  The cache `surya-installed` holds the name of the installed one. `public/sw.js` only reads that name;
+  `src/app/installed.ts` saves versions and changes it.
+- With nothing saved (a first visit, a cleared cache, a browser that saves nothing) the website itself is served, which is
+  always the latest version.
+- Only **same-origin GET** requests are handled. API calls to Render, Firebase, Razorpay, map tiles and every other
+  cross-origin request, `/api/*`, `/__/*`, `/version.json` and `/precache.json` are **never cached**.
+- `public/sw.js` itself is not part of a version: a changed one reaches everybody at once, so it must keep working with
+  every version people may have installed.
 
 Install: open https://suryatravels.web.app in Chrome on Android and choose **Install app** (or the install
 prompt). On iPhone, use Safari → Share → **Add to Home Screen**. On desktop Chrome/Edge, use the install icon in
@@ -99,7 +101,8 @@ should show `sw.js` as activated. Lighthouse's PWA/installability check should p
 | `npm run android:open` | Opens `android/` in Android Studio |
 | `npm run android:run` | Sync, then install and launch on a connected device/emulator (`cap run android`) |
 | `npm run android:build` | Sync, then `gradlew assembleDebug` → `android/app/build/outputs/apk/debug/app-debug.apk` |
-| `npm run android:build -- release` | Sync, then `gradlew bundleRelease` → `android/app/build/outputs/bundle/release/app-release.aab` (unsigned) |
+| `npm run android:build -- release` | Sync, then a signed APK for GitHub Releases → `android/app/build/outputs/apk/release/surya-travels-<version>.apk` |
+| `npm run android:build -- bundle` | Sync, then a signed bundle for Google Play → `android/app/build/outputs/bundle/release/app-release.aab` |
 | `npm run icons` | Regenerates PWA icons, Android launcher icons and splash screens from the logo |
 | `npm run ios:open` | Opens the iOS project in Xcode (after `npx cap add ios` on a Mac) |
 
@@ -131,18 +134,40 @@ npm run android:build
 Install the debug APK on a phone with USB debugging on (`adb install -r android/app/build/outputs/apk/debug/app-debug.apk`),
 or use `npm run android:run`.
 
-### Release build and signing (when ready to publish)
+### Signing key
 
-Nothing has been published and no developer accounts have been created. When you are ready:
+Android installs an update only if it is signed with **the same key** as the installed app and has a higher `versionCode`.
+Make the key once and use it for every release.
 
-1. Create an upload key once (keep it and its passwords out of git):
-   `keytool -genkey -v -keystore surya-upload.jks -alias surya -keyalg RSA -keysize 2048 -validity 10000`
-2. Add a `signingConfigs.release` block to `android/app/build.gradle` that reads the keystore path and passwords
-   from `~/.gradle/gradle.properties` or environment variables (never commit them), and use it in `buildTypes.release`.
-3. Bump `versionCode` (integer, +1 every upload) and `versionName` in `android/app/build.gradle`.
-4. `npm run android:build -- release`, then upload `app-release.aab` in Google Play Console. Play requires a privacy
-   policy URL (`https://suryatravels.web.app/policies/privacy`) and a Data safety form (location is used by the
-   driver page only while it is open; payments go through Razorpay).
+1. Make it, outside the project. The command asks for a password; choose a long one.
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$HOME\surya-key"; & "$env:JAVA_HOME\bin\keytool.exe" -genkeypair -keystore "$HOME\surya-key\surya-release.jks" -alias surya -keyalg RSA -keysize 4096 -validity 10000
+   ```
+
+2. Tell Gradle where it is, in `C:\Users\<you>\.gradle\gradle.properties` (make the file if it is missing). Use `/` in the path.
+
+   ```properties
+   SURYA_KEYSTORE=C:/Users/<you>/surya-key/surya-release.jks
+   SURYA_KEYSTORE_PASSWORD=<the password>
+   ```
+
+   Environment variables with the same names work too. `SURYA_KEY_ALIAS` (default `surya`) and `SURYA_KEY_PASSWORD`
+   (default: the same password) are only needed if yours differ.
+3. **Keep a copy** of the `.jks` file and its password in two safe places, such as a password manager and a USB drive.
+   If the key is lost, nobody can update: everyone has to uninstall the app and install a new one. If somebody else gets it,
+   they can make updates that look like yours.
+4. Never put the key or its password in the project. `.gitignore` refuses `*.jks`, `*.keystore` and `*.p12`.
+
+Without the key, `npm run android:build -- release` stops with "No signing key". Debug builds need none, but are signed
+with a different key: whoever has a debug build must **uninstall it once** before installing the first signed APK.
+
+`versionName` and `versionCode` come from `version` in `package.json` (1.2.3 becomes 10203), so there is nothing to change in Gradle.
+How to publish an APK: [UPDATES.md](UPDATES.md#android-app).
+
+For Google Play use `npm run android:build -- bundle` and upload the `.aab`. Play requires a privacy policy URL
+(`https://suryatravels.web.app/policies/privacy`) and a Data safety form (location is used by the driver page only while it
+is open; payments go through Razorpay). An app from Play must be updated by Play, so turn off the in-app download first.
 
 ### iOS (needs a Mac with Xcode)
 
@@ -160,12 +185,7 @@ for the iOS app icon (1024 px from `public/icons/icon-512.png` upscaled or re-ex
 
 ## 3. Known limits
 
-- The app bundles a copy of the website. Web-only fixes need `npm run cap:sync` and a new app build to reach app
-  users (the PWA updates by itself on the next load).
+- The app bundles a copy of the website. A website release reaches app users only when an APK is published too.
 - The driver GPS page sends positions only while the app is in the foreground; Android/iOS pause it when the screen
   locks. True background tracking would need a foreground-service plugin such as
   `@capacitor-community/background-geolocation` and the background-location permission review on Play.
-- No push notifications yet (would need `@capacitor/push-notifications` and Firebase Cloud Messaging).
-- The website's `Permissions-Policy` header in `firebase.json` currently sets `geolocation=()`, which blocks the
-  driver GPS page **on the website** (the app is not affected). Change it to `geolocation=(self)` if drivers should
-  also use the website.

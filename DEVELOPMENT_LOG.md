@@ -176,6 +176,14 @@
 - The coupon check now takes at most 6 passengers and 10 seats, like the fare quote. Without a limit the update alone did not protect it.
 - Checked by running old and new rules side by side on random requests. Differences left: an oversized list gets one message instead of one per item, an emoji counts as one character, and numbers beyond 2^53 are refused.
 
+## 2026-12-26 — "Update available"
+
+- The website keeps the installed version, whole, on the device and serves it until the customer presses "Install update". Closing and reopening changes nothing. The Android app offers the download of a newer APK. How to release: `docs/UPDATES.md`.
+- A waiting service worker was not used, because browsers start it by themselves once every tab is closed. The installed version is a record in the cache instead, and `public/sw.js` only reads it.
+- One version number, in `package.json`, for the website, `version.json`, `versionName` and `versionCode`. A deploy with changed files under the same number is refused.
+- Required updates stop new bookings, never a booking in progress or a payment. The payment code was not changed.
+- `npm run test:update` plays it through in a real browser; `olderApps.test.ts` sends the server the requests of 1.1.0.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.
