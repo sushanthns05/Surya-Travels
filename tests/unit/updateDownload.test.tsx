@@ -24,7 +24,7 @@ beforeEach(() => {
   localStorage.clear();
   saved.has = false;
   resetUpdates();
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(String(url).includes("precache") ? FILES : INFO))));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(String(url).includes("files.json") ? FILES : INFO))));
   startUpdates(Promise.resolve(true))();
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });

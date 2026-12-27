@@ -41,6 +41,10 @@
         ]
       },
       {
+        "source": "/files.json",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+      },
+      {
         "source": "/precache.json",
         "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
       },

@@ -69,6 +69,13 @@ export const leave = { reload: () => window.location.reload(), open: (url: strin
 const BUSY = [/^\/checkout\//, /^\/payment\//, /^\/flights\/(book|pay)\//, /^\/buses\/[^/]+\/seats/, /^\/driver\/tracking/];
 export const isBusyPage = (path: string) => BUSY.some((r) => r.test(path));
 
+/**
+ * The list of a version's files. Versions 1.1.0 and 1.1.1 read /precache.json to download a new version by themselves,
+ * so that one is published with no files (scripts/release-plugin.mjs) and this code, which waits for the customer,
+ * reads files.json.
+ */
+const FILE_LIST = "/files.json";
+
 let files: VersionFiles | null = null;
 /** False when this browser cannot keep a version (private windows, no service worker): it then always loads the latest. */
 let keepsVersions: Promise<boolean> = Promise.resolve(false);
@@ -89,7 +96,7 @@ export function downloadUpdate(): Promise<void> {
     put({ phase: "downloading", progress: 0 });
     try {
       await alone(async () => {
-        const v = await getJson<VersionFiles>("/precache.json");
+        const v = await getJson<VersionFiles>(FILE_LIST);
         // Published again a moment ago: the notes on screen would be the wrong ones.
         if (v.version !== state.version) put({ info: await getJson<VersionInfo>("/version.json"), version: v.version });
         let shown = 0;
@@ -107,8 +114,9 @@ export function downloadUpdate(): Promise<void> {
 /** The very first visit, or after the browser's storage was cleared: save this website for the next visits, without a word. */
 async function keepThisVersion(): Promise<void> {
   await alone(async () => {
-    if (await readInstalled()) return;
-    const v = await getJson<VersionFiles>("/precache.json");
+    // Installed from 1.1.0–1.1.2 with the empty /precache.json, no files are saved: save this version, the one chosen.
+    if ((await readInstalled())?.files.length) return;
+    const v = await getJson<VersionFiles>(FILE_LIST);
     await saveVersion(v);
     await install(v);
   });
@@ -144,7 +152,7 @@ export function checkForUpdate(asked = false): Promise<void> {
       offer(info, version);
       if (native || !(await keepsVersions)) return put({ phase: "ready" });
       // Downloaded on an earlier visit: it can be installed straight away. Otherwise the customer chooses when to download.
-      const saved = await getJson<VersionFiles>("/precache.json").then(async (v) => (v.version === version && (await isSaved(v)) ? v : null)).catch(() => null);
+      const saved = await getJson<VersionFiles>(FILE_LIST).then(async (v) => (v.version === version && (await isSaved(v)) ? v : null)).catch(() => null);
       if (saved) {
         files = saved;
         put({ phase: "ready", progress: 1 });
@@ -161,7 +169,7 @@ export function checkForUpdate(asked = false): Promise<void> {
 /** This page has the latest version: make sure it is saved whole. */
 async function repair(): Promise<void> {
   const record = await readInstalled();
-  if (!record) return keepThisVersion();
+  if (!record?.files.length) return keepThisVersion();
   if (record.version === APP_VERSION && !(await isSaved(record))) await alone(() => saveVersion(record));
 }
 

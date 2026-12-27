@@ -9,7 +9,7 @@
  *    cache) they come from the website, which is always the latest version.
  *  - /assets/* have their content in their name, so any saved copy is right. Tabs still on the previous version find
  *    their files too, because that version is kept until the next install.
- *  - APIs, Firebase, Razorpay, map tiles, /version.json, /precache.json and downloads of a new version ("?get=") go
+ *  - APIs, Firebase, Razorpay, map tiles, /version.json, /files.json, /precache.json and downloads of a new version ("?get=") go
  *    straight to the network and are never saved here.
  *
  * This file itself reaches everybody at once, whatever version they have installed. Keep it working with all of them.
@@ -18,7 +18,7 @@ const RECORD_CACHE = "surya-installed";
 const RECORD_KEY = "/__installed";
 /** Caches of the service worker used before versions were installed by choice. */
 const OLD = /^surya-(shell|assets|static)-/;
-const NETWORK_ONLY = new Set(["/sw.js", "/index.html", "/version.json", "/precache.json", "/robots.txt", "/sitemap.xml", "/og-image.png"]);
+const NETWORK_ONLY = new Set(["/sw.js", "/index.html", "/version.json", "/files.json", "/precache.json", "/robots.txt", "/sitemap.xml", "/og-image.png"]);
 
 self.addEventListener("install", () => self.skipWaiting());
 

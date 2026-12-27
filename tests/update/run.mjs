@@ -133,8 +133,11 @@ try {
   let tab = await openTab("/");
   same("first visit opens the version on the website", await tab.version(), A);
   same("and saves it", await tab.until("version A to be saved", installed), A);
-  same("every file of it is saved", await tab.run(`(async () => { const v = await (await fetch('/precache.json')).json(); const c = await caches.open('surya-v-${A}'); const have = new Set((await c.keys()).map((r) => new URL(r.url).pathname)); return v.files.filter((f) => !have.has(f[0])).length; })()`), 0);
+  same("every file of it is saved", await tab.run(`(async () => { const v = await (await fetch('/files.json')).json(); const c = await caches.open('surya-v-${A}'); const have = new Set((await c.keys()).map((r) => new URL(r.url).pathname)); return v.files.filter((f) => !have.has(f[0])).length; })()`), 0);
   same("no banner without an update", await tab.banner(), null);
+  // Versions 1.1.0 and 1.1.1 download by themselves from /precache.json: it lists no files.
+  same("a page of 1.1.0 or 1.1.1 is given no files to download", await tab.run(`fetch('/precache.json').then((r) => r.json()).then((v) => [v.version, v.files.length].join())`), `${A},0`);
+  check("code that waits for the customer gets the whole list", (await tab.run(`fetch('/files.json').then((r) => r.json()).then((v) => v.files.length)`)) > 0);
 
   // Version B is published, and its download fails.
   site.dir = path.join(tmp, B);
@@ -156,7 +159,7 @@ try {
   // A new page load forgets the failure: the customer is offered the download again, and it resumes.
   await tab.press("Download update");
   await tab.until("B to be ready", BANNER("Install update"));
-  const total = JSON.parse(readFileSync(path.join(tmp, B, "precache.json"), "utf8")).files.length;
+  const total = JSON.parse(readFileSync(path.join(tmp, B, "files.json"), "utf8")).files.length;
   check("trying again goes on where it stopped", site.downloads < total, `${site.downloads} of ${total} files`);
   check("the banner shows the version and its notes", (await tab.banner()).includes(B) && (await tab.banner()).includes(`What is new in ${B}`));
 
