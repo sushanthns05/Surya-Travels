@@ -41,6 +41,7 @@ import { findBuses, getBusRunningStatus, reportBusDelay } from "./buses/tracking
 import { cancelBooking, cancelBookingsOnEndedTrains, createBooking, createCounterBooking, lookupBooking, quoteBooking, quoteCancellation } from "./bookings/service";
 import { adminRefundAction, checkRefundStatus, completeDemoPayment, createPaymentOrder, reviewUpiPayment, submitUpiPayment, verifyPayment } from "./payments/service";
 import { bootstrapSuperAdmin, ensureUserProfile, setUserDisabled, setUserRole } from "./auth/service";
+import * as quick from "./auth/quickSignIn";
 import * as admin from "./admin/service";
 import * as S from "./admin/schemas";
 import { seedDemoCatalog } from "./admin/seed";
@@ -75,6 +76,12 @@ const cancellationEmail = async (bookingId: string) => {
 /** Positions (from 0) of the passengers to cancel; missing means the whole booking. */
 const passengerPositions = z.array(z.number().int().min(0).max(9)).min(1).max(10).optional();
 
+// PIN and fingerprint sign-in (auth/quickSignIn.ts).
+const b64u = (min: number, max: number) => z.string().min(min).max(max).regex(/^[A-Za-z0-9_-]+$/);
+const quickDevice = { deviceId: b64u(16, 32), deviceKey: b64u(40, 64) };
+const pinInput = z.string().regex(/^\d{4,6}$/, "Use 4 to 6 digits.");
+const assertionSchema = z.object({ credentialId: b64u(16, 1400), clientDataJSON: b64u(20, 4000), authenticatorData: b64u(40, 4000), signature: b64u(40, 2000) });
+
 /** Only needed for the women's concession; older apps don't send it. */
 const quoteGender = z.enum(["M", "F", "O"]).optional();
 
@@ -93,6 +100,24 @@ const SUPER: AdminRole[] = ["super_admin"];
 
 // ───────────── Public (no sign-in required) ─────────────
 export const publicOps: OpMap = {
+  quickSignInStart: op({
+    schema: z.object(quickDevice),
+    access: "public",
+    rate: { limit: 30, windowSec: 300 },
+    handler: (ctx, input) => quick.startSignIn(ctx, input),
+  }),
+  quickSignIn: op({
+    schema: z.object({ ...quickDevice, pin: pinInput.optional(), assertion: assertionSchema.optional() }),
+    access: "public",
+    rate: { limit: 20, windowSec: 300 },
+    handler: (ctx, input) => quick.signIn(ctx, input),
+  }),
+  quickSignInForget: op({
+    schema: z.object(quickDevice),
+    access: "public",
+    rate: { limit: 10, windowSec: 300 },
+    handler: (_ctx, input) => quick.forgetDevice(input),
+  }),
   ...flightPublicOps,
   // Website data (replaces direct Firestore access); access rules are applied per caller inside.
   dataGet: op({ schema: data.getSchema, access: "public", rate: { limit: 600, windowSec: 300 }, handler: (ctx, q) => data.dataGet(ctx, q) }),
@@ -259,6 +284,30 @@ export const publicOps: OpMap = {
 
 // ───────────── Customer (signed in) ─────────────
 export const customerOps: OpMap = {
+  quickSignInSetup: op({
+    schema: z.object({ pin: pinInput, deviceId: quickDevice.deviceId.optional(), deviceKey: quickDevice.deviceKey.optional(), currentPin: pinInput.optional() }),
+    access: "user",
+    rate: { limit: 10, windowSec: 600 },
+    handler: (ctx, input) => quick.setUpPin(ctx, input),
+  }),
+  quickSignInPasskeyStart: op({
+    schema: z.object({ ...quickDevice, pin: pinInput }),
+    access: "user",
+    rate: { limit: 10, windowSec: 600 },
+    handler: (ctx, input) => quick.startPasskey(ctx, input),
+  }),
+  quickSignInPasskeyFinish: op({
+    schema: z.object({ ...quickDevice, credentialId: b64u(16, 1400), publicKey: z.string().min(40).max(1200).regex(/^[A-Za-z0-9+/=]+$/), alg: z.union([z.literal(-7), z.literal(-257)]), clientDataJSON: b64u(20, 4000), authenticatorData: b64u(40, 4000).optional() }),
+    access: "user",
+    rate: { limit: 10, windowSec: 600 },
+    handler: (ctx, input) => quick.finishPasskey(ctx, input),
+  }),
+  quickSignInPasskeyRemove: op({
+    schema: z.object(quickDevice),
+    access: "user",
+    rate: { limit: 10, windowSec: 600 },
+    handler: (ctx, input) => quick.removePasskey(ctx, input),
+  }),
   ...flightCustomerOps,
   createUserProfile: op({
     schema: z.object({ fullName: nameSchema.optional(), phone: phoneSchema.optional() }),

@@ -16,7 +16,7 @@ import {
 import { auth } from "@/firebase/config";
 import { customerApi } from "@/services/api";
 import { refreshPush, turnPushOff } from "@/services/push";
-import { signingIn, signInFailed } from "@/app/appLock";
+import { startSession } from "@/app/session";
 import type { AdminRole } from "@shared";
 
 interface AuthState {
@@ -79,23 +79,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       initializing,
       async register({ fullName, email, phone, password }) {
         const cred = await createUserWithEmailAndPassword(auth, email, password);
+        startSession(cred.user.uid);
         await updateProfile(cred.user, { displayName: fullName });
         await sendEmailVerification(cred.user).catch(() => undefined);
         await ensureProfile({ fullName, phone });
       },
       async login(email, password) {
-        // Signing in with the account opens the app without asking for the app lock.
-        signingIn();
-        await signInWithEmailAndPassword(auth, email, password).catch((e) => { signInFailed(); throw e; });
+        const cred = await signInWithEmailAndPassword(auth, email, password);
+        startSession(cred.user.uid);
         await ensureProfile();
         void refreshPush();
       },
       async loginWithGoogle() {
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: "select_account" });
-        signingIn();
         try {
-          await signInWithPopup(auth, provider);
+          const cred = await signInWithPopup(auth, provider);
+          startSession(cred.user.uid);
           await ensureProfile();
         } catch (e) {
           const code = (e as { code?: string })?.code ?? "";
@@ -103,7 +103,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             await signInWithRedirect(auth, provider);
             return;
           }
-          signInFailed();
           throw e;
         }
       },

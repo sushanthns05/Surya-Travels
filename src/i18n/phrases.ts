@@ -183,4 +183,9 @@ export const PHRASES: string[] = [
   "Two passengers have the same name",
   "This travel insurance is no longer offered. Choose another company, or continue without insurance.",
   "Travel insurance from {0} now costs {1} for each passenger. Nothing was booked. Please choose again.",
+  // PIN and fingerprint sign-in
+  "For your safety, sign in again with your email and password to set up your PIN.",
+  "The fingerprint was not recognised. Use your PIN, or try again.",
+  "PIN sign-in is not set up on this device. Sign in with your email and password.",
+  "This account is disabled. Please contact support.",
 ];

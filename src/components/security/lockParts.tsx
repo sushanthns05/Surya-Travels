@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { clsx } from "clsx";
 import { tr } from "@/i18n";
 
@@ -140,5 +140,16 @@ export function StrengthMeter({ value }: { value: string }) {
       </div>
       {value && <p className="text-xs text-muted">{tr("Strength: {0}", label)}</p>}
     </div>
+  );
+}
+
+/** A key of the on-screen number pad. */
+export function PadKey({ children, onClick, label, accent, disabled }: { children: ReactNode; onClick: () => void; label?: string; accent?: boolean; disabled?: boolean }) {
+  return (
+    <button type="button" tabIndex={-1} aria-label={label} onClick={onClick} disabled={disabled}
+      className={clsx("h-12 rounded-xl text-lg font-semibold transition-[transform,background-color] duration-150 active:scale-90 disabled:opacity-50 motion-reduce:active:scale-100",
+        accent ? "bg-linear-to-br from-sun-400 to-dawn-500 text-navy-950 shadow-[0_6px_14px_-8px_rgba(249,115,22,0.9)]" : "bg-canvas text-navy-900 hover:bg-sun-50")}>
+      {children}
+    </button>
   );
 }

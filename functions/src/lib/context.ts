@@ -8,6 +8,9 @@ export interface CallContext {
   ip: string | null;
   now: number;
   blocked?: boolean;
+  /** When the person last proved who they are (seconds), and how: "password", "google.com", "custom"… */
+  authTime?: number;
+  signInProvider?: string;
 }
 
 export const anonymousContext = (now = Date.now()): CallContext => ({

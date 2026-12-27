@@ -134,6 +134,8 @@ async function buildContext(req: http.IncomingMessage): Promise<CallContext> {
       emailVerified: decoded.email_verified === true,
       role,
       blocked: decoded[BLOCK_CLAIM] === true,
+      authTime: decoded.auth_time,
+      signInProvider: decoded.firebase?.sign_in_provider,
     };
   } catch {
     return base;

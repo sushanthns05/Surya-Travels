@@ -32,6 +32,8 @@ export function contextFrom(req: Pick<CallableRequest, "auth" | "rawRequest">): 
     emailVerified: t?.email_verified === true,
     role,
     blocked: t?.[BLOCK_CLAIM] === true,
+    authTime: typeof t?.auth_time === "number" ? t.auth_time : undefined,
+    signInProvider: (t?.firebase as { sign_in_provider?: string } | undefined)?.sign_in_provider,
     ip: req.rawRequest?.ip ?? null,
     now: Date.now(),
   };

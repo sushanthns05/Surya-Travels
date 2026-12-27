@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { connectAuthEmulator, getAuth, indexedDBLocalPersistence, initializeAuth } from "firebase/auth";
+import { browserPopupRedirectResolver, browserSessionPersistence, connectAuthEmulator, inMemoryPersistence, initializeAuth } from "firebase/auth";
 import { Capacitor } from "@capacitor/core";
 import { getFunctions, connectFunctionsEmulator } from "firebase/functions";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
@@ -26,9 +26,12 @@ if (env.VITE_APPCHECK_SITE_KEY && !USE_EMULATORS) {
   initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(env.VITE_APPCHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
 }
 
-// Inside the Capacitor app (Android/iOS WebView) the default getAuth() popup/redirect resolver is not usable and can
-// stall initialisation on iOS, so use plain IndexedDB persistence there. Email/password sign-in works the same.
-export const auth = Capacitor.isNativePlatform() ? initializeAuth(app, { persistence: indexedDBLocalPersistence }) : getAuth(app);
+// A sign-in lasts only while Surya Travels is open: on the website it is kept for this tab or app window (closing it
+// signs out), in the Capacitor app only in memory. The PIN or fingerprint signs back in (app/quickSignIn.ts). The app's
+// WebView cannot use the popup/redirect resolver, which can stall initialisation on iOS, so it is left out there.
+export const auth = Capacitor.isNativePlatform()
+  ? initializeAuth(app, { persistence: inMemoryPersistence })
+  : initializeAuth(app, { persistence: browserSessionPersistence, popupRedirectResolver: browserPopupRedirectResolver });
 // The website no longer talks to Firestore directly: all data goes through the API (see services/store.ts).
 export const functions = getFunctions(app, FUNCTIONS_REGION);
 

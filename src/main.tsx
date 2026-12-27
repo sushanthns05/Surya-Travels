@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import "./index.css";
 import { AuthProvider } from "@/contexts/AuthContext";
-import { AppLockGate } from "@/components/security/AppLock";
+import { QuickSignInGate } from "@/components/security/QuickSignInGate";
+import { clearOldSessions } from "@/app/quickSignIn";
 import { router } from "@/app/router";
 import { startUpdates } from "@/app/update";
 import { initLang } from "@/i18n";
@@ -12,6 +13,7 @@ import { openTappedAlerts } from "@/services/push";
 import { loadCustomStations } from "@/services/stations";
 
 void initNativeShell();
+clearOldSessions();
 void openTappedAlerts((path) => void router.navigate(path));
 // Stations added by Surya admins, on top of the built-in list.
 void loadCustomStations();
@@ -32,9 +34,9 @@ void initLang().then(() =>
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <AuthProvider>
-        <AppLockGate onSignedOut={() => void router.navigate("/login")}>
+        <QuickSignInGate onSignedOut={(why) => void router.navigate("/login", { state: { signedOut: why } })}>
           <RouterProvider router={router} />
-        </AppLockGate>
+        </QuickSignInGate>
       </AuthProvider>
     </StrictMode>,
   ),

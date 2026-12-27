@@ -28,3 +28,4 @@ export * from "./zones";
 export * from "./insurance";
 export * from "./masterList";
 export * from "./companyNumbers";
+export * from "./pin";

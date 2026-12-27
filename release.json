@@ -4,16 +4,19 @@
   "apk": null,
   "notes": {
     "en": [
-      "Setting up the app lock now opens in a popup: choose your PIN or password, enter it again, and see a tick when it is set.",
-      "Animated PIN boxes, and a fingerprint that scans, turns green when it matches and shakes when it does not."
+      "New: sign in with a PIN or your fingerprint. You set them up once, right after signing in with your email and password.",
+      "For your safety you are signed out when you close Surya Travels, and after an hour. Tap Sign in and use your PIN or fingerprint.",
+      "The app lock is replaced by this. This is a major update: installing it takes about 3 minutes, and you will sign in again afterwards."
     ],
     "hi": [
-      "ऐप लॉक लगाना अब एक पॉप-अप में खुलता है: अपना PIN या पासवर्ड चुनें, उसे फिर से डालें, और लगने पर सही का निशान देखें।",
-      "एनिमेटेड PIN बॉक्स, और ऐसा फ़िंगरप्रिंट जो स्कैन होता है, मेल खाने पर हरा हो जाता है और न मिलने पर हिलता है।"
+      "नया: PIN या अपने फ़िंगरप्रिंट से साइन इन करें। ईमेल और पासवर्ड से साइन इन करने के ठीक बाद आप इन्हें एक बार सेट करते हैं।",
+      "आपकी सुरक्षा के लिए Surya Travels बंद करने पर, और एक घंटे बाद, आप साइन आउट हो जाते हैं। साइन इन पर टैप करें और अपना PIN या फ़िंगरप्रिंट उपयोग करें।",
+      "ऐप लॉक की जगह अब यह है। यह एक बड़ा अपडेट है: इसे इंस्टॉल होने में लगभग 3 मिनट लगते हैं, और उसके बाद आपको फिर से साइन इन करना होगा।"
     ],
     "kn": [
-      "ಆಪ್ ಲಾಕ್ ಹೊಂದಿಸುವುದು ಈಗ ಪಾಪ್-ಅಪ್‌ನಲ್ಲಿ ತೆರೆಯುತ್ತದೆ: ನಿಮ್ಮ PIN ಅಥವಾ ಪಾಸ್‌ವರ್ಡ್ ಆರಿಸಿ, ಅದನ್ನು ಮತ್ತೆ ನಮೂದಿಸಿ, ಮತ್ತು ಹೊಂದಿಸಿದಾಗ ಟಿಕ್ ಗುರುತು ನೋಡಿ.",
-      "ಅನಿಮೇಟೆಡ್ PIN ಪೆಟ್ಟಿಗೆಗಳು, ಮತ್ತು ಸ್ಕ್ಯಾನ್ ಆಗುವ, ಹೊಂದಿಕೆಯಾದಾಗ ಹಸಿರಾಗುವ ಮತ್ತು ಹೊಂದಿಕೆಯಾಗದಿದ್ದಾಗ ಅಲುಗಾಡುವ ಬೆರಳಚ್ಚು."
+      "ಹೊಸದು: PIN ಅಥವಾ ನಿಮ್ಮ ಬೆರಳಚ್ಚಿನಿಂದ ಸೈನ್ ಇನ್ ಮಾಡಿ. ಇಮೇಲ್ ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್‌ನಿಂದ ಸೈನ್ ಇನ್ ಮಾಡಿದ ತಕ್ಷಣ ನೀವು ಇವುಗಳನ್ನು ಒಮ್ಮೆ ಹೊಂದಿಸುತ್ತೀರಿ.",
+      "ನಿಮ್ಮ ಸುರಕ್ಷತೆಗಾಗಿ Surya Travels ಮುಚ್ಚಿದಾಗ, ಮತ್ತು ಒಂದು ಗಂಟೆಯ ನಂತರ, ನೀವು ಸೈನ್ ಔಟ್ ಆಗುತ್ತೀರಿ. ಸೈನ್ ಇನ್ ಒತ್ತಿ ಮತ್ತು ನಿಮ್ಮ PIN ಅಥವಾ ಬೆರಳಚ್ಚು ಬಳಸಿ.",
+      "ಆಪ್ ಲಾಕ್ ಬದಲಿಗೆ ಈಗ ಇದು ಇದೆ. ಇದು ದೊಡ್ಡ ಅಪ್‌ಡೇಟ್: ಇನ್‌ಸ್ಟಾಲ್ ಆಗಲು ಸುಮಾರು 3 ನಿಮಿಷ ಬೇಕು, ಮತ್ತು ನಂತರ ನೀವು ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಬೇಕು."
     ]
   }
 }

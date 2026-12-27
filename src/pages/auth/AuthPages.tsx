@@ -8,8 +8,11 @@ import { authErrorMessage } from "@/services/authErrors";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { emailSchema, registerSchema, zodFieldErrors } from "@shared";
 import { isNativeApp } from "@/native/platform";
+import { useQuickDevice } from "@/app/quickSignIn";
+import { QuickLogin } from "@/components/security/QuickLogin";
+import { tr, useLang } from "@/i18n";
 
-type FromState = { from?: { pathname: string; search?: string }; reason?: string } | null;
+type FromState = { from?: { pathname: string; search?: string }; reason?: string; signedOut?: "hour" | "setup" } | null;
 
 function AuthShell({ title, subtitle, children, footer }: { title: string; subtitle?: string; children: ReactNode; footer?: ReactNode }) {
   return (
@@ -76,7 +79,12 @@ function Divider() {
 
 export function LoginPage() {
   useDocumentTitle("Sign in");
+  useLang();
   const { login, user, initializing } = useAuth();
+  const device = useQuickDevice();
+  const [withPassword, setWithPassword] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [holding, setHolding] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   const state = location.state as FromState;
@@ -86,7 +94,22 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (!initializing && user) return <Navigate to={dest} replace />;
+  if (!initializing && user && !holding) return <Navigate to={dest} replace />;
+  const why = state?.signedOut === "hour" ? tr("For your safety you were signed out after an hour. Sign in again to continue.") : null;
+
+  // PIN and fingerprint first, when this device has them; the password stays one tap away.
+  if (device && !withPassword) {
+    return (
+      <div className="container-page flex justify-center py-10 sm:py-14">
+        <div className="w-full max-w-sm space-y-4">
+          {why && <Alert kind="info">{why}</Alert>}
+          <QuickLogin device={device} onBusy={setHolding} onSignedIn={() => navigate(dest, { replace: true })}
+            onUsePassword={(n) => { setNote(n ?? null); setWithPassword(true); }} />
+          <p className="text-center text-sm text-muted">{tr("New to Surya Travels?")} <Link to="/register" state={state} className="font-semibold text-royal-700">{tr("Create an account")}</Link></p>
+        </div>
+      </div>
+    );
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -106,6 +129,12 @@ export function LoginPage() {
 
   return (
     <AuthShell title="Welcome back" subtitle={state?.reason ?? "Sign in to manage your bookings."} footer={<>New to Surya Travels? <Link to="/register" state={state} className="font-semibold text-royal-700">Create an account</Link></>}>
+      {(note || why) && <div className="mb-4"><Alert kind="info">{note ?? why}</Alert></div>}
+      {device && (
+        <button type="button" onClick={() => { setNote(null); setWithPassword(false); }} className="mb-4 w-full rounded-xl border border-sun-500/40 bg-sun-50/70 px-3 py-2 text-sm font-semibold text-navy-900 hover:bg-sun-50">
+          {tr("Sign in with your PIN or fingerprint instead")}
+        </button>
+      )}
       <form onSubmit={submit} noValidate className="space-y-4">
         <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         <TextInput label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
