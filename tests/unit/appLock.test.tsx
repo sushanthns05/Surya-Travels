@@ -10,6 +10,7 @@ import {
   watchAway, weakSecret,
 } from "@/app/appLock";
 import { AppLockGate } from "@/components/security/AppLock";
+import { AppLockSettings } from "@/components/security/AppLockSettings";
 
 const subtle = webcrypto.subtle;
 const ROUNDS = 1_000; // the app uses 310 000; a few are enough to test
@@ -218,5 +219,45 @@ describe("the lock screen", () => {
     expect(auth.logout).toHaveBeenCalledOnce();
     expect(signedOut).toHaveBeenCalledOnce();
     expect(readLock("u1")).toBeNull();
+  });
+});
+
+describe("setting the lock up in the popup", () => {
+  it("chooses a PIN, asks for it again, then shows the tick", async () => {
+    render(<AppLockSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Set a PIN" }));
+    const dialog = screen.getByRole("dialog", { name: "Choose a PIN" });
+    expect(dialog).toBeInTheDocument();
+    const continueButton = screen.getByRole("button", { name: "Continue" });
+    expect(continueButton).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("New PIN"), { target: { value: "1234" } });
+    fireEvent.click(continueButton);
+    expect(screen.getByRole("alert")).toHaveTextContent("too easy to guess");
+    fireEvent.change(screen.getByLabelText("New PIN"), { target: { value: "2580" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    // Typed again wrongly: it shakes and asks again; right: the lock is on.
+    fireEvent.change(screen.getByLabelText("Enter it again"), { target: { value: "2581" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("The two entries do not match. Try again.");
+    expect(readLock("u1")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Enter it again"), { target: { value: "2580" } });
+    expect(await screen.findByRole("heading", { name: "All set" })).toBeInTheDocument();
+    expect(screen.getAllByText("App lock is on.").length).toBeGreaterThan(0);
+    expect(readLock("u1")).toMatchObject({ kind: "pin", size: 4 });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("On")).toBeInTheDocument();
+  });
+
+  it("asks for the PIN in use before turning the lock off", async () => {
+    await setUpLock("u1", "pin", "2580", ROUNDS);
+    render(<AppLockSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Turn off app lock" }));
+    fireEvent.change(screen.getByLabelText("Current PIN"), { target: { value: "1111" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wrong PIN. 9 tries left");
+    expect(readLock("u1")).not.toBeNull();
+    fireEvent.change(screen.getByLabelText("Current PIN"), { target: { value: "2580" } });
+    await waitFor(() => expect(readLock("u1")).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("App lock is off.")).toBeInTheDocument();
   });
 });
