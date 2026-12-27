@@ -20,6 +20,8 @@ const NAV = [
   { to: "/help", label: mark("Support"), icon: CircleHelp },
   { to: "/about", label: mark("About us"), icon: Info },
 ];
+/** The amber line under the page you are on, sitting on the header's lower edge. */
+const ACTIVE_BAR = "after:absolute after:inset-x-2 after:-bottom-[13px] after:h-0.5 after:rounded-full after:bg-linear-to-r after:from-sun-400 after:to-dawn-500";
 /** In the phone menu only: on wider screens PNR Status is in the footer. */
 const MORE = [{ to: "/pnr-status", label: mark("PNR Status"), icon: ScanSearch, end: false }];
 
@@ -28,7 +30,7 @@ function FlightsMenu() {
   const [shut, setShut] = useState(false);
   return (
     <div className="group relative" onMouseLeave={() => setShut(false)} onBlur={() => setShut(false)}>
-      <NavLink to="/flights" className={({ isActive }) => clsx("inline-flex items-center gap-1 rounded-md px-2 py-2 text-sm font-medium transition-colors", isActive ? "bg-navy-50 text-navy-900" : "text-muted hover:text-ink")}>
+      <NavLink to="/flights" className={({ isActive }) => clsx("relative inline-flex items-center gap-1 rounded-md px-2 py-2 text-sm font-medium transition-colors", isActive ? `bg-navy-50 text-navy-900 ${ACTIVE_BAR}` : "text-muted hover:bg-canvas hover:text-ink")}>
         {tr("Flights")}
         <ChevronDown className="size-3.5" aria-hidden />
       </NavLink>
@@ -70,7 +72,7 @@ export function Header() {
   const initials = (user?.displayName || user?.email || "U").split(/[\s@]/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("");
 
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-white/95 backdrop-blur no-print">
+    <header className="sticky top-0 z-40 border-b border-line bg-white/95 shadow-[0_1px_12px_-6px_rgba(12,26,46,0.15)] backdrop-blur no-print">
       <div className="container-page flex h-16 items-center justify-between gap-2 sm:gap-4">
         <Logo compactTagline />
         <nav className="hidden items-center gap-0.5 whitespace-nowrap xl:flex" aria-label={tr("Main")}>
@@ -81,7 +83,7 @@ export function Header() {
               to={n.to}
               end={n.end}
               className={({ isActive }) =>
-                clsx("rounded-md px-2 py-2 text-sm font-medium transition-colors", n.end && "max-2xl:hidden", isActive ? "bg-navy-50 text-navy-900" : "text-muted hover:text-ink")
+                clsx("relative rounded-md px-2 py-2 text-sm font-medium transition-colors", n.end && "max-2xl:hidden", isActive ? `bg-navy-50 text-navy-900 ${ACTIVE_BAR}` : "text-muted hover:bg-canvas hover:text-ink")
               }
             >
               {say(n.label)}

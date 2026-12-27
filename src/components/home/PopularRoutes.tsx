@@ -19,7 +19,10 @@ export function PopularRoutes({ mode, onPick }: { mode: "train" | "bus"; onPick:
   const name = (x: string) => (mode === "train" ? getStation(x)?.city : getCity(x)?.name) ?? x;
   return (
     <section aria-labelledby="popular-routes" className="mt-12">
-      <p className="text-xs font-semibold uppercase tracking-wider text-sun-600">{tr("Popular routes")}</p>
+      <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-700">
+        <span className="h-1 w-6 rounded-full bg-linear-to-r from-sun-400 to-dawn-500" aria-hidden />
+        {tr("Popular routes")}
+      </p>
       <h2 id="popular-routes" className="mt-1 text-2xl font-bold">{tr("Start your journey from Bengaluru")}</h2>
       <p className="mt-1 text-sm text-muted">{tr("Choose a route to fill in From and To.")}</p>
       <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
