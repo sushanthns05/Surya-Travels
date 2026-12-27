@@ -18,6 +18,7 @@ import { getPublicSettings } from "@/services/content";
 import { nameSchema, normalizeIndianPhone, INDIAN_MOBILE_RE, formatDateTimeIST } from "@shared";
 import { clsx } from "clsx";
 import { MasterListTab } from "./MasterListTab";
+import { AppLockSettings } from "@/components/security/AppLockSettings";
 
 const MyFlights = lazy(() => import("@/pages/flights/BookingPages").then((m) => ({ default: m.MyFlights })));
 
@@ -303,6 +304,7 @@ function SecurityTab() {
         <p className="mt-1 text-muted">Email verified: <b className="text-ink">{user?.emailVerified ? "Yes" : "No"}</b></p>
         <Button className="mt-4" variant="outline" onClick={() => void logout()}>Sign out</Button>
       </div>
+      <AppLockSettings />
       {isPassword && (
         <form onSubmit={change} className="card space-y-3 p-5" noValidate>
           <h2 className="font-semibold">Change password</h2>

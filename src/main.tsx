@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import "./index.css";
 import { AuthProvider } from "@/contexts/AuthContext";
+import { AppLockGate } from "@/components/security/AppLock";
 import { router } from "@/app/router";
 import { startUpdates } from "@/app/update";
 import { initLang } from "@/i18n";
@@ -31,7 +32,9 @@ void initLang().then(() =>
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <AuthProvider>
-        <RouterProvider router={router} />
+        <AppLockGate onSignedOut={() => void router.navigate("/login")}>
+          <RouterProvider router={router} />
+        </AppLockGate>
       </AuthProvider>
     </StrictMode>,
   ),

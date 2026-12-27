@@ -16,6 +16,7 @@ import {
 import { auth } from "@/firebase/config";
 import { customerApi } from "@/services/api";
 import { refreshPush, turnPushOff } from "@/services/push";
+import { signingIn, signInFailed } from "@/app/appLock";
 import type { AdminRole } from "@shared";
 
 interface AuthState {
@@ -83,13 +84,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await ensureProfile({ fullName, phone });
       },
       async login(email, password) {
-        await signInWithEmailAndPassword(auth, email, password);
+        // Signing in with the account opens the app without asking for the app lock.
+        signingIn();
+        await signInWithEmailAndPassword(auth, email, password).catch((e) => { signInFailed(); throw e; });
         await ensureProfile();
         void refreshPush();
       },
       async loginWithGoogle() {
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: "select_account" });
+        signingIn();
         try {
           await signInWithPopup(auth, provider);
           await ensureProfile();
@@ -99,6 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             await signInWithRedirect(auth, provider);
             return;
           }
+          signInFailed();
           throw e;
         }
       },

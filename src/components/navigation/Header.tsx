@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { clsx } from "clsx";
-import { Bus, ChevronDown, CircleHelp, House, Info, Plane, LayoutDashboard, LogOut, Menu, Ticket, Train, User, X, ScanSearch, Radio, RefreshCw } from "lucide-react";
+import { Bus, ChevronDown, CircleHelp, House, Info, Plane, LayoutDashboard, LogOut, Menu, Ticket, Train, User, X, ScanSearch, Radio, RefreshCw, LockKeyhole } from "lucide-react";
 import { Logo } from "@/components/common/Logo";
 import { LanguageSwitch } from "@/components/navigation/LanguageSwitch";
 import { Button } from "@/components/common/ui";
 import { AppVersionButton } from "@/components/update/UpdateNotice";
 import { useAuth } from "@/contexts/AuthContext";
+import { lockNow, readLock, useLockChanges } from "@/app/appLock";
 import { mark, say, tr, useLang } from "@/i18n";
 import { FLIGHT_NAV } from "@/components/flights/nav";
 
@@ -46,6 +47,7 @@ function FlightsMenu() {
 export function Header() {
   useLang();
   const { user, role, logout, initializing } = useAuth();
+  useLockChanges();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -116,6 +118,11 @@ export function Header() {
                   <MenuLink to="/account/bookings" icon={<Ticket className="size-4" />}>{tr("My bookings")}</MenuLink>
                   {role && <MenuLink to="/admin" icon={<LayoutDashboard className="size-4" />}>{tr("Admin dashboard")}</MenuLink>}
                   <AppVersionButton role="menuitem" onClick={() => setMenuOpen(false)} icon={<RefreshCw className="size-4 shrink-0 text-muted" />} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-ink hover:bg-canvas" />
+                  {readLock(user.uid) && (
+                    <button role="menuitem" onClick={() => { setMenuOpen(false); lockNow(user.uid); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-ink hover:bg-canvas">
+                      <LockKeyhole className="size-4 shrink-0 text-muted" />{" "}{tr("Lock app")}
+                    </button>
+                  )}
                   <button role="menuitem" onClick={doLogout} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-700 hover:bg-red-50">
                     <LogOut className="size-4" />{" "}{tr("Sign out")}
                   </button>
