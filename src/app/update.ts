@@ -76,7 +76,7 @@ export const leave = { reload: () => window.location.reload(), open: (url: strin
  * Installing is paced to take this long, on purpose: the real work (checking the files, switching to them, restarting)
  * takes a second or two. Replaced in tests.
  */
-export const timing = { installMs: 75_000 };
+export const timing = { installMs: 120_000 };
 
 /** Pages where an update must not get in the way: seats are held, or money is about to change hands. */
 const BUSY = [/^\/checkout\//, /^\/payment\//, /^\/flights\/(book|pay)\//, /^\/buses\/[^/]+\/seats/, /^\/driver\/tracking/];

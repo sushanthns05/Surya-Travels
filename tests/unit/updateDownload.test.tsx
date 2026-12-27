@@ -37,7 +37,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(String(url).includes("files.json") ? FILES : INFO))));
   startUpdates(Promise.resolve(true))();
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); timing.installMs = 75_000; });
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); timing.installMs = 120_000; });
 
 describe("a website update", () => {
   it("waits for the customer to download it, then to install it", async () => {
