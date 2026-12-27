@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
-import { Download, RefreshCw, Sparkles, Sunrise } from "lucide-react";
+import { CheckCircle2, Circle, Download, Loader2, RefreshCw, Sparkles, Sunrise } from "lucide-react";
 import { Alert, Button, Modal } from "@/components/common/ui";
-import { APP_VERSION, checkForUpdate, downloadUpdate, installUpdate, isBusyPage, later, showUpdateDialog, useUpdate, type UpdateState } from "@/app/update";
+import { APP_VERSION, checkForUpdate, downloadUpdate, installUpdate, isBusyPage, isMajorUpdate, later, showUpdateDialog, useUpdate, type UpdateState } from "@/app/update";
 import { isNativeApp } from "@/native/platform";
 import { getLang, mark, say, tr, useLang } from "@/i18n";
 
@@ -28,20 +28,51 @@ export function downloadLine(u: Pick<UpdateState, "bytes" | "bytesTotal" | "spee
   if (u.speed > 0 && u.bytes < u.bytesTotal) parts.push(rate(u.speed), left((u.bytesTotal - u.bytes) / u.speed));
   return parts.join(" · ");
 }
+/**
+ * A circle that fills clockwise in the sunrise colours, with the percentage in the middle. `dark` is for the navy
+ * install screen. The ring is the progressbar for screen readers; what is inside it is only for the eye.
+ */
+export function ProgressRing({ value, size, stroke, label, valuetext, dark, children }: {
+  value: number; size: number; stroke: number; label: string; valuetext?: string; dark?: boolean; children?: ReactNode;
+}) {
+  const id = "ring-" + useId().replace(/[^\w-]/g, "");
+  const now = Math.max(0, Math.min(100, Math.floor(value)));
+  const r = (size - stroke) / 2;
+  return (
+    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={now} aria-valuetext={valuetext}
+      className="relative grid shrink-0 place-items-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="absolute inset-0 -rotate-90" aria-hidden>
+        <defs>
+          <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fbbf24" />
+            <stop offset="55%" stopColor="#f59e0b" />
+            <stop offset="100%" stopColor="#f97316" />
+          </linearGradient>
+        </defs>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className={dark ? "stroke-white/15" : "stroke-navy-900/10"} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} stroke={`url(#${id})`} strokeLinecap="round"
+          pathLength={100} strokeDasharray="100" strokeDashoffset={100 - now} opacity={now > 0 ? 1 : 0}
+          className="transition-[stroke-dashoffset] duration-300 ease-out motion-reduce:transition-none" />
+      </svg>
+      <div className="relative text-center leading-none" aria-hidden>{children ?? <span className="text-xs font-bold tabular-nums">{now}%</span>}</div>
+    </div>
+  );
+}
 function Progress({ u }: { u: UpdateState }) {
   if (u.phase !== "downloading") return null;
-  const now = Math.floor(u.progress * 100);
+  const line = u.bytesTotal ? downloadLine(u) : undefined;
   return (
-    <div className="space-y-1">
-      <div role="progressbar" aria-label={tr("Download progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={now} aria-valuetext={u.bytesTotal ? downloadLine(u) : undefined} className="h-1.5 w-full overflow-hidden rounded-full bg-navy-900/10">
-        <div className="h-full rounded-full bg-royal-600 transition-[width]" style={{ width: `${now}%` }} />
-      </div>
-      {u.bytesTotal > 0 && <p className="text-xs tabular-nums text-muted">{downloadLine(u)}</p>}
+    <div className="flex w-fit max-w-full items-center gap-3 rounded-xl bg-white/80 p-2 pr-4 ring-1 ring-sun-500/25">
+      <ProgressRing value={u.progress * 100} size={52} stroke={5} label={tr("Download progress")} valuetext={line} />
+      {line && <p className="text-xs tabular-nums text-navy-800">{line}</p>}
     </div>
   );
 }
 
 const STEPS = [mark("Checking the downloaded files"), mark("Installing the new version"), mark("Restarting Surya Travels")];
+function MajorBadge() {
+  return <span className="inline-block rounded-full bg-linear-to-r from-dusk-700 to-navy-900 px-2 py-0.5 align-middle text-[0.7rem] font-bold uppercase tracking-wide text-white">{tr("Major update")}</span>;
+}
 /** Covers the whole page while the update is installed; the page restarts by itself at the end. */
 function InstallScreen({ u }: { u: UpdateState }) {
   const box = useRef<HTMLDivElement>(null);
@@ -52,28 +83,35 @@ function InstallScreen({ u }: { u: UpdateState }) {
     return () => { document.body.style.overflow = overflow; };
   }, []);
   const now = Math.floor(u.progress * 100);
+  const step = Math.min(u.step, STEPS.length - 1);
   return (
-    <div className="fixed inset-0 z-[200] grid place-items-center bg-navy-950/90 p-4 backdrop-blur-sm">
-      <div ref={box} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="installing-title" aria-describedby="installing-step" aria-busy="true" className="card w-full max-w-md space-y-5 rounded-2xl p-6 text-center outline-none">
-        <span className="mx-auto grid size-14 place-items-center rounded-full bg-sun-50 text-sun-600" aria-hidden><Sunrise className="size-7" /></span>
+    <div className="install-sky fixed inset-0 z-[200] grid place-items-center overflow-y-auto p-4">
+      <div className="sunrise-stars pointer-events-none absolute inset-0 opacity-70" aria-hidden />
+      <div ref={box} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="installing-title" aria-describedby="installing-step" aria-busy="true"
+        className="relative w-full max-w-md space-y-5 rounded-3xl border border-white/15 bg-white/95 p-6 text-center shadow-[0_24px_60px_-20px_rgba(12,26,46,0.8)] outline-none sm:p-8">
+        <div className="mx-auto w-fit rounded-full p-1 install-glow">
+          <ProgressRing value={now} size={168} stroke={12} label={tr("Installation progress")}>
+            <Sunrise className="mx-auto mb-1 size-7 text-sun-600" />
+            <span className="block text-3xl font-bold tabular-nums text-navy-900">{now}%</span>
+            <span className="mt-1 block text-xs font-medium text-muted">{tr("Step {0} of {1}", step + 1, STEPS.length)}</span>
+          </ProgressRing>
+        </div>
         <div>
+          {isMajorUpdate(APP_VERSION, u.version!) && <div className="mb-1.5"><MajorBadge /></div>}
           <h2 id="installing-title" className="text-xl font-bold">{title(u)}</h2>
-          <p id="installing-step" className="mt-1 text-sm text-muted" role="status">{say(STEPS[u.step] ?? STEPS[0]!)}</p>
+          <p id="installing-step" className="mt-1 text-sm text-muted" role="status">{say(STEPS[step]!)}</p>
         </div>
-        <div className="space-y-1.5">
-          <div role="progressbar" aria-label={tr("Installation progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={now} className="h-2.5 w-full overflow-hidden rounded-full bg-navy-900/10">
-            <div className="h-full rounded-full bg-linear-to-r from-sun-400 via-sun-500 to-dawn-500 transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${now}%` }} />
-          </div>
-          <p className="text-sm font-semibold tabular-nums text-navy-900">{now}%</p>
-        </div>
-        <ol className="space-y-1.5 text-left text-sm">
+        <ol className="mx-auto w-fit space-y-2 text-left text-sm">
           {STEPS.map((s, i) => (
-            <li key={s} className={i < u.step ? "text-green-700" : i === u.step ? "font-semibold text-navy-900" : "text-muted"}>
-              <span aria-hidden>{i < u.step ? "✓" : i === u.step ? "●" : "○"}</span> {say(s)}
+            <li key={s} className={`flex items-center gap-2 ${i < step ? "text-green-700" : i === step ? "font-semibold text-navy-900" : "text-muted"}`}>
+              {i < step ? <CheckCircle2 className="size-4 shrink-0" aria-hidden />
+                : i === step ? <Loader2 className="size-4 shrink-0 animate-spin text-sun-600 motion-reduce:animate-none" aria-hidden />
+                : <Circle className="size-4 shrink-0" aria-hidden />}
+              {say(s)}
             </li>
           ))}
         </ol>
-        <p className="text-xs text-muted">{tr("Please keep this page open. Surya Travels restarts by itself when the update is installed.")}</p>
+        <p className="rounded-xl bg-sun-50 px-3 py-2 text-xs text-navy-800">{tr("Please keep this page open. Surya Travels restarts by itself when the update is installed.")}</p>
       </div>
     </div>
   );
@@ -108,10 +146,13 @@ export function UpdateBanner() {
     <>
       {u.phase === "installing" && <InstallScreen u={u} />}
       {show && (
-        <section aria-label={tr("App update")} className="no-print border-b border-royal-600/20 bg-royal-50 text-sm text-navy-900">
-          <div className="container-page flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5">
-            <Sparkles className="size-4 shrink-0 text-royal-600 max-sm:hidden" aria-hidden />
+        <section aria-label={tr("App update")} className="update-strip no-print relative border-b border-sun-500/25 text-sm text-navy-900">
+          <div className="container-page flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-linear-to-br from-sun-400 to-dawn-500 text-navy-950 shadow-[0_4px_12px_-4px_rgba(249,115,22,0.6)] max-sm:hidden" aria-hidden>
+              <Sparkles className="size-4" />
+            </span>
             <div className="min-w-0 flex-1 basis-64 space-y-1">
+              {u.version && isMajorUpdate(APP_VERSION, u.version) && <div><MajorBadge /></div>}
               <p className="font-semibold" role="status">{title(u)}</p>
               {u.required && <p className="font-medium text-red-700">{tr("This update is needed. New bookings are paused until you install it.")}</p>}
               <Notes u={u} />

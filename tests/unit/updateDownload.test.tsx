@@ -20,7 +20,7 @@ vi.mock("@/app/installed", () => ({
 }));
 
 import * as installed from "@/app/installed";
-import { checkForUpdate, downloadUpdate, getUpdate, installUpdate, leave, resetUpdates, startUpdates, timing } from "@/app/update";
+import { checkForUpdate, downloadUpdate, getUpdate, installTime, installUpdate, isMajorUpdate, leave, resetUpdates, startUpdates, timing } from "@/app/update";
 import { downloadLine, UpdateBanner } from "@/components/update/UpdateNotice";
 
 const NOTES = { en: ["Something new"], hi: ["कुछ नया"], kn: ["ಹೊಸದು"] };
@@ -33,11 +33,12 @@ beforeEach(() => {
   saved.has = false;
   saved.hold = null;
   timing.installMs = 0;
+  timing.majorInstallMs = 0;
   resetUpdates();
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(String(url).includes("files.json") ? FILES : INFO))));
   startUpdates(Promise.resolve(true))();
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); timing.installMs = 120_000; });
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); timing.installMs = 120_000; timing.majorInstallMs = 180_000; });
 
 describe("a website update", () => {
   it("waits for the customer to download it, then to install it", async () => {
@@ -69,6 +70,9 @@ describe("a website update", () => {
     let running!: Promise<void>;
     act(() => { running = downloadUpdate(); });
     expect(await screen.findByText(/^2\.0 MB of 5\.0 MB/)).toBeInTheDocument();
+    const ring = screen.getByRole("progressbar", { name: "Download progress" });
+    expect(ring).toHaveAttribute("aria-valuenow", "40");
+    expect(ring.querySelector("svg circle[stroke-dashoffset='60']")).not.toBeNull();
     release();
     await act(() => running);
     expect(getUpdate()).toMatchObject({ phase: "ready", bytes: 5 * MB, bytesTotal: 5 * MB });
@@ -82,6 +86,7 @@ describe("a website update", () => {
 
   it("covers the page while installing, then restarts it", async () => {
     timing.installMs = 400;
+    timing.majorInstallMs = 400;
     const reload = vi.spyOn(leave, "reload").mockImplementation(() => undefined);
     saved.has = true;
     render(<MemoryRouter><UpdateBanner /></MemoryRouter>);
@@ -109,5 +114,15 @@ describe("a website update", () => {
     await checkForUpdate();
     expect(getUpdate().phase).toBe("waiting");
     expect(installed.saveVersion).not.toHaveBeenCalled();
+  });
+
+  it("gives a major update 3 minutes to install and others 2", () => {
+    timing.installMs = 120_000;
+    timing.majorInstallMs = 180_000;
+    expect(isMajorUpdate("1.1.6", "2.0.0")).toBe(true);
+    expect(isMajorUpdate("1.1.6", "1.2.0")).toBe(false);
+    expect(isMajorUpdate("1.1.6", "1.1.7")).toBe(false);
+    expect(installTime("1.1.6", "2.0.0")).toBe(180_000);
+    expect(installTime("1.1.6", "1.2.0")).toBe(120_000);
   });
 });

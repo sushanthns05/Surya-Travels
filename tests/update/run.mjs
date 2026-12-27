@@ -86,6 +86,8 @@ async function openTab(url) {
     go: (u) => send("Page.navigate", { url: base + u }),
     reload: () => send("Page.reload"),
     close: () => browser.send("Target.closeTarget", { targetId }),
+    /** In front, as the customer sees it: Chrome slows the timers of a tab left in the background. */
+    front: () => browser.send("Target.activateTarget", { targetId }),
     run: async (expression) => {
       const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
@@ -190,16 +192,17 @@ try {
   await sleep(1500);
   same("no banner while choosing seats", await other.banner(), null);
 
-  // The customer installs it from the menu.
+  // The customer installs it from the menu, in the tab in front.
+  await tab.front();
   await tab.press(`Update available: ${B}`);
   await tab.until("the App version window", `document.querySelector('[role=dialog]')?.innerText.includes('You have version ${A}')`);
   await tab.press("Install update");
   const installing = Date.now();
   await tab.until("the installing screen", `document.querySelector('[role=alertdialog]')?.innerText.includes('Installing version ${B}')`);
   check("installing covers the page", true);
-  await tab.until("B to load", `/~91_0_0\\.js$/.test(document.querySelector('script[type=module][src]')?.src)`, 200_000);
+  await tab.until("B to load", `/~91_0_0\\.js$/.test(document.querySelector('script[type=module][src]')?.src)`, 260_000);
   const took = (Date.now() - installing) / 1000;
-  check("installing takes about 2 minutes, then the page restarts by itself", took >= 115 && took <= 170, `${took} s`);
+  check("a major update (1 → 91) installs in about 3 minutes, then the page restarts by itself", took >= 175 && took <= 230, `${took} s`);
   same("Install update: B loads", await tab.version(), B);
   same("the installed version is B", await tab.run(installed), B);
 
@@ -240,7 +243,7 @@ try {
   check("a new booking is stopped, also when a normal version follows", true);
   await tab.press("Download update");
   await tab.press("Install update");
-  await tab.until("E to load", `/~94_0_0\\.js$/.test(document.querySelector('script[type=module][src]')?.src)`, 200_000);
+  await tab.until("E to load", `/~94_0_0\\.js$/.test(document.querySelector('script[type=module][src]')?.src)`, 260_000);
   await tab.version();
   await sleep(500);
   same("after installing, booking is open again", await tab.run(`document.body.innerText.includes('Update needed to book')`), false);

@@ -76,7 +76,11 @@ export const leave = { reload: () => window.location.reload(), open: (url: strin
  * Installing is paced to take this long, on purpose: the real work (checking the files, switching to them, restarting)
  * takes a second or two. Replaced in tests.
  */
-export const timing = { installMs: 120_000 };
+export const timing = { installMs: 120_000, majorInstallMs: 180_000 };
+/** A major update is one whose first number goes up, such as 1.4.2 → 2.0.0. */
+export const isMajorUpdate = (from: string, to: string) => Number(to.split(".")[0]) > Number(from.split(".")[0]);
+/** How long the installing screen runs: about 2 minutes, or 3 for a major update. */
+export const installTime = (from: string, to: string) => (isMajorUpdate(from, to) ? timing.majorInstallMs : timing.installMs);
 
 /** Pages where an update must not get in the way: seats are held, or money is about to change hands. */
 const BUSY = [/^\/checkout\//, /^\/payment\//, /^\/flights\/(book|pay)\//, /^\/buses\/[^/]+\/seats/, /^\/driver\/tracking/];
@@ -209,7 +213,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * The customer's choice, and the only way to a new version. On the website it shows the installing screen: it checks
- * every downloaded file, installs the version and restarts the page, paced to timing.installMs.
+ * every downloaded file, installs the version and restarts the page, paced to installTime (3 minutes for a major update).
  */
 export async function installUpdate(): Promise<void> {
   if (isNativeApp()) {
@@ -222,8 +226,9 @@ export async function installUpdate(): Promise<void> {
   if (keeps && (!files || !(await isSaved(files)))) return downloadUpdate();
   const v = files;
   const started = performance.now();
+  const ms = installTime(APP_VERSION, state.version ?? APP_VERSION);
   let cap = 0;
-  const share = () => Math.min((performance.now() - started) / Math.max(timing.installMs, 1), 1);
+  const share = () => Math.min((performance.now() - started) / Math.max(ms, 1), 1);
   put({ phase: "installing", step: 0, progress: 0, dialog: false });
   const tick = window.setInterval(() => put({ progress: Math.min(share(), cap) }), 200);
   /** Waits until this share of the time has passed; the bar does not run ahead of the work. */

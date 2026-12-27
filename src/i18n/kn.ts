@@ -1308,5 +1308,7 @@ const words: Record<string, string> = {
   "Restarting Surya Travels": "ಸೂರ್ಯ ಟ್ರಾವೆಲ್ಸ್ ಮತ್ತೆ ಆರಂಭವಾಗುತ್ತಿದೆ",
   "Installation progress": "ಇನ್‌ಸ್ಟಾಲ್ ಪ್ರಗತಿ",
   "Please keep this page open. Surya Travels restarts by itself when the update is installed.": "ದಯವಿಟ್ಟು ಈ ಪುಟವನ್ನು ತೆರೆದಿಡಿ. ಅಪ್‌ಡೇಟ್ ಇನ್‌ಸ್ಟಾಲ್ ಆದ ತಕ್ಷಣ ಸೂರ್ಯ ಟ್ರಾವೆಲ್ಸ್ ತಾನಾಗಿಯೇ ಮತ್ತೆ ಆರಂಭವಾಗುತ್ತದೆ.",
+  "Step {0} of {1}": "ಹಂತ {0} / {1}",
+  "Major update": "ಪ್ರಮುಖ ಅಪ್‌ಡೇಟ್",
 };
 export default words;
