@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { Capacitor } from "@capacitor/core";
 import { isNativeApp, PUBLIC_WEB_ORIGIN } from "@/native/platform";
-import { canInstall, install, isSaved, readInstalled, saveVersion, type VersionFiles } from "./installed";
+import { canInstall, install, isSaved, readInstalled, saveVersion, verifySaved, type VersionFiles } from "./installed";
 import type { Lang } from "@shared";
 
 export interface VersionInfo {
@@ -19,12 +19,20 @@ export interface VersionInfo {
   apk: { version: string; url: string } | null;
 }
 export interface UpdateState {
-  /** current: nothing newer. waiting: found, not downloaded yet. ready: downloaded, can be installed. */
-  phase: "current" | "waiting" | "downloading" | "ready" | "failed";
+  /** current: nothing newer. waiting: found, not downloaded yet. ready: downloaded, can be installed. installing: the customer chose to install. */
+  phase: "current" | "waiting" | "downloading" | "ready" | "installing" | "failed";
   info: VersionInfo | null;
   /** The version on offer. */
   version: string | null;
+  /** Downloading: the share done, 0 to 1. Installing: the same, for the install. */
   progress: number;
+  /** Downloading: bytes that have come over the internet, of those needed. Files the device already has don't count. */
+  bytes: number;
+  bytesTotal: number;
+  /** Downloading: bytes a second, averaged; 0 until known. */
+  speed: number;
+  /** Installing: 0 checking the downloaded files, 1 installing, 2 restarting. */
+  step: number;
   /** Bookings stop until this update is installed. */
   required: boolean;
   /** "Later" was pressed, not long ago. */
@@ -52,7 +60,7 @@ const write = (k: string, v: string | null) => { try { if (v === null) localStor
 /** Remembered, so that a page opened right on the checkout knows it before the first check. */
 const wasRequired = () => { const v = read(REQUIRED_KEY); return !!v && compareVersions(v, APP_VERSION) > 0; };
 
-const first = (): UpdateState => ({ phase: "current", info: null, version: null, progress: 0, required: wasRequired(), hidden: false, checking: false, checkFailed: false, dialog: false });
+const first = (): UpdateState => ({ phase: "current", info: null, version: null, progress: 0, bytes: 0, bytesTotal: 0, speed: 0, step: 0, required: wasRequired(), hidden: false, checking: false, checkFailed: false, dialog: false });
 let state = first();
 const listeners = new Set<() => void>();
 function put(patch: Partial<UpdateState>) {
@@ -64,6 +72,11 @@ export const useUpdate = () => useSyncExternalStore((l) => { listeners.add(l); r
 
 /** What leaves this page; replaced in tests. */
 export const leave = { reload: () => window.location.reload(), open: (url: string) => void window.open(url, "_blank") };
+/**
+ * Installing is paced to take this long, on purpose: the real work (checking the files, switching to them, restarting)
+ * takes a second or two. Replaced in tests.
+ */
+export const timing = { installMs: 75_000 };
 
 /** Pages where an update must not get in the way: seats are held, or money is about to change hands. */
 const BUSY = [/^\/checkout\//, /^\/payment\//, /^\/flights\/(book|pay)\//, /^\/buses\/[^/]+\/seats/, /^\/driver\/tracking/];
@@ -93,14 +106,33 @@ const alone = <T>(work: () => Promise<T>): Promise<T> => (navigator.locks ? (nav
 let downloading: Promise<void> | null = null;
 export function downloadUpdate(): Promise<void> {
   downloading ??= (async () => {
-    put({ phase: "downloading", progress: 0 });
+    put({ phase: "downloading", progress: 0, bytes: 0, bytesTotal: 0, speed: 0 });
     try {
       await alone(async () => {
         const v = await getJson<VersionFiles>(FILE_LIST);
         // Published again a moment ago: the notes on screen would be the wrong ones.
         if (v.version !== state.version) put({ info: await getJson<VersionInfo>("/version.json"), version: v.version });
-        let shown = 0;
-        await saveVersion(v, (p) => { if (p - shown >= 0.01 || p === 1) put({ progress: (shown = p) }); });
+        // The speed is averaged over half-second steps, so the time left does not jump about.
+        // Shown at most every 150 ms, and always the latest count, also when the internet pauses after a burst.
+        let shownAt = 0, last = 0, lastAt = performance.now(), speed = 0, later: number | undefined, latest = { done: 0, total: 0 };
+        const show = () => {
+          later = undefined;
+          shownAt = performance.now();
+          put({ progress: latest.total ? latest.done / latest.total : 1, bytes: latest.done, bytesTotal: latest.total, speed });
+        };
+        await saveVersion(v, (done, total) => {
+          const now = performance.now();
+          if (now - lastAt >= 500) {
+            const s = ((done - last) * 1000) / (now - lastAt);
+            speed = speed ? speed * 0.7 + s * 0.3 : s;
+            [last, lastAt] = [done, now];
+          }
+          latest = { done, total };
+          if (now - shownAt >= 150 || done === total) show();
+          else later ??= window.setTimeout(show, 150 - (now - shownAt));
+        });
+        window.clearTimeout(later);
+        show();
         files = v;
       });
       put({ phase: "ready", progress: 1 });
@@ -173,21 +205,47 @@ async function repair(): Promise<void> {
   if (record.version === APP_VERSION && !(await isSaved(record))) await alone(() => saveVersion(record));
 }
 
-/** The customer's choice, and the only way to a new version. */
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The customer's choice, and the only way to a new version. On the website it shows the installing screen: it checks
+ * every downloaded file, installs the version and restarts the page, paced to timing.installMs.
+ */
 export async function installUpdate(): Promise<void> {
   if (isNativeApp()) {
     if (state.info?.apk) leave.open(state.info.apk.url);
     return;
   }
-  if (await keepsVersions) {
-    try {
-      // The browser may have cleared the files since they were downloaded.
-      if (!files || !(await isSaved(files))) return await downloadUpdate();
-      await install(files);
-    } catch {
-      return put({ phase: "failed" });
+  if (state.phase === "installing") return;
+  const keeps = await keepsVersions;
+  // The browser may have cleared the files since they were downloaded.
+  if (keeps && (!files || !(await isSaved(files)))) return downloadUpdate();
+  const v = files;
+  const started = performance.now();
+  let cap = 0;
+  const share = () => Math.min((performance.now() - started) / Math.max(timing.installMs, 1), 1);
+  put({ phase: "installing", step: 0, progress: 0, dialog: false });
+  const tick = window.setInterval(() => put({ progress: Math.min(share(), cap) }), 200);
+  /** Waits until this share of the time has passed; the bar does not run ahead of the work. */
+  const until = async (end: number) => { cap = end; while (share() < end) await sleep(100); put({ progress: end }); };
+  try {
+    cap = 0.6;
+    if (keeps && v && !(await verifySaved(v, (done, total) => put({ progress: Math.min(share(), (0.6 * done) / total) })))) {
+      window.clearInterval(tick);
+      return downloadUpdate();
     }
+    await until(0.6);
+    put({ step: 1 });
+    cap = 0.9;
+    if (keeps && v) await install(v);
+    await until(0.9);
+    put({ step: 2 });
+    await until(1);
+  } catch {
+    window.clearInterval(tick);
+    return put({ phase: "failed" });
   }
+  window.clearInterval(tick);
   leave.reload();
 }
 export function later() {

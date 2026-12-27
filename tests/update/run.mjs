@@ -194,7 +194,12 @@ try {
   await tab.press(`Update available: ${B}`);
   await tab.until("the App version window", `document.querySelector('[role=dialog]')?.innerText.includes('You have version ${A}')`);
   await tab.press("Install update");
-  await tab.until("B to load", `/~91_0_0\\.js$/.test(document.querySelector('script[type=module][src]')?.src)`);
+  const installing = Date.now();
+  await tab.until("the installing screen", `document.querySelector('[role=alertdialog]')?.innerText.includes('Installing version ${B}')`);
+  check("installing covers the page", true);
+  await tab.until("B to load", `/~91_0_0\\.js$/.test(document.querySelector('script[type=module][src]')?.src)`, 150_000);
+  const took = (Date.now() - installing) / 1000;
+  check("installing takes about 75 s, then the page restarts by itself", took >= 70 && took <= 120, `${took} s`);
   same("Install update: B loads", await tab.version(), B);
   same("the installed version is B", await tab.run(installed), B);
 
@@ -235,7 +240,7 @@ try {
   check("a new booking is stopped, also when a normal version follows", true);
   await tab.press("Download update");
   await tab.press("Install update");
-  await tab.until("E to load", `/~94_0_0\\.js$/.test(document.querySelector('script[type=module][src]')?.src)`);
+  await tab.until("E to load", `/~94_0_0\\.js$/.test(document.querySelector('script[type=module][src]')?.src)`, 150_000);
   await tab.version();
   await sleep(500);
   same("after installing, booking is open again", await tab.run(`document.body.innerText.includes('Update needed to book')`), false);

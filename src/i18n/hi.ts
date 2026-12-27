@@ -1297,5 +1297,16 @@ const words: Record<string, string> = {
   "Your bookings and payments are not affected.": "आपकी बुकिंग और भुगतान पर कोई असर नहीं पड़ेगा।",
   "First download it, then install it. The version you have keeps working until you install.": "पहले इसे डाउनलोड करें, फिर इंस्टॉल करें। इंस्टॉल करने तक आपका मौजूदा वर्शन चलता रहेगा।",
   "Downloaded. Install it to start using the new version.": "डाउनलोड हो गया। नया वर्शन इस्तेमाल करने के लिए इसे इंस्टॉल करें।",
+  "Installing version {0}": "वर्शन {0} इंस्टॉल हो रहा है",
+  "{0} MB of {1} MB": "{1} MB में से {0} MB",
+  "{0} MB/s": "{0} MB/सेकंड",
+  "{0} KB/s": "{0} KB/सेकंड",
+  "About {0} s left": "लगभग {0} सेकंड बाकी",
+  "About {0} min left": "लगभग {0} मिनट बाकी",
+  "Checking the downloaded files": "डाउनलोड की गई फ़ाइलें जाँची जा रही हैं",
+  "Installing the new version": "नया वर्शन इंस्टॉल हो रहा है",
+  "Restarting Surya Travels": "सूर्या ट्रैवल्स फिर से शुरू हो रहा है",
+  "Installation progress": "इंस्टॉल की प्रगति",
+  "Please keep this page open. Surya Travels restarts by itself when the update is installed.": "कृपया यह पेज खुला रखें। अपडेट इंस्टॉल होते ही सूर्या ट्रैवल्स अपने-आप फिर से शुरू हो जाएगा।",
 };
 export default words;

@@ -44,42 +44,84 @@ export async function isSaved(v: VersionFiles): Promise<boolean> {
 
 const sha256 = async (body: ArrayBuffer) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", body))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
+/** The whole body, telling onBytes how much has arrived as it comes in. */
+async function readAll(res: Response, onBytes: (n: number) => void): Promise<ArrayBuffer> {
+  if (!res.body) {
+    const body = await res.arrayBuffer();
+    onBytes(body.byteLength);
+    return body;
+  }
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (let r = await reader.read(); !r.done; r = await reader.read()) {
+    parts.push(r.value);
+    size += r.value.byteLength;
+    onBytes(r.value.byteLength);
+  }
+  const body = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { body.set(p, at); at += p.byteLength; }
+  return body.buffer;
+}
+
 /** The file from the website, or an error if it is not exactly the one this version needs. */
-async function download(path: string, sha: string, build: string, signal?: AbortSignal): Promise<Response> {
+async function download(path: string, sha: string, build: string, signal?: AbortSignal, onBytes: (n: number) => void = () => undefined): Promise<Response> {
   // Firebase answers /index.html with a redirect to "/", and a redirected answer can't be used to open a page.
   const res = await fetch(`${path === "/index.html" ? "/" : path}?get=${build}`, { cache: "no-store", credentials: "same-origin", signal });
   if (!res.ok) throw new Error(`${path}: ${res.status}`);
-  const body = await res.arrayBuffer();
+  const body = await readAll(res, onBytes);
   if ((await sha256(body)) !== sha) throw new Error(`${path}: not the expected file`);
   const headers = new Headers(res.headers);
   for (const h of ["content-encoding", "content-length", "vary"]) headers.delete(h);
   return new Response(body, { status: 200, headers });
 }
 
+/** True when the saved copy of this file is exactly the one this version needs. */
+const matches = async (r: Response | undefined, sha: string) => !!r && (await sha256(await r.clone().arrayBuffer())) === sha;
+
 /**
- * Saves a whole version next to the installed one. Files already saved, now or in a stopped download, are not
- * downloaded again. Nothing changes for the customer until install().
+ * Saves a whole version next to the installed one. Files already saved, now or in a stopped download, and files that
+ * are the same in the installed version are not downloaded again. onProgress counts only the bytes that come over the
+ * internet, as they arrive. Nothing changes for the customer until install().
  */
-export async function saveVersion(v: VersionFiles, onProgress: (done: number) => void = () => undefined, signal?: AbortSignal): Promise<void> {
+export async function saveVersion(v: VersionFiles, onProgress: (done: number, total: number) => void = () => undefined, signal?: AbortSignal): Promise<void> {
   const cache = await caches.open(cacheOf(v.version));
-  const total = v.files.reduce((n, f) => n + f[1], 0) || 1;
+  const needed: VersionFiles["files"] = [];
+  for (const f of v.files) {
+    const [path, , sha] = f;
+    if (await matches(await cache.match(path, ANY), sha)) continue;
+    const other = await caches.match(path, ANY);
+    if (await matches(other, sha)) await cache.put(path, other!);
+    else needed.push(f);
+  }
+  const total = needed.reduce((n, f) => n + f[1], 0);
   let done = 0;
-  const queue = [...v.files];
+  onProgress(0, total);
+  const queue = [...needed];
   const next = async () => {
     for (let f = queue.shift(); f; f = queue.shift()) {
-      const [path, size, sha] = f;
-      const mine = await cache.match(path, ANY);
-      if (!mine || (await sha256(await mine.arrayBuffer())) !== sha) {
-        const other = await caches.match(path, ANY);
-        const same = other && (await sha256(await other.clone().arrayBuffer())) === sha;
-        await cache.put(path, same ? other : await download(path, sha, v.build, signal));
-      }
-      done += size;
-      onProgress(done / total);
+      const [path, , sha] = f;
+      await cache.put(path, await download(path, sha, v.build, signal, (n) => onProgress((done += n), total)));
     }
   };
   // The first failure stops the rest; what is saved stays for the next try.
   await Promise.all(Array.from({ length: 4 }, () => next().catch((e) => { queue.length = 0; throw e; })));
+}
+
+/** Checks every saved file of this version against its SHA-256, telling onFile after each one. */
+export async function verifySaved(v: VersionFiles, onFile: (done: number, total: number) => void = () => undefined): Promise<boolean> {
+  try {
+    const cache = await caches.open(cacheOf(v.version));
+    let done = 0;
+    for (const [path, , sha] of v.files) {
+      if (!(await matches(await cache.match(path, ANY), sha))) return false;
+      onFile(++done, v.files.length);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** From now on this version is served. Pages already open stay as they are until they are loaded again. */
