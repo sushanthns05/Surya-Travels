@@ -36,7 +36,12 @@ function Action({ u, size = "sm" }: { u: UpdateState; size?: "sm" | "md" }) {
   return <Button size={size} loading={busy} onClick={run} icon={<Download className="size-4" />}>{isNativeApp() ? tr("Download update") : tr("Install update")}</Button>;
 }
 function Hint({ u }: { u: UpdateState }) {
-  const text = u.phase === "failed" ? tr("The version you have keeps working. Check your internet and try again.") : isNativeApp() ? tr("The download opens in your browser. Open the downloaded file, and Android installs it.") : null;
+  const text =
+    u.phase === "failed" ? tr("The version you have keeps working. Check your internet and try again.")
+    : isNativeApp() ? tr("The download opens in your browser. Open the downloaded file, and Android installs it.")
+    : u.phase === "waiting" ? tr("First download it, then install it. The version you have keeps working until you install.")
+    : u.phase === "ready" ? tr("Downloaded. Install it to start using the new version.")
+    : null;
   return text && <p className="text-xs text-muted">{text}</p>;
 }
 

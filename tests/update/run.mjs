@@ -141,6 +141,10 @@ try {
   site.broken = true;
   await tab.reload();
   same("B is published: the customer still has A", await tab.version(), A);
+  await tab.until("the offer to download B", BANNER("Download update"));
+  await sleep(1000);
+  same("nothing is downloaded until the customer asks", await tab.run(`caches.has('surya-v-${B}')`), false);
+  await tab.press("Download update");
   await tab.until("the failed download", BANNER("could not be downloaded"));
   check("a failed download is explained", true);
   same("nothing is installed", await tab.run(installed), A);
@@ -149,7 +153,8 @@ try {
   await tab.until("the About page", `/About/.test(document.querySelector('main h1')?.innerText ?? '')`);
   site.broken = false;
   site.downloads = 0;
-  await tab.press("Try again");
+  // A new page load forgets the failure: the customer is offered the download again, and it resumes.
+  await tab.press("Download update");
   await tab.until("B to be ready", BANNER("Install update"));
   const total = JSON.parse(readFileSync(path.join(tmp, B, "precache.json"), "utf8")).files.length;
   check("trying again goes on where it stopped", site.downloads < total, `${site.downloads} of ${total} files`);
@@ -225,6 +230,7 @@ try {
   await tab.go("/buses/none/seats");
   await tab.until("the stop before a new booking", `document.querySelector('main h1')?.innerText === 'Update needed to book'`);
   check("a new booking is stopped, also when a normal version follows", true);
+  await tab.press("Download update");
   await tab.press("Install update");
   await tab.until("E to load", `/~94_0_0\\.js$/.test(document.querySelector('script[type=module][src]')?.src)`);
   await tab.version();

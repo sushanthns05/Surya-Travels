@@ -1295,5 +1295,7 @@ const words: Record<string, string> = {
   "Update available: {0}": "ಅಪ್‌ಡೇಟ್ ಲಭ್ಯ: {0}",
   "Update needed to book": "ಬುಕ್ ಮಾಡಲು ಅಪ್‌ಡೇಟ್ ಅಗತ್ಯ",
   "Your bookings and payments are not affected.": "ನಿಮ್ಮ ಬುಕಿಂಗ್ ಮತ್ತು ಪಾವತಿಗಳ ಮೇಲೆ ಪರಿಣಾಮವಿಲ್ಲ.",
+  "First download it, then install it. The version you have keeps working until you install.": "ಮೊದಲು ಇದನ್ನು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ, ನಂತರ ಇನ್‌ಸ್ಟಾಲ್ ಮಾಡಿ. ಇನ್‌ಸ್ಟಾಲ್ ಮಾಡುವವರೆಗೆ ನಿಮ್ಮ ಈಗಿನ ಆವೃತ್ತಿ ಕೆಲಸ ಮಾಡುತ್ತಿರುತ್ತದೆ.",
+  "Downloaded. Install it to start using the new version.": "ಡೌನ್‌ಲೋಡ್ ಆಗಿದೆ. ಹೊಸ ಆವೃತ್ತಿಯನ್ನು ಬಳಸಲು ಇದನ್ನು ಇನ್‌ಸ್ಟಾಲ್ ಮಾಡಿ.",
 };
 export default words;

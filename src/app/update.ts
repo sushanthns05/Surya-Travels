@@ -1,6 +1,7 @@
 /**
- * "Update available". The website saves a new version in the background and changes to it only when the customer asks;
- * the Android app opens the download of the new APK. Compared with https://suryatravels.web.app/version.json.
+ * "Update available". Nothing changes by itself: on the website the customer taps Download update, then Install update;
+ * the Android app opens the download of the new APK, which Android installs. Compared with
+ * https://suryatravels.web.app/version.json.
  */
 import { useSyncExternalStore } from "react";
 import { Capacitor } from "@capacitor/core";
@@ -18,7 +19,7 @@ export interface VersionInfo {
   apk: { version: string; url: string } | null;
 }
 export interface UpdateState {
-  /** current: nothing newer. waiting: found, not downloaded (data saver). ready: can be installed. */
+  /** current: nothing newer. waiting: found, not downloaded yet. ready: downloaded, can be installed. */
   phase: "current" | "waiting" | "downloading" | "ready" | "failed";
   info: VersionInfo | null;
   /** The version on offer. */
@@ -138,12 +139,16 @@ export function checkForUpdate(asked = false): Promise<void> {
         if (!native && (await keepsVersions)) void repair().catch(() => undefined);
         return;
       }
-      if (state.version === version && (state.phase === "ready" || state.phase === "downloading")) return offer(info, version);
+      // Already on offer: keep where the customer is (waiting, downloading, failed or ready).
+      if (state.version === version && state.phase !== "current") return offer(info, version);
       offer(info, version);
       if (native || !(await keepsVersions)) return put({ phase: "ready" });
-      const saver = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
-      if (saver && !asked) put({ phase: "waiting" });
-      else void downloadUpdate();
+      // Downloaded on an earlier visit: it can be installed straight away. Otherwise the customer chooses when to download.
+      const saved = await getJson<VersionFiles>("/precache.json").then(async (v) => (v.version === version && (await isSaved(v)) ? v : null)).catch(() => null);
+      if (saved) {
+        files = saved;
+        put({ phase: "ready", progress: 1 });
+      } else put({ phase: "waiting", progress: 0 });
     } catch {
       put({ checkFailed: asked });
     } finally {
