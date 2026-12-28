@@ -37,13 +37,16 @@ async function reload(): Promise<void> {
   loadedAt = Date.now();
 }
 
-/** Makes sure admin-added stations are registered. Never throws: built-in stations keep working if Firestore is down. */
+/**
+ * Makes sure admin-added stations are registered. Never throws: built-in stations keep working if Firestore is down.
+ * Only the first request waits for them; later ones are answered while the list is read again.
+ */
 export async function ensureCustomStations(force = false): Promise<void> {
   if (!force && Date.now() - loadedAt < TTL_MS) return;
   loading ??= reload()
     .catch((e) => console.warn("[stations] could not load admin-added stations:", (e as Error).message))
     .finally(() => { loading = null; });
-  await loading;
+  if (force || !loadedAt) await loading;
 }
 
 export function listCustomStations(): Station[] {

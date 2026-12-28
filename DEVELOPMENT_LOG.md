@@ -202,6 +202,14 @@
 - The reset email cannot check old passwords. An old one set that way is noticed at the next sign-in with it and must be changed.
 - Passwords from before this rule count from the first sign-in after it, PINs from when they were set up.
 
+## 2026-12-28 — Signing in while the server is starting (3.1.1)
+
+- Reported: no fingerprint prompt and a PIN that keeps loading. Not reproduced: the live server answered in 1 to 3 seconds, also after 17 quiet minutes. Whenever it does restart (Render's free plan also stops a service after 15 minutes without visitors, for about a minute), 3.0.1 gave up on signing in after 30 seconds. Calls now wait up to 90 seconds.
+- Fingerprint: the challenge for the next sign-in is given out ahead and kept on the device (`next` in `surya-quick`, 30 days, one device, works once), so the sensor is asked for without the server.
+- `lib/startup.ts`: after a stop the server opens at once and loads trains and buses afterwards. A new version (`RENDER_GIT_COMMIT` differs from `meta/server`) still loads them first, because the old server keeps answering meanwhile. The once-only repair jobs run after that.
+- Admin-added stations are read again in the background; only the first request waits for them.
+- `/health` shows how long starting took, how long the server has been up, its memory, and how long the last sign-in requests took (nothing about who).
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

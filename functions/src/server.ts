@@ -5,6 +5,7 @@ import { migrateTatkalSplit, releaseDueTatkal } from "./trains/tatkal";
 import { adminAuth, ROLE_CLAIM, BLOCK_CLAIM } from "./lib/firebase";
 import { dispatch, type OpMap } from "./lib/dispatcher";
 import { canSignIn } from "./auth/quickSignIn";
+import { noteOpened, noteSignIn, recentSignIns, sinceStart, startup, wokeUp } from "./lib/startup";
 import { toHttpsError } from "./lib/errors";
 import type { CallContext } from "./lib/context";
 import { adminOps, customerOps, paymentOps, publicOps } from "./api";
@@ -159,7 +160,7 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   if (req.method === "GET" && (pathname === "/" || pathname === "/health")) {
-    sendJson(res, 200, { ok: true, service: "surya-travels-api", version: "2.0.0", quickSignIn });
+    sendJson(res, 200, { ok: true, service: "surya-travels-api", version: "2.0.0", quickSignIn, startup, upMs: sinceStart(), memoryMb: Math.round(process.memoryUsage().rss / 1_048_576), signIns: recentSignIns() });
     return;
   }
 
@@ -237,11 +238,14 @@ const server = http.createServer(async (req, res) => {
         ? String((payload as { op: unknown }).op)
         : "unknown";
 
+    const began = Date.now();
     try {
       const ctx = await buildContext(req);
       const data = await dispatch(ops, ctx, payload);
       sendJson(res, 200, { data });
+      noteSignIn(op, Date.now() - began, true);
     } catch (err) {
+      noteSignIn(op, Date.now() - began, false);
       const httpsErr = toHttpsError(err, op);
       const status = HTTP_STATUS_BY_CODE[httpsErr.code] ?? 500;
       sendJson(res, status, {
@@ -340,30 +344,46 @@ setInterval(() => {
     .finally(() => (flightsRunning = false));
 }, UPKEEP_MS).unref();
 
-migrateTatkalSplit()
-  .then((r) => (r.split || r.kept) && console.log(`Tatkal split: ${r.split} runs split, ${r.kept} kept as before`))
-  .catch((e) => console.error("Tatkal split migration failed", e instanceof Error ? e.message : String(e)));
+/** Once after starting, when trains and buses are loaded: customers waiting for the server come first. */
+function afterStart() {
+  migrateTatkalSplit()
+    .then((r) => (r.split || r.kept) && console.log(`Tatkal split: ${r.split} runs split, ${r.kept} kept as before`))
+    .catch((e) => console.error("Tatkal split migration failed", e instanceof Error ? e.message : String(e)));
 
-backfillChartTimes()
-  .then((n) => n && console.log(`Gave ${n} confirmed train bookings a chart time`))
-  .catch((e) => console.error("Chart-time backfill failed", e instanceof Error ? e.message : String(e)));
+  backfillChartTimes()
+    .then((n) => n && console.log(`Gave ${n} confirmed train bookings a chart time`))
+    .catch((e) => console.error("Chart-time backfill failed", e instanceof Error ? e.message : String(e)));
 
-// While berths are sold stretch by stretch, make sure the berth records match the bookings (e.g. after a rollback).
-getSettings()
-  .then((s) => (s.booking.segmentWise ? syncBerthRecords({ apply: true }) : null))
-  .then((r) => r?.outOfDate && console.log("Berth records brought up to date", r.outOfDate))
-  .catch((e) => console.error("Berth record check failed", e instanceof Error ? e.message : String(e)));
-assignMissingPnrs()
-  .then((n) => n && console.log(`Gave ${n} train bookings a PNR`))
-  .catch((e) => console.error("PNR backfill failed", e instanceof Error ? e.message : String(e)));
+  // While berths are sold stretch by stretch, make sure the berth records match the bookings (e.g. after a rollback).
+  getSettings()
+    .then((s) => (s.booking.segmentWise ? syncBerthRecords({ apply: true }) : null))
+    .then((r) => r?.outOfDate && console.log("Berth records brought up to date", r.outOfDate))
+    .catch((e) => console.error("Berth record check failed", e instanceof Error ? e.message : String(e)));
+  assignMissingPnrs()
+    .then((n) => n && console.log(`Gave ${n} train bookings a PNR`))
+    .catch((e) => console.error("PNR backfill failed", e instanceof Error ? e.message : String(e)));
+}
 
-// Trains and buses are loaded before the port opens: on a new version the host keeps the old server answering until
-// then, so nobody waits for the first load. If the database is slow the server opens anyway after 30 seconds.
-const startedAt = Date.now();
-void warmCatalog(30_000).then((ready) => {
-  console.log(`Catalogue ${ready ? "loaded" : "not loaded yet"} after ${Date.now() - startedAt} ms`);
-  server.listen(PORT, "0.0.0.0", () => {
-    console.log(`Surya Travels API + Socket.IO listening on port ${PORT}`);
-  });
-});
-
+/** Lets the request that woke the server go first; a search asks for the catalogue itself. */
+const WARM_DELAY_MS = 3_000;
+const open = () => new Promise<void>((done) => server.listen(PORT, "0.0.0.0", () => {
+  startup.openMs = sinceStart();
+  console.log(`Surya Travels API + Socket.IO listening on port ${PORT} after ${startup.openMs} ms`);
+  done();
+}));
+async function start() {
+  startup.woke = await wokeUp();
+  if (startup.woke) {
+    await open();
+    await new Promise((r) => setTimeout(r, WARM_DELAY_MS));
+  }
+  // For a new version the host keeps the old server answering until the port opens, so nobody waits for the first load.
+  // If the database is slow it opens anyway after 30 seconds.
+  const ready = await warmCatalog(30_000);
+  startup.catalogueMs = sinceStart();
+  console.log(`Catalogue ${ready ? "loaded" : "not loaded yet"} after ${startup.catalogueMs} ms`);
+  if (!startup.woke) await open();
+  await noteOpened();
+  afterStart();
+}
+void start();

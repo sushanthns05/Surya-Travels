@@ -193,7 +193,7 @@ describe("signing in with the fingerprint", () => {
     expect(screen.queryByText("Touch the fingerprint sensor now…")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Signing in…");
     act(() => { vi.advanceTimersByTime(5_100); });
-    expect(screen.getByRole("status")).toHaveTextContent("Waking up the server, please wait");
+    expect(screen.getByRole("status")).toHaveTextContent("The server is starting, which can take a minute.");
   });
 
   it("gets ready afresh after somebody signed in, because that used up the last one", async () => {
@@ -204,6 +204,40 @@ describe("signing in with the fingerprint", () => {
     await signInWithPin("2580");
     await signInWithFingerprint();
     expect(api.publicApi.mock.calls.map((c) => c[0])).toEqual(["quickSignInStart", "quickSignIn", "quickSignInStart", "quickSignIn"]);
+  });
+
+  it("asks for the finger although the server is asleep, with what it gave out last time", async () => {
+    const buf = new Uint8Array([1]).buffer;
+    const ask = setup(async () => ({ rawId: buf, response: { clientDataJSON: buf, authenticatorData: buf, signature: buf } }));
+    const kept = (c: string, until = Date.now() + 86_400_000) => ({ passkeyId: b64(24), challenge: c, challengeUntil: until });
+    const first = "B".repeat(43);
+    const second = "C".repeat(43);
+    localStorage.setItem("surya-quick", JSON.stringify({ ...device, fingerprint: true, next: kept(first) }));
+    resetQuickState();
+    let wake!: (v: unknown) => void;
+    let start!: (v: unknown) => void;
+    api.publicApi.mockImplementation((op: string) => new Promise((r) => { if (op === "quickSignIn") wake = r; else start = r; }));
+    const onSignedIn = show();
+    const button = await screen.findByRole("button", { name: "Sign in with fingerprint" });
+    await act(async () => { fireEvent.click(button); });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(readDevice()?.next).toBeNull(); // works once
+    await act(async () => { wake({ ok: true, token: "tok", next: kept(second) }); });
+    expect(readDevice()?.next?.challenge).toBe(second);
+    // The answer to the first question comes last: the one it holds is used up already.
+    await act(async () => { start({ ready: true, pinLength: 4, ...kept(first) }); });
+    expect(readDevice()?.next?.challenge).toBe(second);
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalled(), { timeout: 2000 });
+  });
+
+  it("does not use one that has run out", async () => {
+    const ask = setup(async () => { throw new DOMException("cancelled", "NotAllowedError"); });
+    localStorage.setItem("surya-quick", JSON.stringify({ ...device, fingerprint: true, next: { passkeyId: b64(24), challenge: "B".repeat(43), challengeUntil: Date.now() - 1 } }));
+    resetQuickState();
+    api.publicApi.mockResolvedValue(start);
+    await expect(signInWithFingerprint()).rejects.toThrow("cancelled");
+    expect(api.publicApi).toHaveBeenCalledWith("quickSignInStart", expect.anything());
+    expect(ask).toHaveBeenCalledOnce();
   });
 
   it("can be tried again after it was cancelled", async () => {

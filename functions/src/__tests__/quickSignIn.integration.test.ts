@@ -90,17 +90,19 @@ describe("fingerprint sign-in", () => {
       clientDataJSON: created.toString("base64url"), authenticatorData: authData.toString("base64url"),
     });
 
-    const answer = async () => {
-    const begin = await pub("quickSignInStart", device);
-    expect(begin).toMatchObject({ ready: true, passkeyId: credentialId });
-    const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: begin.challenge, origin }));
-    const assertion = {
-      credentialId,
-      clientDataJSON: client.toString("base64url"),
-      authenticatorData: authData.toString("base64url"),
-      signature: sign("sha256", Buffer.concat([authData, sha(client)]), key.privateKey).toString("base64url"),
+    const signed = (challenge: string) => {
+      const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin }));
+      return {
+        credentialId,
+        clientDataJSON: client.toString("base64url"),
+        authenticatorData: authData.toString("base64url"),
+        signature: sign("sha256", Buffer.concat([authData, sha(client)]), key.privateKey).toString("base64url"),
+      };
     };
-    return assertion;
+    const answer = async () => {
+      const begin = await pub("quickSignInStart", device);
+      expect(begin).toMatchObject({ ready: true, passkeyId: credentialId });
+      return signed(begin.challenge);
     };
     // With a PIN of over 50 days the finger is recognised, but it does not sign in.
     const saved = db().collection("quickSignIns").doc(device.deviceId);
@@ -114,6 +116,20 @@ describe("fingerprint sign-in", () => {
     expect(got.ok).toBe(true);
     // The same signature cannot be used twice.
     await expect(pub("quickSignIn", { ...device, assertion })).rejects.toThrow(/not recognised/);
+
+    // Signing in gives out the challenge for the next time, good for days, which asking again does not replace.
+    const byPin = await pub("quickSignIn", { ...device, pin: "4826" });
+    expect(byPin.next).toMatchObject({ passkeyId: credentialId, challengeUntil: expect.any(Number) });
+    expect(byPin.next.challengeUntil - Date.now()).toBeGreaterThan(29 * 86_400_000);
+    expect((await pub("quickSignInStart", device)).challenge).toBe(byPin.next.challenge);
+    const kept = await pub("quickSignIn", { ...device, assertion: signed(byPin.next.challenge) });
+    expect(kept.ok).toBe(true);
+    expect(kept.next.challenge).not.toBe(byPin.next.challenge);
+    await expect(pub("quickSignIn", { ...device, assertion: signed(byPin.next.challenge) })).rejects.toThrow(/not recognised/);
+    // Not after its days are over either.
+    const again = (await pub("quickSignIn", { ...device, pin: "4826" })).next;
+    await saved.update({ challenge: { value: again.challenge, purpose: "get", expiresAt: Date.now() - 1 } });
+    await expect(pub("quickSignIn", { ...device, assertion: signed(again.challenge) })).rejects.toThrow(/not recognised/);
   });
 
   it("use another account removes the device", async () => {

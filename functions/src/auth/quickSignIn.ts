@@ -18,6 +18,12 @@ import { expired, noteNewPin, scrypt } from "./secrets";
 export const MAX_PIN_TRIES = 5;
 const MAX_DEVICES = 5;
 const CHALLENGE_MS = 3 * 60_000;
+/**
+ * The challenge for the next fingerprint sign-in is given out ahead and kept on the device, so the sensor can be asked
+ * for at once, also while the server is still starting. It is random, for one device, and works once.
+ */
+const NEXT_CHALLENGE_MS = 30 * 86_400_000;
+const RENEW_CHALLENGE_MS = 86_400_000;
 /** Setting up a new device needs a sign-in with the password (or Google) in the last 15 minutes. */
 const FRESH_SIGN_IN_S = 15 * 60;
 const COLLECTION = "quickSignIns";
@@ -257,32 +263,47 @@ export async function removePasskey(ctx: CallContext, input: { deviceId: string;
   return { ok: true as const };
 }
 
+const nextChallenge = (now: number) => ({ value: b64url(randomBytes(32)), purpose: "get" as const, expiresAt: now + NEXT_CHALLENGE_MS });
+/** For the next fingerprint sign-in, or null without a fingerprint. */
+export type Next = { passkeyId: string; challenge: string; challengeUntil: number } | null;
+
 /** Before signing in: is the device still set up, and a challenge for the fingerprint. */
 export async function startSignIn(ctx: CallContext, input: { deviceId: string; deviceKey: string }) {
   const d = await deviceFor(input.deviceId, input.deviceKey);
   if (!d) return { ready: false as const };
-  let challenge: string | null = null;
-  if (d.passkey) {
-    challenge = b64url(randomBytes(32));
-    await change(input.deviceId, { challenge: { value: challenge, purpose: "get", expiresAt: ctx.now + CHALLENGE_MS } });
+  let next = d.passkey ? d.challenge : null;
+  // The one the device may be using right now stays good.
+  if (d.passkey && (next?.purpose !== "get" || next.expiresAt < ctx.now + RENEW_CHALLENGE_MS)) {
+    next = nextChallenge(ctx.now);
+    await change(input.deviceId, { challenge: next });
   }
-  return { ready: true as const, pinLength: d.pinLength, passkeyId: d.passkey?.id ?? null, challenge };
+  return { ready: true as const, pinLength: d.pinLength, passkeyId: d.passkey?.id ?? null, challenge: next?.value ?? null, challengeUntil: next?.expiresAt ?? null };
 }
 
-async function tokenFor(uid: string, deviceId: string, now: number): Promise<string> {
-  const user = await adminAuth().getUser(uid).catch((e: { code?: string }) => {
+/** The account, or null when it is gone. Asked for while the PIN or fingerprint is being checked, to save a wait. */
+const account = (uid: string) =>
+  adminAuth().getUser(uid).catch((e: { code?: string }) => {
     if (e?.code === "auth/user-not-found") return null;
     // Trouble reaching the account service says nothing about the account: the PIN must stay.
     console.error("Quick sign-in: could not read the account:", e?.code ?? "unknown");
-    return fail("unavailable", "Sign-in is busy right now. Please try again in a moment.");
+    return "unknown" as const;
   });
+
+async function tokenFor(d: Device, deviceId: string, now: number, asked: ReturnType<typeof account>): Promise<{ token: string; next: Next }> {
+  const uid = d.uid;
+  const user = await asked;
+  if (user === "unknown") return fail("unavailable", "Sign-in is busy right now. Please try again in a moment.");
   if (!user) {
     await ref(deviceId).delete();
     fail("not-found", NOT_SET_UP);
   }
   if (user!.disabled) fail("permission-denied", "This account is disabled. Please contact support.");
-  await change(deviceId, { failures: 0, usedAt: now, challenge: null });
-  return adminAuth().createCustomToken(uid);
+  const next = d.passkey ? nextChallenge(now) : null;
+  const [token] = await Promise.all([adminAuth().createCustomToken(uid), change(deviceId, { failures: 0, usedAt: now, challenge: next })]);
+  return {
+    token,
+    next: next && { passkeyId: d.passkey!.id, challenge: next.value, challengeUntil: next.expiresAt },
+  };
 }
 
 const PIN_TOO_OLD = `Your PIN is ${SECRET_MAX_AGE_DAYS} days old and must be changed. Install the Surya Travels update, or sign in with your email and password.`;
@@ -295,11 +316,12 @@ const PIN_TOO_OLD = `Your PIN is ${SECRET_MAX_AGE_DAYS} days old and must be cha
 export async function signIn(
   ctx: CallContext,
   input: { deviceId: string; deviceKey: string; pin?: string; assertion?: Assertion; renew?: boolean; newPin?: string },
-): Promise<{ ok: true; token: string } | { ok: false; expired: true } | Exclude<PinResult, { ok: true }>> {
+): Promise<{ ok: true; token: string; next: Next } | { ok: false; expired: true } | Exclude<PinResult, { ok: true }>> {
   const tooOld = () => (input.renew ? { ok: false as const, expired: true as const } : fail("failed-precondition", PIN_TOO_OLD));
   if (input.assertion) {
     const d = await deviceFor(input.deviceId, input.deviceKey);
     if (!d) return { ok: false, off: true };
+    const asked = account(d.uid);
     const ch = d.challenge;
     const fresh = ch && ch.purpose === "get" && ch.expiresAt >= ctx.now;
     if (!d.passkey || !fresh || !assertionValid(d.passkey, ch!.value, input.assertion)) {
@@ -310,7 +332,7 @@ export async function signIn(
       await change(input.deviceId, { challenge: null });
       return tooOld();
     }
-    return { ok: true, token: await tokenFor(d.uid, input.deviceId, ctx.now) };
+    return { ok: true, ...(await tokenFor(d, input.deviceId, ctx.now, asked)) };
   }
   if (!input.pin) fail("invalid-argument", "Enter your PIN.");
   if (input.newPin) checkNewPin(input.newPin);
@@ -320,7 +342,7 @@ export async function signIn(
     if (!input.newPin) return tooOld();
     await replacePin(input.deviceId, got.device, input.pin!, input.newPin, ctx.now);
   }
-  return { ok: true, token: await tokenFor(got.device.uid, input.deviceId, ctx.now) };
+  return { ok: true, ...(await tokenFor(got.device, input.deviceId, ctx.now, account(got.device.uid))) };
 }
 
 /** Removes PIN and fingerprint sign-in from the device, for "Use another account". */

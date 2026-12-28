@@ -4,19 +4,19 @@
   "apk": null,
   "notes": {
     "en": [
-      "New: for your safety, PINs and passwords must be changed every 50 days.",
-      "A new PIN or password must be different from your last 3.",
-      "Account → Security shows by when to change them."
+      "The fingerprint sensor is asked for at once, also while the server is still starting.",
+      "Signing in waits for a server that is starting instead of giving up, and is quicker.",
+      "New in 3.1: PINs and passwords must be changed every 50 days."
     ],
     "hi": [
-      "नया: आपकी सुरक्षा के लिए PIN और पासवर्ड हर 50 दिन में बदलने होंगे।",
-      "नया PIN या पासवर्ड पिछले 3 से अलग होना चाहिए।",
-      "खाता → सुरक्षा में दिखता है कि इन्हें कब तक बदलना है।"
+      "फ़िंगरप्रिंट सेंसर तुरंत माँगा जाता है, सर्वर शुरू हो रहा हो तब भी।",
+      "साइन इन अब शुरू हो रहे सर्वर का इंतज़ार करता है, रुक नहीं जाता, और तेज़ है।",
+      "3.1 में नया: PIN और पासवर्ड हर 50 दिन में बदलने होंगे।"
     ],
     "kn": [
-      "ಹೊಸದು: ನಿಮ್ಮ ಸುರಕ್ಷತೆಗಾಗಿ PIN ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್ ಅನ್ನು ಪ್ರತಿ 50 ದಿನಗಳಿಗೊಮ್ಮೆ ಬದಲಾಯಿಸಬೇಕು.",
-      "ಹೊಸ PIN ಅಥವಾ ಪಾಸ್‌ವರ್ಡ್ ಹಿಂದಿನ 3ಕ್ಕಿಂತ ಬೇರೆಯಾಗಿರಬೇಕು.",
-      "ಅವುಗಳನ್ನು ಯಾವಾಗೊಳಗೆ ಬದಲಾಯಿಸಬೇಕೆಂದು ಖಾತೆ → ಭದ್ರತೆ ತೋರಿಸುತ್ತದೆ."
+      "ಸರ್ವರ್ ಪ್ರಾರಂಭವಾಗುತ್ತಿದ್ದರೂ ಬೆರಳಚ್ಚು ಸೆನ್ಸರ್ ತಕ್ಷಣ ಕೇಳುತ್ತದೆ.",
+      "ಸೈನ್ ಇನ್ ಈಗ ಪ್ರಾರಂಭವಾಗುತ್ತಿರುವ ಸರ್ವರ್‌ಗಾಗಿ ಕಾಯುತ್ತದೆ, ನಿಲ್ಲುವುದಿಲ್ಲ, ಮತ್ತು ವೇಗವಾಗಿದೆ.",
+      "3.1ರಲ್ಲಿ ಹೊಸದು: PIN ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್ ಅನ್ನು ಪ್ರತಿ 50 ದಿನಗಳಿಗೊಮ್ಮೆ ಬದಲಾಯಿಸಬೇಕು."
     ]
   }
 }

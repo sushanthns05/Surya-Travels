@@ -1409,5 +1409,6 @@ const words: Record<string, string> = {
   "You used this PIN recently. Choose one that is different from your last 3.": "यह PIN आपने हाल ही में इस्तेमाल किया है। पिछले 3 से अलग PIN चुनें।",
   "You used this password recently. Choose one that is different from your last 3.": "यह पासवर्ड आपने हाल ही में इस्तेमाल किया है। पिछले 3 से अलग पासवर्ड चुनें।",
   "Enter your current password again.": "अपना मौजूदा पासवर्ड फिर से डालें।",
+  "The server is starting, which can take a minute. You will be signed in as soon as it is ready. To go in now, use your email and password.": "सर्वर शुरू हो रहा है, इसमें एक मिनट लग सकता है। तैयार होते ही आप साइन इन हो जाएँगे। अभी अंदर जाने के लिए अपने ईमेल और पासवर्ड का उपयोग करें।",
 };
 export default words;

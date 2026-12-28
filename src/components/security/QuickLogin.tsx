@@ -165,7 +165,7 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
             <button type="submit" className="sr-only">{tr("Sign in")}</button>
             <div className="flex min-h-10 items-center justify-center">
               {error && <p role="alert" className="lock-step text-sm font-medium text-red-700">{error}</p>}
-              {waiting && !error && !opened && <p role="status" className="text-sm text-muted">{slow ? tr("Waking up the server, please wait") : tr("Signing in…")}</p>}
+              {waiting && !error && !opened && <p role="status" className="text-sm text-muted">{slow ? tr("The server is starting, which can take a minute. You will be signed in as soon as it is ready. To go in now, use your email and password.") : tr("Signing in…")}</p>}
             </div>
             {fingerprint && (
               <Button type="button" variant="outline" block disabled={busy || opened || fp === "scanning"} onClick={() => void scan()}

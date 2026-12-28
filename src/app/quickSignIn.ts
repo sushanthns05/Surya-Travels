@@ -25,7 +25,10 @@ export interface QuickDevice {
   deviceKey: string;
   pinLength: number;
   fingerprint: boolean;
+  /** What the server gave out for the next fingerprint sign-in, so the sensor can be asked for without waiting. Works once. */
+  next?: Next | null;
 }
+interface Next { passkeyId: string; challenge: string; challengeUntil: number }
 
 let cached: QuickDevice | null | undefined;
 const listeners = new Set<() => void>();
@@ -72,6 +75,7 @@ export function pinProblem(pin: string): string | null {
 export type PinCheck = { ok: true } | { ok: false; left: number } | { ok: false; off: true };
 /** The PIN (or fingerprint) was right, but the PIN is too old: signing in needs a new one. */
 export type Expired = { ok: false; expired: true };
+type Good = { ok: true; token: string; next?: Next | null };
 type Wrong = { ok: false; left?: number; off?: true; expired?: true };
 const asCheck = (r: Wrong): PinCheck => (r.off ? { ok: false, off: true } : { ok: false, left: r.left ?? 0 });
 
@@ -93,7 +97,7 @@ export async function setPin(user: User, pin: string, currentPin?: string): Prom
   if (r.deviceKey && d) void publicApi("quickSignInForget", keyOf(d)).catch(() => undefined);
   write({
     v: 1, uid: user.uid, name: firstName(user), email: user.email ?? "", deviceId: r.deviceId,
-    deviceKey: r.deviceKey ?? mine!.deviceKey, pinLength: r.pinLength, fingerprint: r.deviceKey ? false : !!mine?.fingerprint,
+    deviceKey: r.deviceKey ?? mine!.deviceKey, pinLength: r.pinLength, fingerprint: r.deviceKey ? false : !!mine?.fingerprint, next: r.deviceKey ? null : mine?.next,
   });
   return { ok: true };
 }
@@ -144,7 +148,8 @@ export async function addFingerprint(user: User, pin: string): Promise<PinCheck>
     clientDataJSON: toB64url(res.clientDataJSON),
     ...(typeof res.getAuthenticatorData === "function" ? { authenticatorData: toB64url(res.getAuthenticatorData()) } : {}),
   });
-  write({ ...readDevice()!, fingerprint: true });
+  write({ ...readDevice()!, fingerprint: true, next: null });
+  void prepareSignIn().catch(() => undefined); // so the next sign-in can ask for the finger at once
   return { ok: true };
 }
 
@@ -153,12 +158,14 @@ export async function removeFingerprint(): Promise<void> {
   if (!d) return;
   await customerApi("quickSignInPasskeyRemove", keyOf(d));
   prepared = null;
-  write({ ...d, fingerprint: false });
+  write({ ...d, fingerprint: false, next: null });
 }
 
 // ───────────── Signing in ─────────────
-async function finish(token: string) {
+async function finish(token: string, next?: Next | null) {
   prepared = null; // signing in uses up what the server had ready
+  const d = readDevice();
+  if (d) write({ ...d, next: next ?? null });
   const cred = await signInWithCustomToken(auth, token);
   startSession(cred.user.uid);
   void refreshPush();
@@ -167,7 +174,9 @@ async function finish(token: string) {
 interface Start { ready: boolean; passkeyId: string | null; challenge: string | null }
 /** The server's last answer, kept so the fingerprint can be asked for the moment the button is pressed. */
 let prepared: { deviceId: string; at: number; start: Promise<Start> } | null = null;
-/** The server takes a fingerprint for 3 minutes after it was asked. */
+/** Counts fingerprints sent, to tell an answer that is out of date. */
+let uses = 0;
+/** Asked again after this; the server keeps giving the same one until it is used. */
 const PREPARED_MS = 150_000;
 
 /** Gets ready to sign in: asks the server unless a recent answer (or one on its way) is there. */
@@ -184,12 +193,18 @@ export function prepareSignIn(): Promise<Start> {
 async function checkDevice(): Promise<Start> {
   const d = readDevice();
   if (!d) return { ready: false, passkeyId: null, challenge: null };
-  const r = await publicApi<{ ready: false } | { ready: true; pinLength: number; passkeyId: string | null; challenge: string | null }>("quickSignInStart", keyOf(d));
+  const before = uses;
+  const r = await publicApi<{ ready: false } | { ready: true; pinLength: number; passkeyId: string | null; challenge: string | null; challengeUntil?: number | null }>("quickSignInStart", keyOf(d));
   if (!r.ready) {
     write(null);
     return { ready: false, passkeyId: null, challenge: null };
   }
-  if (r.pinLength !== d.pinLength || !!r.passkeyId !== d.fingerprint) write({ ...d, pinLength: r.pinLength, fingerprint: !!r.passkeyId });
+  // Somebody may have signed in, or used the last one, while the answer was on its way.
+  const now = readDevice();
+  if (now?.deviceId === d.deviceId && before === uses) {
+    const next = r.passkeyId && r.challenge && r.challengeUntil ? { passkeyId: r.passkeyId, challenge: r.challenge, challengeUntil: r.challengeUntil } : null;
+    if (r.pinLength !== now.pinLength || !!r.passkeyId !== now.fingerprint || next?.challenge !== now.next?.challenge) write({ ...now, pinLength: r.pinLength, fingerprint: !!r.passkeyId, next });
+  }
   return { ready: true, passkeyId: r.passkeyId, challenge: r.challenge };
 }
 
@@ -199,14 +214,14 @@ export async function signInWithPin(pin: string): Promise<PinCheck | Expired>;
 export async function signInWithPin(pin: string, newPin?: string): Promise<PinCheck | Expired> {
   const d = readDevice();
   if (!d) return { ok: false, off: true };
-  const r = await publicApi<{ ok: true; token: string } | Wrong>("quickSignIn", { ...keyOf(d), pin, renew: true, ...(newPin ? { newPin } : {}) });
+  const r = await publicApi<Good | Wrong>("quickSignIn", { ...keyOf(d), pin, renew: true, ...(newPin ? { newPin } : {}) });
   if (!r.ok) {
     if ((r as Wrong).expired) return { ok: false, expired: true };
     if ((r as Wrong).off) write(null);
     return asCheck(r as Wrong);
   }
   if (newPin) write({ ...d, pinLength: newPin.length });
-  await finish((r as { token: string }).token);
+  await finish((r as Good).token, (r as Good).next);
   return { ok: true };
 }
 
@@ -216,7 +231,9 @@ export async function signInWithPin(pin: string, newPin?: string): Promise<PinCh
  */
 export async function signInWithFingerprint(onStep: (step: "asking" | "checking") => void = () => undefined): Promise<{ ok: true } | Expired> {
   const d = readDevice();
-  const start = await prepareSignIn();
+  // Kept from the last time, the sensor is asked for at once; the server may still be starting.
+  const kept = d?.next && d.next.challengeUntil > Date.now() + 60_000 ? d.next : null;
+  const start: Start = kept ? { ready: true, ...kept } : await prepareSignIn();
   if (!d || !start.ready || !start.passkeyId || !start.challenge) throw new Error(mark("Fingerprint sign-in is not set up on this device."));
   onStep("asking");
   const got = (await navigator.credentials.get({
@@ -231,8 +248,11 @@ export async function signInWithFingerprint(onStep: (step: "asking" | "checking"
   if (!got) throw new DOMException("cancelled", "NotAllowedError");
   onStep("checking");
   prepared = null; // the server takes each one once
+  uses++;
+  const left = readDevice();
+  if (left) write({ ...left, next: null });
   const res = got.response as AuthenticatorAssertionResponse;
-  const r = await publicApi<{ ok: true; token: string } | Expired>("quickSignIn", {
+  const r = await publicApi<Good | Expired>("quickSignIn", {
     ...keyOf(d),
     renew: true,
     assertion: {
@@ -243,7 +263,7 @@ export async function signInWithFingerprint(onStep: (step: "asking" | "checking"
     },
   });
   if (!r.ok) return r;
-  await finish(r.token);
+  await finish(r.token, r.next);
   return { ok: true };
 }
 
