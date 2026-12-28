@@ -8,7 +8,7 @@
  * another device. Five wrong PINs in a row turn PIN sign-in off on that device; the email and password still work.
  */
 import { createHash, createPublicKey, randomBytes, scrypt as scryptCb, timingSafeEqual, verify } from "node:crypto";
-import { adminAuth, db } from "../lib/firebase";
+import { adminAuth, db, runTransactionOn } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";
 import { easyPin, PIN_PATTERN } from "../shared/pin";
@@ -62,6 +62,9 @@ export function checkNewPin(pin: string) {
 }
 
 const ref = (deviceId: string) => db().collection(COLLECTION).doc(deviceId);
+
+/** Changes a device's record. One change at a time for each device, so none undoes another (such as the count of wrong PINs). */
+const change = (deviceId: string, patch: Partial<Device>) => runTransactionOn(`quick:${deviceId}`, async (tx) => { tx.update(ref(deviceId), patch); });
 
 /** The device's record, if the device key is right. */
 async function deviceFor(deviceId: string, deviceKey: string): Promise<Device | null> {
@@ -135,7 +138,7 @@ export type PinResult = { ok: true } | { ok: false; left: number } | { ok: false
 
 /** Counts a wrong PIN; the fifth in a row removes PIN sign-in from the device. */
 async function wrongPin(deviceId: string): Promise<PinResult> {
-  return db().runTransaction(async (tx) => {
+  return runTransactionOn(`quick:${deviceId}`, async (tx) => {
     const snap = await tx.get(ref(deviceId));
     if (!snap.exists) return { ok: false as const, off: true as const };
     const failures = ((snap.data() as Device).failures ?? 0) + 1;
@@ -153,7 +156,7 @@ async function checkPin(deviceId: string, deviceKey: string, pin: string, uid?: 
   const d = await deviceFor(deviceId, deviceKey);
   if (!d || (uid && d.uid !== uid)) return { result: { ok: false, off: true } };
   if (!(await pinMatches(d, deviceId, pin))) return { result: await wrongPin(deviceId) };
-  if (d.failures) await ref(deviceId).update({ failures: 0 });
+  if (d.failures) await change(deviceId, { failures: 0 });
   return { device: d };
 }
 
@@ -176,7 +179,7 @@ export async function setUpPin(
     const got = await checkPin(input.deviceId, input.deviceKey, input.currentPin, uid);
     if ("result" in got) return got.result;
     const sealed = await sealPin(input.deviceId, input.pin);
-    await ref(input.deviceId).update({ ...sealed, failures: 0 });
+    await change(input.deviceId, { ...sealed, failures: 0 });
     return { deviceId: input.deviceId, pinLength: sealed.pinLength };
   }
   if (!freshSignIn(ctx)) fail("failed-precondition", "For your safety, sign in again with your email and password to set up your PIN.");
@@ -204,7 +207,7 @@ export async function startPasskey(ctx: CallContext, input: { deviceId: string; 
   const got = await checkPin(input.deviceId, input.deviceKey, input.pin, ctx.uid!);
   if ("result" in got) return got.result;
   const challenge = b64url(randomBytes(32));
-  await ref(input.deviceId).update({ challenge: { value: challenge, purpose: "create", expiresAt: ctx.now + CHALLENGE_MS } });
+  await change(input.deviceId, { challenge: { value: challenge, purpose: "create", expiresAt: ctx.now + CHALLENGE_MS } });
   return { ok: true as const, challenge, userId: b64url(sha256(`surya:${ctx.uid}`).subarray(0, 16)) };
 }
 
@@ -226,13 +229,13 @@ export async function finishPasskey(
   }
   const key = passkeyKey(input.publicKey, input.alg);
   if (!key) fail("invalid-argument", "This device cannot use a fingerprint for Surya Travels.");
-  await ref(input.deviceId).update({ passkey: { id: input.credentialId, key, alg: input.alg as Alg }, challenge: null });
+  await change(input.deviceId, { passkey: { id: input.credentialId, key: key!, alg: input.alg as Alg }, challenge: null });
   return { ok: true as const };
 }
 
 export async function removePasskey(ctx: CallContext, input: { deviceId: string; deviceKey: string }) {
   const d = await deviceFor(input.deviceId, input.deviceKey);
-  if (d && d.uid === ctx.uid) await ref(input.deviceId).update({ passkey: null, challenge: null });
+  if (d && d.uid === ctx.uid) await change(input.deviceId, { passkey: null, challenge: null });
   return { ok: true as const };
 }
 
@@ -243,19 +246,24 @@ export async function startSignIn(ctx: CallContext, input: { deviceId: string; d
   let challenge: string | null = null;
   if (d.passkey) {
     challenge = b64url(randomBytes(32));
-    await ref(input.deviceId).update({ challenge: { value: challenge, purpose: "get", expiresAt: ctx.now + CHALLENGE_MS } });
+    await change(input.deviceId, { challenge: { value: challenge, purpose: "get", expiresAt: ctx.now + CHALLENGE_MS } });
   }
   return { ready: true as const, pinLength: d.pinLength, passkeyId: d.passkey?.id ?? null, challenge };
 }
 
 async function tokenFor(uid: string, deviceId: string, now: number): Promise<string> {
-  const user = await adminAuth().getUser(uid).catch(() => null);
+  const user = await adminAuth().getUser(uid).catch((e: { code?: string }) => {
+    if (e?.code === "auth/user-not-found") return null;
+    // Trouble reaching the account service says nothing about the account: the PIN must stay.
+    console.error("Quick sign-in: could not read the account:", e?.code ?? "unknown");
+    return fail("unavailable", "Sign-in is busy right now. Please try again in a moment.");
+  });
   if (!user) {
     await ref(deviceId).delete();
     fail("not-found", NOT_SET_UP);
   }
   if (user!.disabled) fail("permission-denied", "This account is disabled. Please contact support.");
-  await ref(deviceId).update({ failures: 0, usedAt: now, challenge: null });
+  await change(deviceId, { failures: 0, usedAt: now, challenge: null });
   return adminAuth().createCustomToken(uid);
 }
 
@@ -270,7 +278,7 @@ export async function signIn(
     const ch = d.challenge;
     const fresh = ch && ch.purpose === "get" && ch.expiresAt >= ctx.now;
     if (!d.passkey || !fresh || !assertionValid(d.passkey, ch!.value, input.assertion)) {
-      await ref(input.deviceId).update({ challenge: null });
+      await change(input.deviceId, { challenge: null });
       fail("permission-denied", "The fingerprint was not recognised. Use your PIN, or try again.");
     }
     return { ok: true, token: await tokenFor(d.uid, input.deviceId, ctx.now) };
@@ -285,4 +293,21 @@ export async function signIn(
 export async function forgetDevice(input: { deviceId: string; deviceKey: string }) {
   if (await deviceFor(input.deviceId, input.deviceKey)) await ref(input.deviceId).delete();
   return { ok: true as const };
+}
+
+/**
+ * Whether this server can give out sign-in tokens: it needs the Firebase service account. Asked once when it starts
+ * and shown on /health, because a server without it would only fail when somebody types their PIN.
+ */
+export async function canSignIn(): Promise<boolean> {
+  try {
+    await adminAuth().createCustomToken("health-check");
+    await adminAuth().getUser("health-check");
+    return true;
+  } catch (e) {
+    const code = (e as { code?: string }).code ?? "unknown";
+    if (code === "auth/user-not-found") return true;
+    console.error("PIN and fingerprint sign-in is not available on this server:", code);
+    return false;
+  }
 }

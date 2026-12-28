@@ -184,6 +184,15 @@
 - Required updates stop new bookings, never a booking in progress or a payment. The payment code was not changed.
 - `npm run test:update` plays it through in a real browser; `olderApps.test.ts` sends the server the requests of 1.1.0.
 
+## 2026-12-28 — Sign-in stuck on "Signing in…" (3.0.1)
+
+- On Supabase every transaction on the server runs one at a time, and the request limits used that line too. One stalled database request, from anybody, kept every sign-in waiting without end. A fingerprint sign-in waited there before it asked for the finger, so no sensor appeared.
+- `runTransactionOn(key, …)` (`lib/firebase.ts`) gives records that no other transaction touches a line of their own: request limits and `quickSignIns`. Seats, bookings and money stay in the single line.
+- Every database request ends after 15 seconds (`lib/supabase.ts`).
+- The fingerprint uses the challenge fetched when the page opens, so the sensor is asked for at once. After 5 seconds the page says the server is waking up; after 30 it can be tried again. A password sign-in waits at most 4 seconds for the profile.
+- Trouble reaching Firebase no longer deletes the PIN of a device; only a deleted account does.
+- `/health` shows `quickSignIn: "ready"` when the server can give out sign-in tokens.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

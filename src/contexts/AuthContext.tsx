@@ -34,6 +34,8 @@ interface AuthState {
   refreshClaims: () => Promise<void>;
 }
 
+const PROFILE_WAIT_MS = 4_000;
+
 const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -64,11 +66,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const ensureProfile = useCallback(async (extra: { fullName?: string; phone?: string } = {}) => {
-    try {
-      await customerApi("createUserProfile", extra);
-    } catch {
-      // Non-fatal: the profile is retried on the next sign-in.
-    }
+    // Non-fatal: the profile is retried on the next sign-in. A slow server must not keep somebody at "signing in", so
+    // after a few seconds it finishes by itself.
+    const saved = customerApi("createUserProfile", extra).catch(() => undefined);
+    await Promise.race([saved, new Promise((r) => setTimeout(r, PROFILE_WAIT_MS))]);
   }, []);
 
   const value = useMemo<AuthState>(

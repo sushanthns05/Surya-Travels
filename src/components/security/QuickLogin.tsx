@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { clsx } from "clsx";
 import { Delete, Fingerprint, KeyRound, UserRoundX } from "lucide-react";
 import { Button } from "@/components/common/ui";
-import { checkDevice, fingerprintAvailable, forgetDevice, signInWithFingerprint, signInWithPin, type QuickDevice } from "@/app/quickSignIn";
+import { fingerprintAvailable, forgetDevice, prepareSignIn, signInWithFingerprint, signInWithPin, type QuickDevice } from "@/app/quickSignIn";
 import { ApiError } from "@/services/api";
 import { say, tr } from "@/i18n";
 import { FingerprintArt, LockIcon, PadKey, PinSlots, type FingerprintState } from "./lockParts";
@@ -20,14 +20,16 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
   const [busy, setBusy] = useState(false);
   const [canFp, setCanFp] = useState(false);
   const [fp, setFp] = useState<FingerprintState>("idle");
+  const [step, setStep] = useState<"preparing" | "asking" | "checking">("preparing");
   const [opened, setOpened] = useState(false);
   const [forgetting, setForgetting] = useState(false);
 
   useEffect(() => {
     let live = true;
     void fingerprintAvailable().then((ok) => live && setCanFp(ok));
-    // Checks the device is still set up, so a PIN turned off elsewhere does not waste a try.
-    void checkDevice()
+    // Checks the device is still set up, so a PIN turned off elsewhere does not waste a try. It also gets the
+    // fingerprint ready, so the sensor is asked for as soon as the button is pressed.
+    void prepareSignIn()
       .then((r) => { if (live && !r.ready) onUsePassword(tr("PIN sign-in was turned off on this device. Sign in with your email and password, then set a new PIN.")); })
       .catch(() => undefined);
     return () => { live = false; };
@@ -68,19 +70,30 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
     if (busy || opened) return;
     setError(null);
     setFp("scanning");
+    setStep("preparing");
     onBusy(true);
     try {
-      await signInWithFingerprint();
+      await signInWithFingerprint(setStep);
       setFp("success");
       done();
     } catch (e) {
       setFp("error");
       onBusy(false);
+      void prepareSignIn().catch(() => undefined); // ready for the next try
       const cancelled = e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError");
       if (cancelled) setError(tr("Fingerprint sign-in was cancelled. Use your PIN, or try again."));
       else failed(e);
     }
   };
+  // Waiting for the server, not for the finger.
+  const waiting = busy || (fp === "scanning" && step !== "asking");
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!waiting) return;
+    const t = window.setTimeout(() => setSlow(true), 5_000);
+    return () => window.clearTimeout(t);
+  }, [waiting]);
   const type = (d: string) => {
     if (busy || opened) return;
     const next = (pin + d).slice(0, device.pinLength);
@@ -135,12 +148,12 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
             <button type="submit" className="sr-only">{tr("Sign in")}</button>
             <div className="flex min-h-10 items-center justify-center">
               {error && <p role="alert" className="lock-step text-sm font-medium text-red-700">{error}</p>}
-              {busy && !error && <p role="status" className="text-sm text-muted">{tr("Signing in…")}</p>}
+              {waiting && !error && !opened && <p role="status" className="text-sm text-muted">{slow ? tr("Waking up the server, please wait") : tr("Signing in…")}</p>}
             </div>
             {fingerprint && (
               <Button type="button" variant="outline" block disabled={busy || opened || fp === "scanning"} onClick={() => void scan()}
                 icon={<Fingerprint className="size-4 text-sun-600" />}>
-                {fp === "scanning" ? tr("Touch the fingerprint sensor now…") : tr("Sign in with fingerprint")}
+                {fp === "scanning" && step === "asking" ? tr("Touch the fingerprint sensor now…") : tr("Sign in with fingerprint")}
               </Button>
             )}
           </form>

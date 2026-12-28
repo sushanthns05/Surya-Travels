@@ -403,6 +403,15 @@ function serialized<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Lines of their own, one per key: work with the same key waits its turn, everything else goes on. */
+const lines = new Map<string, Promise<unknown>>();
+function inLine<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const run = (lines.get(key) ?? Promise.resolve()).then(work);
+  const tail: Promise<unknown> = run.catch(() => undefined).then(() => { if (lines.get(key) === tail) lines.delete(key); });
+  lines.set(key, tail);
+  return run;
+}
+
 /** Ids asked for in one request: keeps the address short and well under the 1,000-row limit. */
 const IDS_PER_READ = 100;
 
@@ -450,6 +459,8 @@ export function createSupabaseFirestore(): Firestore {
       return readMany(refs);
     },
     runTransaction: <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => serialized(() => runTx(fn)),
+    /** See runTransactionOn() in firebase.ts. */
+    runTransactionOn: <T>(key: string, fn: (tx: unknown) => Promise<T>): Promise<T> => inLine(key, () => runTx(fn)),
     settings: () => undefined,
   };
   /**

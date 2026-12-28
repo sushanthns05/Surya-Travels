@@ -136,4 +136,23 @@ describe("Supabase adapter", () => {
     expect(berths.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect((await ref.get()).data()!.booked).toBe(10);
   });
+
+  it("lets work on its own records go on while a booking waits for the database", async () => {
+    type Line = { runTransactionOn: <T>(key: string, fn: () => Promise<T>) => Promise<T> };
+    const own = db as unknown as Line;
+    let release!: () => void;
+    const stalled = db.runTransaction(() => new Promise<void>((r) => { release = r; }));
+    const order: string[] = [];
+    // Signing in counts requests and wrong PINs on records of its own: neither may wait for the stalled booking.
+    await own.runTransactionOn("rate:a", async () => { order.push("a1"); });
+    // The same key still takes turns, also after a failure.
+    const slow = own.runTransactionOn("quick:x", async () => { await new Promise((r) => setTimeout(r, 20)); order.push("x1"); throw new Error("no"); });
+    const next = own.runTransactionOn("quick:x", async () => { order.push("x2"); });
+    await own.runTransactionOn("quick:y", async () => { order.push("y1"); });
+    await expect(slow).rejects.toThrow("no");
+    await next;
+    expect(order).toEqual(["a1", "y1", "x1", "x2"]);
+    release();
+    await stalled;
+  });
 });

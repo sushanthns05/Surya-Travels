@@ -4,6 +4,7 @@ import { retryFailedEmails } from "./notifications/messages";
 import { migrateTatkalSplit, releaseDueTatkal } from "./trains/tatkal";
 import { adminAuth, ROLE_CLAIM, BLOCK_CLAIM } from "./lib/firebase";
 import { dispatch, type OpMap } from "./lib/dispatcher";
+import { canSignIn } from "./auth/quickSignIn";
 import { toHttpsError } from "./lib/errors";
 import type { CallContext } from "./lib/context";
 import { adminOps, customerOps, paymentOps, publicOps } from "./api";
@@ -20,6 +21,9 @@ import { registerTatkalSocket } from "./realtime/tatkal";
 import { flightUpkeep } from "./flights/bookings";
 import { watchFlights } from "./flights/monitor";
 import { handleDuffelWebhook } from "./flights/webhook";
+
+let quickSignIn: "checking" | "ready" | "unavailable" = "checking";
+void canSignIn().then((ok) => { quickSignIn = ok ? "ready" : "unavailable"; });
 
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MiB
@@ -155,7 +159,7 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   if (req.method === "GET" && (pathname === "/" || pathname === "/health")) {
-    sendJson(res, 200, { ok: true, service: "surya-travels-api", version: "2.0.0" });
+    sendJson(res, 200, { ok: true, service: "surya-travels-api", version: "2.0.0", quickSignIn });
     return;
   }
 

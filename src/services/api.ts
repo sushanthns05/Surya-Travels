@@ -4,8 +4,8 @@ import { fetchRetry } from "@/services/fetchRetry";
 
 type Fn = "publicApi" | "customerApi" | "paymentApi" | "adminApi";
 const cache = new Map<Fn, HttpsCallable<unknown, unknown>>();
-/** Loading the whole timetable saves thousands of trains one by one, so it gets longer than other calls. */
-const timeLimit = (op: string) => (op === "seedDemoCatalog" ? 600_000 : 60_000);
+/** Loading the whole timetable saves thousands of trains one by one, so it gets longer than other calls; signing in gives up sooner, to try again. */
+const timeLimit = (op: string) => (op === "seedDemoCatalog" ? 600_000 : op.startsWith("quickSignIn") ? 30_000 : 60_000);
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") || "";
 
 function callableFor(name: Fn) {

@@ -110,6 +110,7 @@ export const fromB64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+
 
 /** Adds the fingerprint, after the PIN. The device asks for the finger once to make the passkey. */
 export async function addFingerprint(user: User, pin: string): Promise<PinCheck> {
+  prepared = null;
   const d = readDevice();
   if (!d || d.uid !== user.uid) throw new Error(mark("Set your PIN first."));
   const start = await customerApi<{ ok: true; challenge: string; userId: string } | Wrong>("quickSignInPasskeyStart", { ...keyOf(d), pin });
@@ -149,18 +150,36 @@ export async function removeFingerprint(): Promise<void> {
   const d = readDevice();
   if (!d) return;
   await customerApi("quickSignInPasskeyRemove", keyOf(d));
+  prepared = null;
   write({ ...d, fingerprint: false });
 }
 
 // ───────────── Signing in ─────────────
 async function finish(token: string) {
+  prepared = null; // signing in uses up what the server had ready
   const cred = await signInWithCustomToken(auth, token);
   startSession(cred.user.uid);
   void refreshPush();
 }
 
+interface Start { ready: boolean; passkeyId: string | null; challenge: string | null }
+/** The server's last answer, kept so the fingerprint can be asked for the moment the button is pressed. */
+let prepared: { deviceId: string; at: number; start: Promise<Start> } | null = null;
+/** The server takes a fingerprint for 3 minutes after it was asked. */
+const PREPARED_MS = 150_000;
+
+/** Gets ready to sign in: asks the server unless a recent answer (or one on its way) is there. */
+export function prepareSignIn(): Promise<Start> {
+  const deviceId = readDevice()?.deviceId ?? "";
+  if (prepared?.deviceId === deviceId && Date.now() - prepared.at < PREPARED_MS) return prepared.start;
+  const mine = { deviceId, at: Date.now(), start: checkDevice() };
+  prepared = mine;
+  mine.start.catch(() => { if (prepared === mine) prepared = null; });
+  return mine.start;
+}
+
 /** Asks the server whether this device is still set up; forgets it here when not. */
-export async function checkDevice(): Promise<{ ready: boolean; passkeyId: string | null; challenge: string | null }> {
+async function checkDevice(): Promise<Start> {
   const d = readDevice();
   if (!d) return { ready: false, passkeyId: null, challenge: null };
   const r = await publicApi<{ ready: false } | { ready: true; pinLength: number; passkeyId: string | null; challenge: string | null }>("quickSignInStart", keyOf(d));
@@ -184,11 +203,15 @@ export async function signInWithPin(pin: string): Promise<PinCheck> {
   return { ok: true };
 }
 
-/** Asks for the fingerprint and signs in with it. Throws when it is cancelled or not recognised. */
-export async function signInWithFingerprint(): Promise<void> {
+/**
+ * Asks for the fingerprint and signs in with it. Throws when it is cancelled or not recognised. `onStep` says when the
+ * device is asking for the finger, and when the server is checking it.
+ */
+export async function signInWithFingerprint(onStep: (step: "asking" | "checking") => void = () => undefined): Promise<void> {
   const d = readDevice();
-  const start = await checkDevice();
+  const start = await prepareSignIn();
   if (!d || !start.ready || !start.passkeyId || !start.challenge) throw new Error(mark("Fingerprint sign-in is not set up on this device."));
+  onStep("asking");
   const got = (await navigator.credentials.get({
     publicKey: {
       challenge: fromB64url(start.challenge) as BufferSource,
@@ -199,6 +222,8 @@ export async function signInWithFingerprint(): Promise<void> {
     },
   })) as PublicKeyCredential | null;
   if (!got) throw new DOMException("cancelled", "NotAllowedError");
+  onStep("checking");
+  prepared = null; // the server takes each one once
   const res = got.response as AuthenticatorAssertionResponse;
   const r = await publicApi<{ ok: true; token: string }>("quickSignIn", {
     ...keyOf(d),
@@ -233,4 +258,4 @@ export function clearOldSessions() {
 }
 
 /** For tests. */
-export function resetQuickState() { cached = undefined; listeners.forEach((l) => l()); }
+export function resetQuickState() { cached = undefined; prepared = null; listeners.forEach((l) => l()); }

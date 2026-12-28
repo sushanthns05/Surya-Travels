@@ -4,19 +4,19 @@
   "apk": null,
   "notes": {
     "en": [
-      "New: sign in with a PIN or your fingerprint. You set them up once, right after signing in with your email and password.",
-      "For your safety you are signed out when you close Surya Travels, and after an hour. Tap Sign in and use your PIN or fingerprint.",
-      "The app lock is replaced by this. This is a major update: installing it takes about 3 minutes, and you will sign in again afterwards."
+      "Fixed: signing in with a PIN, fingerprint or password no longer gets stuck on \"Signing in…\".",
+      "The fingerprint sensor is asked for as soon as you press the button.",
+      "If the server is slow, the sign-in page now says so."
     ],
     "hi": [
-      "नया: PIN या अपने फ़िंगरप्रिंट से साइन इन करें। ईमेल और पासवर्ड से साइन इन करने के ठीक बाद आप इन्हें एक बार सेट करते हैं।",
-      "आपकी सुरक्षा के लिए Surya Travels बंद करने पर, और एक घंटे बाद, आप साइन आउट हो जाते हैं। साइन इन पर टैप करें और अपना PIN या फ़िंगरप्रिंट उपयोग करें।",
-      "ऐप लॉक की जगह अब यह है। यह एक बड़ा अपडेट है: इसे इंस्टॉल होने में लगभग 3 मिनट लगते हैं, और उसके बाद आपको फिर से साइन इन करना होगा।"
+      "ठीक किया गया: PIN, फ़िंगरप्रिंट या पासवर्ड से साइन इन करना अब “साइन इन हो रहा है…” पर नहीं अटकता।",
+      "बटन दबाते ही फ़िंगरप्रिंट सेंसर माँगा जाता है।",
+      "सर्वर धीमा होने पर साइन इन पेज अब यह बताता है।"
     ],
     "kn": [
-      "ಹೊಸದು: PIN ಅಥವಾ ನಿಮ್ಮ ಬೆರಳಚ್ಚಿನಿಂದ ಸೈನ್ ಇನ್ ಮಾಡಿ. ಇಮೇಲ್ ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್‌ನಿಂದ ಸೈನ್ ಇನ್ ಮಾಡಿದ ತಕ್ಷಣ ನೀವು ಇವುಗಳನ್ನು ಒಮ್ಮೆ ಹೊಂದಿಸುತ್ತೀರಿ.",
-      "ನಿಮ್ಮ ಸುರಕ್ಷತೆಗಾಗಿ Surya Travels ಮುಚ್ಚಿದಾಗ, ಮತ್ತು ಒಂದು ಗಂಟೆಯ ನಂತರ, ನೀವು ಸೈನ್ ಔಟ್ ಆಗುತ್ತೀರಿ. ಸೈನ್ ಇನ್ ಒತ್ತಿ ಮತ್ತು ನಿಮ್ಮ PIN ಅಥವಾ ಬೆರಳಚ್ಚು ಬಳಸಿ.",
-      "ಆಪ್ ಲಾಕ್ ಬದಲಿಗೆ ಈಗ ಇದು ಇದೆ. ಇದು ದೊಡ್ಡ ಅಪ್‌ಡೇಟ್: ಇನ್‌ಸ್ಟಾಲ್ ಆಗಲು ಸುಮಾರು 3 ನಿಮಿಷ ಬೇಕು, ಮತ್ತು ನಂತರ ನೀವು ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಬೇಕು."
+      "ಸರಿಪಡಿಸಲಾಗಿದೆ: PIN, ಬೆರಳಚ್ಚು ಅಥವಾ ಪಾಸ್‌ವರ್ಡ್‌ನಿಂದ ಸೈನ್ ಇನ್ ಮಾಡುವುದು ಇನ್ನು “ಸೈನ್ ಇನ್ ಆಗುತ್ತಿದೆ…” ಎಂದು ನಿಲ್ಲುವುದಿಲ್ಲ.",
+      "ಬಟನ್ ಒತ್ತಿದ ತಕ್ಷಣ ಬೆರಳಚ್ಚು ಸೆನ್ಸರ್ ಕೇಳುತ್ತದೆ.",
+      "ಸರ್ವರ್ ನಿಧಾನವಾಗಿದ್ದರೆ ಸೈನ್ ಇನ್ ಪುಟ ಈಗ ಅದನ್ನು ತಿಳಿಸುತ್ತದೆ."
     ]
   }
 }

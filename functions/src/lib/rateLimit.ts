@@ -1,4 +1,4 @@
-import { db } from "./firebase";
+import { db, runTransactionOn } from "./firebase";
 import { fail } from "./errors";
 import { createHash } from "node:crypto";
 
@@ -11,7 +11,7 @@ export async function enforceRateLimit(key: string, limit: number, windowSec: nu
   const id = createHash("sha256").update(key).digest("hex").slice(0, 40);
   const ref = db().collection("rateLimits").doc(id);
   const windowStart = Math.floor(now / (windowSec * 1000)) * windowSec * 1000;
-  const allowed = await db().runTransaction(async (tx) => {
+  const allowed = await runTransactionOn(`rate:${id}`, async (tx) => {
     const snap = await tx.get(ref);
     const d = snap.data() as { windowStart: number; count: number } | undefined;
     if (!d || d.windowStart !== windowStart) {

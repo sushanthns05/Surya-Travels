@@ -1,5 +1,5 @@
 import { initializeApp, getApps, cert, type ServiceAccount } from "firebase-admin/app";
-import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { getFirestore, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { supabaseEnabled } from "./supabase";
 import { createSupabaseFirestore } from "./supabaseFirestore";
@@ -37,6 +37,15 @@ export function db(): Firestore {
     }
   }
   return _db;
+}
+
+/**
+ * A transaction on records that no other transaction touches, named by `key`. On Supabase it waits only for others
+ * with the same key, not for every booking and background job on the server; signing in must never stand in that line.
+ */
+export function runTransactionOn<T>(key: string, fn: (tx: Transaction) => Promise<T>): Promise<T> {
+  const d = db() as Firestore & { runTransactionOn?: (key: string, fn: (tx: Transaction) => Promise<T>) => Promise<T> };
+  return d.runTransactionOn ? d.runTransactionOn(key, fn) : d.runTransaction(fn);
 }
 
 export const adminAuth = () => getAuth();

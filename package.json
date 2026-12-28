@@ -1,7 +1,7 @@
 {
   "name": "surya-travels",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.0.1",
   "type": "module",
   "description": "Surya Travels â€” train and bus booking platform (India)",
   "scripts": {

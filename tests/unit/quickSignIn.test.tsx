@@ -15,7 +15,7 @@ vi.mock("@/services/api", () => {
   return { ApiError, customerApi: api.customerApi, publicApi: api.publicApi, errorMessage: (e: Error) => e.message };
 });
 
-import { clearOldSessions, readDevice, resetQuickState } from "@/app/quickSignIn";
+import { clearOldSessions, prepareSignIn, readDevice, resetQuickState, signInWithFingerprint, signInWithPin } from "@/app/quickSignIn";
 import { PAYMENT_GRACE_MS, SESSION_MS, sessionStart, sessionState, startSession, WARN_MS } from "@/app/session";
 import { QuickSignInGate } from "@/components/security/QuickSignInGate";
 import { QuickLogin } from "@/components/security/QuickLogin";
@@ -150,6 +150,71 @@ describe("signing in with the PIN", () => {
     expect(onUsePassword).toHaveBeenCalled();
     expect(readDevice()).toBeNull();
     expect(api.publicApi).toHaveBeenCalledWith("quickSignInForget", { deviceId: device.deviceId, deviceKey: device.deviceKey });
+  });
+});
+
+describe("signing in with the fingerprint", () => {
+  const b64 = (n: number) => "A".repeat(n);
+  const setup = (get: () => Promise<unknown>) => {
+    localStorage.setItem("surya-quick", JSON.stringify({ ...device, fingerprint: true }));
+    resetQuickState();
+    vi.stubGlobal("PublicKeyCredential", { isUserVerifyingPlatformAuthenticatorAvailable: async () => true });
+    vi.stubGlobal("isSecureContext", true);
+    const ask = vi.fn(get);
+    Object.defineProperty(navigator, "credentials", { value: { get: ask }, configurable: true });
+    api.signInWithCustomToken.mockResolvedValue({ user: { uid: "u1" } });
+    return ask;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+  const show = (onSignedIn = vi.fn()) => { render(<QuickLogin device={{ ...device, fingerprint: true }} onBusy={vi.fn()} onSignedIn={onSignedIn} onUsePassword={vi.fn()} />); return onSignedIn; };
+  const start = { ready: true, pinLength: 4, passkeyId: b64(24), challenge: b64(43) };
+
+  it("asks for the finger as soon as the button is pressed, without waiting for the server again", async () => {
+    const buf = new Uint8Array([1, 2, 3]).buffer;
+    const ask = setup(async () => ({ rawId: buf, response: { clientDataJSON: buf, authenticatorData: buf, signature: buf } }));
+    api.publicApi.mockImplementation(async (op: string) => (op === "quickSignInStart" ? start : { ok: true, token: "tok" }));
+    const onSignedIn = show();
+    const button = await screen.findByRole("button", { name: "Sign in with fingerprint" });
+    expect(api.publicApi.mock.calls.map((c) => c[0])).toEqual(["quickSignInStart"]);
+    await act(async () => { fireEvent.click(button); });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(api.publicApi.mock.calls.map((c) => c[0])).toEqual(["quickSignInStart", "quickSignIn"]);
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalled(), { timeout: 2000 });
+  });
+
+  it("does not ask for a touch while it still waits for the server, and says when that takes long", async () => {
+    const ask = setup(async () => null);
+    api.publicApi.mockImplementation(() => new Promise(() => undefined));
+    show();
+    const button = await screen.findByRole("button", { name: "Sign in with fingerprint" });
+    vi.useFakeTimers();
+    fireEvent.click(button);
+    expect(ask).not.toHaveBeenCalled();
+    expect(screen.queryByText("Touch the fingerprint sensor now…")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Signing in…");
+    act(() => { vi.advanceTimersByTime(5_100); });
+    expect(screen.getByRole("status")).toHaveTextContent("Waking up the server, please wait");
+  });
+
+  it("gets ready afresh after somebody signed in, because that used up the last one", async () => {
+    const buf = new Uint8Array([1]).buffer;
+    setup(async () => ({ rawId: buf, response: { clientDataJSON: buf, authenticatorData: buf, signature: buf } }));
+    api.publicApi.mockImplementation(async (op: string) => (op === "quickSignInStart" ? start : { ok: true, token: "tok" }));
+    await prepareSignIn();
+    await signInWithPin("2580");
+    await signInWithFingerprint();
+    expect(api.publicApi.mock.calls.map((c) => c[0])).toEqual(["quickSignInStart", "quickSignIn", "quickSignInStart", "quickSignIn"]);
+  });
+
+  it("can be tried again after it was cancelled", async () => {
+    const ask = setup(async () => { throw new DOMException("cancelled", "NotAllowedError"); });
+    api.publicApi.mockResolvedValue(start);
+    show();
+    const button = await screen.findByRole("button", { name: "Sign in with fingerprint" });
+    await act(async () => { fireEvent.click(button); });
+    expect(screen.getByRole("alert")).toHaveTextContent("Fingerprint sign-in was cancelled");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign in with fingerprint" })); });
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 });
 

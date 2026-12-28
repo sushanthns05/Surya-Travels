@@ -4,7 +4,7 @@ process.env.DISABLE_RATE_LIMIT = "true";
 process.env.FIREBASE_AUTH_EMULATOR_HOST ||= "127.0.0.1:9099";
 
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { customerOps, publicOps } from "../api";
 import type { CallContext } from "../lib/context";
 import { dispatch } from "../lib/dispatcher";
@@ -48,6 +48,13 @@ describe("PIN sign-in", () => {
     expect(got.ok).toBe(true);
     expect(typeof got.token).toBe("string");
     expect(await pub("quickSignIn", { ...device, deviceKey: "x".repeat(43), pin: "2580" })).toEqual({ ok: false, off: true });
+  });
+
+  it("keeps the PIN when the account service has trouble", async () => {
+    const down = vi.spyOn(adminAuth(), "getUser").mockRejectedValueOnce(Object.assign(new Error("no answer"), { code: "app/network-timeout" }));
+    await expect(pub("quickSignIn", { ...device, pin: "2580" })).rejects.toThrow(/try again/);
+    down.mockRestore();
+    expect((await pub("quickSignIn", { ...device, pin: "2580" })).ok).toBe(true);
   });
 
   it("changing the PIN needs the current one", async () => {

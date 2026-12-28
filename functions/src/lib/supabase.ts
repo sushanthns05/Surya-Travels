@@ -4,6 +4,16 @@ const DEFAULT_SUPABASE_URL = "https://dqzdgwbvqctqhguhdqsm.supabase.co";
 
 let _client: SupabaseClient | null = null;
 
+/**
+ * No request to the database may wait for ever: transactions run one at a time (supabaseFirestore.ts), so a single
+ * stalled request would hold up every booking behind it.
+ */
+export const DB_TIMEOUT_MS = 15_000;
+export const fetchInTime = (ms = DB_TIMEOUT_MS): typeof fetch => (url, init) => {
+  const limit = AbortSignal.timeout(ms);
+  return fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, limit]) : limit });
+};
+
 export function supabaseEnabled(): boolean {
   return Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
@@ -30,6 +40,7 @@ export function supabase(): SupabaseClient | null {
     const url = normalizeSupabaseUrl(process.env.SUPABASE_URL);
     _client = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: fetchInTime() },
     });
   }
   return _client;
