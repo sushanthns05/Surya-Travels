@@ -5,13 +5,15 @@
  * (a passkey), set up on that device. The server checks either, then gives the app a sign-in token for the account.
  *
  * Each device gets an id and a random device key, kept only on the device: a PIN alone never signs anyone in from
- * another device. Five wrong PINs in a row turn PIN sign-in off on that device; the email and password still work.
+ * another device. A PIN lasts 50 days (secrets.ts); then neither it nor the fingerprint signs in until a new PIN is
+ * chosen. Five wrong PINs in a row turn PIN sign-in off on that device; the email and password still work.
  */
-import { createHash, createPublicKey, randomBytes, scrypt as scryptCb, timingSafeEqual, verify } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto";
 import { adminAuth, db, runTransactionOn } from "../lib/firebase";
 import { fail } from "../lib/errors";
 import type { CallContext } from "../lib/context";
-import { easyPin, PIN_PATTERN } from "../shared/pin";
+import { easyPin, PIN_PATTERN, SECRET_MAX_AGE_DAYS, SECRET_MAX_AGE_MS } from "../shared/pin";
+import { expired, noteNewPin, scrypt } from "./secrets";
 
 export const MAX_PIN_TRIES = 5;
 const MAX_DEVICES = 5;
@@ -27,6 +29,8 @@ interface Device {
   pinSalt: string;
   pinHash: string;
   pinLength: number;
+  /** When the PIN was chosen; missing on devices set up before PINs had to be changed. */
+  pinSetAt?: number;
   passkey: { id: string; key: string; alg: Alg } | null;
   challenge: { value: string; purpose: "create" | "get"; expiresAt: number } | null;
   failures: number;
@@ -43,9 +47,6 @@ const sameText = (a: string, b: string) => {
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 };
-function scrypt(pin: string, salt: Buffer): Promise<Buffer> {
-  return new Promise((ok, no) => scryptCb(pin, salt, 32, { N: 16384, r: 8, p: 1 }, (e, key) => (e ? no(e) : ok(key))));
-}
 async function pinMatches(d: Device, deviceId: string, pin: string): Promise<boolean> {
   const got = await scrypt(`${deviceId}:${pin}`, Buffer.from(d.pinSalt, "base64url"));
   const want = Buffer.from(d.pinHash, "base64url");
@@ -55,6 +56,9 @@ async function sealPin(deviceId: string, pin: string) {
   const salt = randomBytes(16);
   return { pinSalt: b64url(salt), pinHash: b64url(await scrypt(`${deviceId}:${pin}`, salt)), pinLength: pin.length };
 }
+
+const pinSetAt = (d: Device) => d.pinSetAt ?? d.createdAt;
+const pinExpired = (d: Device, now: number) => expired(pinSetAt(d), now);
 
 export function checkNewPin(pin: string) {
   if (!PIN_PATTERN.test(pin)) fail("invalid-argument", "Use 4 to 6 digits.");
@@ -160,6 +164,19 @@ async function checkPin(deviceId: string, deviceKey: string, pin: string, uid?: 
   return { device: d };
 }
 
+/** Gives the device a new PIN, which may not be one of the last three. */
+async function replacePin(deviceId: string, d: Device, currentPin: string, pin: string, now: number) {
+  const setAt = await noteNewPin(d.uid, pin, now, { pin: currentPin, at: pinSetAt(d) });
+  await change(deviceId, { ...(await sealPin(deviceId, pin)), pinSetAt: setAt, failures: 0 });
+}
+
+/** After signing in some other way: must the PIN of this device be changed, and by when. */
+export async function pinState(ctx: CallContext, input: { deviceId?: string; deviceKey?: string }): Promise<{ due: boolean; by: number | null }> {
+  const d = input.deviceId && input.deviceKey ? await deviceFor(input.deviceId, input.deviceKey) : null;
+  if (!d || d.uid !== ctx.uid) return { due: false, by: null };
+  return { due: pinExpired(d, ctx.now), by: pinSetAt(d) + SECRET_MAX_AGE_MS };
+}
+
 function freshSignIn(ctx: CallContext): boolean {
   const now = Math.floor(ctx.now / 1000);
   return !!ctx.authTime && now - ctx.authTime <= FRESH_SIGN_IN_S && ctx.signInProvider !== "custom";
@@ -178,11 +195,11 @@ export async function setUpPin(
   if (input.deviceId && input.deviceKey && input.currentPin) {
     const got = await checkPin(input.deviceId, input.deviceKey, input.currentPin, uid);
     if ("result" in got) return got.result;
-    const sealed = await sealPin(input.deviceId, input.pin);
-    await change(input.deviceId, { ...sealed, failures: 0 });
-    return { deviceId: input.deviceId, pinLength: sealed.pinLength };
+    await replacePin(input.deviceId, got.device, input.currentPin, input.pin, ctx.now);
+    return { deviceId: input.deviceId, pinLength: input.pin.length };
   }
   if (!freshSignIn(ctx)) fail("failed-precondition", "For your safety, sign in again with your email and password to set up your PIN.");
+  const setAt = await noteNewPin(uid, input.pin, ctx.now);
   const deviceId = b64url(randomBytes(16));
   const deviceKey = b64url(randomBytes(32));
   const mine = await db().collection(COLLECTION).where("uid", "==", uid).get();
@@ -192,6 +209,7 @@ export async function setUpPin(
     uid,
     keyHash: b64url(sha256(deviceKey)),
     ...(await sealPin(deviceId, input.pin)),
+    pinSetAt: setAt,
     passkey: null,
     challenge: null,
     failures: 0,
@@ -267,11 +285,18 @@ async function tokenFor(uid: string, deviceId: string, now: number): Promise<str
   return adminAuth().createCustomToken(uid);
 }
 
-/** Signs in with the PIN or the fingerprint. Gives a sign-in token, or how many PIN tries are left. */
+const PIN_TOO_OLD = `Your PIN is ${SECRET_MAX_AGE_DAYS} days old and must be changed. Install the Surya Travels update, or sign in with your email and password.`;
+
+/**
+ * Signs in with the PIN or the fingerprint. Gives a sign-in token, or how many PIN tries are left. When the PIN is too
+ * old it gives no token but `expired`; the app then asks again with the PIN and a new one. Apps from before that rule
+ * do not send `renew` and get a message instead.
+ */
 export async function signIn(
   ctx: CallContext,
-  input: { deviceId: string; deviceKey: string; pin?: string; assertion?: Assertion },
-): Promise<({ ok: true; token: string }) | Exclude<PinResult, { ok: true }>> {
+  input: { deviceId: string; deviceKey: string; pin?: string; assertion?: Assertion; renew?: boolean; newPin?: string },
+): Promise<{ ok: true; token: string } | { ok: false; expired: true } | Exclude<PinResult, { ok: true }>> {
+  const tooOld = () => (input.renew ? { ok: false as const, expired: true as const } : fail("failed-precondition", PIN_TOO_OLD));
   if (input.assertion) {
     const d = await deviceFor(input.deviceId, input.deviceKey);
     if (!d) return { ok: false, off: true };
@@ -281,11 +306,20 @@ export async function signIn(
       await change(input.deviceId, { challenge: null });
       fail("permission-denied", "The fingerprint was not recognised. Use your PIN, or try again.");
     }
+    if (pinExpired(d, ctx.now)) {
+      await change(input.deviceId, { challenge: null });
+      return tooOld();
+    }
     return { ok: true, token: await tokenFor(d.uid, input.deviceId, ctx.now) };
   }
   if (!input.pin) fail("invalid-argument", "Enter your PIN.");
+  if (input.newPin) checkNewPin(input.newPin);
   const got = await checkPin(input.deviceId, input.deviceKey, input.pin!);
   if ("result" in got) return got.result as Exclude<PinResult, { ok: true }>;
+  if (pinExpired(got.device, ctx.now)) {
+    if (!input.newPin) return tooOld();
+    await replacePin(input.deviceId, got.device, input.pin!, input.newPin, ctx.now);
+  }
   return { ok: true, token: await tokenFor(got.device.uid, input.deviceId, ctx.now) };
 }
 

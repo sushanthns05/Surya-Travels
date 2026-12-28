@@ -4,19 +4,19 @@
   "apk": null,
   "notes": {
     "en": [
-      "Fixed: signing in with a PIN, fingerprint or password no longer gets stuck on \"Signing in…\".",
-      "The fingerprint sensor is asked for as soon as you press the button.",
-      "If the server is slow, the sign-in page now says so."
+      "New: for your safety, PINs and passwords must be changed every 50 days.",
+      "A new PIN or password must be different from your last 3.",
+      "Account → Security shows by when to change them."
     ],
     "hi": [
-      "ठीक किया गया: PIN, फ़िंगरप्रिंट या पासवर्ड से साइन इन करना अब “साइन इन हो रहा है…” पर नहीं अटकता।",
-      "बटन दबाते ही फ़िंगरप्रिंट सेंसर माँगा जाता है।",
-      "सर्वर धीमा होने पर साइन इन पेज अब यह बताता है।"
+      "नया: आपकी सुरक्षा के लिए PIN और पासवर्ड हर 50 दिन में बदलने होंगे।",
+      "नया PIN या पासवर्ड पिछले 3 से अलग होना चाहिए।",
+      "खाता → सुरक्षा में दिखता है कि इन्हें कब तक बदलना है।"
     ],
     "kn": [
-      "ಸರಿಪಡಿಸಲಾಗಿದೆ: PIN, ಬೆರಳಚ್ಚು ಅಥವಾ ಪಾಸ್‌ವರ್ಡ್‌ನಿಂದ ಸೈನ್ ಇನ್ ಮಾಡುವುದು ಇನ್ನು “ಸೈನ್ ಇನ್ ಆಗುತ್ತಿದೆ…” ಎಂದು ನಿಲ್ಲುವುದಿಲ್ಲ.",
-      "ಬಟನ್ ಒತ್ತಿದ ತಕ್ಷಣ ಬೆರಳಚ್ಚು ಸೆನ್ಸರ್ ಕೇಳುತ್ತದೆ.",
-      "ಸರ್ವರ್ ನಿಧಾನವಾಗಿದ್ದರೆ ಸೈನ್ ಇನ್ ಪುಟ ಈಗ ಅದನ್ನು ತಿಳಿಸುತ್ತದೆ."
+      "ಹೊಸದು: ನಿಮ್ಮ ಸುರಕ್ಷತೆಗಾಗಿ PIN ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್ ಅನ್ನು ಪ್ರತಿ 50 ದಿನಗಳಿಗೊಮ್ಮೆ ಬದಲಾಯಿಸಬೇಕು.",
+      "ಹೊಸ PIN ಅಥವಾ ಪಾಸ್‌ವರ್ಡ್ ಹಿಂದಿನ 3ಕ್ಕಿಂತ ಬೇರೆಯಾಗಿರಬೇಕು.",
+      "ಅವುಗಳನ್ನು ಯಾವಾಗೊಳಗೆ ಬದಲಾಯಿಸಬೇಕೆಂದು ಖಾತೆ → ಭದ್ರತೆ ತೋರಿಸುತ್ತದೆ."
     ]
   }
 }

@@ -193,6 +193,15 @@
 - Trouble reaching Firebase no longer deletes the PIN of a device; only a deleted account does.
 - `/health` shows `quickSignIn: "ready"` when the server can give out sign-in tokens.
 
+## 2026-12-28 — PINs and passwords change every 50 days (3.1.0)
+
+- `functions/src/auth/secrets.ts`: a PIN or password lasts 50 days, and none of the last three can be used again. The limits are in `shared/pin.ts`.
+- `signInSecrets/{uid}` (server only) keeps salted scrypt hashes of the last three of each and when the password was set. The PIN's date is on the device record (`pinSetAt`).
+- PIN: `quickSignIn` gives no token for an old PIN, also with the fingerprint, until `newPin` comes with it. Setting the device up again does not start the 50 days again.
+- Password: Firebase keeps it, so it is changed through `changePassword`, within 10 minutes of signing in with the old one. After every sign-in `signInCheck` says whether it is due; the website then asks for a new one before going on. This part is enforced by the app, not by every server call.
+- The reset email cannot check old passwords. An old one set that way is noticed at the next sign-in with it and must be changed.
+- Passwords from before this rule count from the first sign-in after it, PINs from when they were set up.
+
 ## Known limitations
 
 - Push delivery to a real phone or browser has not been tried yet; the local emulators can't send it.

@@ -5,14 +5,14 @@ const auth = vi.hoisted(() => ({
   user: { uid: "u1", displayName: "Asha Rao", email: "asha@example.com" } as { uid: string; displayName: string; email: string } | null,
   logout: vi.fn(async () => undefined),
 }));
-const api = vi.hoisted(() => ({ customerApi: vi.fn(), publicApi: vi.fn(), signInWithCustomToken: vi.fn() }));
+const api = vi.hoisted(() => ({ customerApi: vi.fn(), publicApi: vi.fn(), signInWithCustomToken: vi.fn(), check: vi.fn(async (_data: unknown) => ({ password: { due: null, by: null }, pin: { due: false, by: null } })) }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: auth.user, initializing: false, logout: auth.logout }) }));
 vi.mock("@/firebase/config", () => ({ auth: {} }));
 vi.mock("@/services/push", () => ({ refreshPush: vi.fn(async () => undefined) }));
 vi.mock("firebase/auth", () => ({ signInWithCustomToken: api.signInWithCustomToken }));
 vi.mock("@/services/api", () => {
   class ApiError extends Error { constructor(m: string, public code: string) { super(m); } }
-  return { ApiError, customerApi: api.customerApi, publicApi: api.publicApi, errorMessage: (e: Error) => e.message };
+  return { ApiError, customerApi: (op: string, data: unknown) => (op === "signInCheck" ? api.check(data) : api.customerApi(op, data)), publicApi: api.publicApi, errorMessage: (e: Error) => e.message };
 });
 
 import { clearOldSessions, prepareSignIn, readDevice, resetQuickState, signInWithFingerprint, signInWithPin } from "@/app/quickSignIn";

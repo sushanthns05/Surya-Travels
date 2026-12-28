@@ -27,6 +27,7 @@ import {
   CLAIM_REASONS,
   FAMILY_RELATIONS,
   nameSchema,
+  passwordSchema,
   phoneSchema,
   getCity,
   getStation,
@@ -42,6 +43,7 @@ import { cancelBooking, cancelBookingsOnEndedTrains, createBooking, createCounte
 import { adminRefundAction, checkRefundStatus, completeDemoPayment, createPaymentOrder, reviewUpiPayment, submitUpiPayment, verifyPayment } from "./payments/service";
 import { bootstrapSuperAdmin, ensureUserProfile, setUserDisabled, setUserRole } from "./auth/service";
 import * as quick from "./auth/quickSignIn";
+import { changePassword, checkPassword } from "./auth/secrets";
 import * as admin from "./admin/service";
 import * as S from "./admin/schemas";
 import { seedDemoCatalog } from "./admin/seed";
@@ -107,7 +109,7 @@ export const publicOps: OpMap = {
     handler: (ctx, input) => quick.startSignIn(ctx, input),
   }),
   quickSignIn: op({
-    schema: z.object({ ...quickDevice, pin: pinInput.optional(), assertion: assertionSchema.optional() }),
+    schema: z.object({ ...quickDevice, pin: pinInput.optional(), assertion: assertionSchema.optional(), renew: z.boolean().optional(), newPin: pinInput.optional() }),
     access: "public",
     rate: { limit: 20, windowSec: 300 },
     handler: (ctx, input) => quick.signIn(ctx, input),
@@ -307,6 +309,19 @@ export const customerOps: OpMap = {
     access: "user",
     rate: { limit: 10, windowSec: 600 },
     handler: (ctx, input) => quick.removePasskey(ctx, input),
+  }),
+  /** After signing in: whether the password, or this device's PIN, has to be changed now. Never log its input. */
+  signInCheck: op({
+    schema: z.object({ deviceId: quickDevice.deviceId.optional(), deviceKey: quickDevice.deviceKey.optional(), password: z.string().min(1).max(4096).optional() }),
+    access: "user",
+    rate: { limit: 30, windowSec: 600 },
+    handler: async (ctx, input) => ({ password: await checkPassword(ctx, input.password), pin: await quick.pinState(ctx, input) }),
+  }),
+  changePassword: op({
+    schema: z.object({ password: passwordSchema }),
+    access: "user",
+    rate: { limit: 10, windowSec: 600 },
+    handler: (ctx, input) => changePassword(ctx, input.password),
   }),
   ...flightCustomerOps,
   createUserProfile: op({

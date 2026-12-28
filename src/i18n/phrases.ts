@@ -187,5 +187,8 @@ export const PHRASES: string[] = [
   "For your safety, sign in again with your email and password to set up your PIN.",
   "The fingerprint was not recognised. Use your PIN, or try again.",
   "PIN sign-in is not set up on this device. Sign in with your email and password.",
+  "You used this PIN recently. Choose one that is different from your last 3.",
+  "You used this password recently. Choose one that is different from your last 3.",
+  "Enter your current password again.",
   "This account is disabled. Please contact support.",
 ];

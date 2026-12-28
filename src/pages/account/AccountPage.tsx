@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, updateDoc, deleteDoc } from "@/services/store";
-import { updatePassword, EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
 import { Bell, Bus, CreditCard, Download, KeyRound, LayoutGrid, Plane, Ticket, Train, Trash2, User, Users, History, Ban } from "lucide-react";
 import { Alert, Button, DemoBadge, EmptyState, Money, PageHeader, Spinner, StatusBadge, TextInput } from "@/components/common/ui";
 import { PushAlerts } from "@/components/common/PushAlerts";
@@ -10,15 +9,17 @@ import { useAsync } from "@/hooks/useAsync";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { db } from "@/services/store";
 import { listMyBookings, listMyPayments, type Booking } from "@/services/bookings";
-import { authErrorMessage } from "@/services/authErrors";
 import { downloadTicketPdf } from "@/utils/ticketPdf";
 import { useResume } from "@/app/newRelease";
 import { bookingTitle } from "@/utils/bookingText";
 import { getPublicSettings } from "@/services/content";
-import { nameSchema, normalizeIndianPhone, INDIAN_MOBILE_RE, formatDateTimeIST } from "@shared";
+import { nameSchema, normalizeIndianPhone, INDIAN_MOBILE_RE, formatDateIST, formatDateTimeIST, todayIST } from "@shared";
 import { clsx } from "clsx";
 import { MasterListTab } from "./MasterListTab";
+import { tr } from "@/i18n";
 import { QuickSignInSettings } from "@/components/security/QuickSignInSettings";
+import { PasswordForm } from "@/components/security/PasswordForm";
+import { useSecretState } from "@/app/secretCheck";
 
 const MyFlights = lazy(() => import("@/pages/flights/BookingPages").then((m) => ({ default: m.MyFlights })));
 
@@ -276,26 +277,8 @@ function PaymentsTab() {
 function SecurityTab() {
   const { user, logout } = useAuth();
   const isPassword = user?.providerData.some((p) => p.providerId === "password");
-  const [cur, setCur] = useState("");
-  const [next, setNext] = useState("");
-  const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const change = async (e: FormEvent) => {
-    e.preventDefault();
-    if (next.length < 8 || !/[A-Za-z]/.test(next) || !/\d/.test(next)) return setMsg({ kind: "error", text: "New password must be 8+ characters with a letter and a number." });
-    setBusy(true);
-    try {
-      await reauthenticateWithCredential(user!, EmailAuthProvider.credential(user!.email!, cur));
-      await updatePassword(user!, next);
-      setCur("");
-      setNext("");
-      setMsg({ kind: "success", text: "Password updated." });
-    } catch (err) {
-      setMsg({ kind: "error", text: authErrorMessage(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
+  const by = useSecretState()?.password.by;
+  const [changed, setChanged] = useState(0);
   return (
     <div className="max-w-xl space-y-4">
       <div className="card p-5 text-sm">
@@ -306,13 +289,12 @@ function SecurityTab() {
       </div>
       <QuickSignInSettings />
       {isPassword && (
-        <form onSubmit={change} className="card space-y-3 p-5" noValidate>
+        <div className="card space-y-3 p-5">
           <h2 className="font-semibold">Change password</h2>
-          <TextInput label="Current password" type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} />
-          <TextInput label="New password" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
-          {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
-          <Button type="submit" loading={busy}>Update password</Button>
-        </form>
+          {by && <p className="text-sm text-muted">{tr("Choose a new password by {0}.", formatDateIST(todayIST(by)))}</p>}
+          {changed > 0 && <Alert kind="success">{tr("Your new password is set. Other devices are signed out.")}</Alert>}
+          {user && <PasswordForm key={changed} user={user} onDone={() => setChanged((n) => n + 1)} />}
+        </div>
       )}
     </div>
   );

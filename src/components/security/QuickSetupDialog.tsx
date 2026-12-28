@@ -1,34 +1,46 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { clsx } from "clsx";
-import { LogOut, X } from "lucide-react";
+import { LogOut } from "lucide-react";
 import type { User } from "firebase/auth";
 import { Button } from "@/components/common/ui";
-import { addFingerprint, pinProblem, readDevice, setPin, type PinCheck } from "@/app/quickSignIn";
+import { addFingerprint, pinProblem, readDevice, setPin, signInWithPin, type PinCheck } from "@/app/quickSignIn";
+import { SECRET_HISTORY } from "@shared";
 import { ApiError } from "@/services/api";
 import { say, tr } from "@/i18n";
-import { FingerprintArt, LockIcon, PinSlots, SuccessCheck, type FingerprintState } from "./lockParts";
+import { LockDialog } from "./LockDialog";
+import { FingerprintArt, PinSlots, SuccessCheck, type FingerprintState } from "./lockParts";
 
-export type SetupIntent = "setup" | "change" | "fingerprint";
+export type SetupIntent = "setup" | "change" | "fingerprint" | "renew";
 type Step = "current" | "choose" | "confirm" | "fingerprint" | "done";
 
 const STEPS: Record<SetupIntent, Step[]> = {
   setup: ["choose", "confirm", "fingerprint"],
   change: ["current", "choose", "confirm"],
   fingerprint: ["current", "fingerprint"],
+  renew: ["current", "choose", "confirm"],
 };
 
 /**
  * Setting up PIN and fingerprint sign-in, changing the PIN, or adding the fingerprint. Setting up comes straight after
  * signing in with the password and cannot be closed: everybody signs in with a PIN (and a fingerprint where the device
  * has one) from then on. Only signing out leaves it.
+ *
+ * "renew" is for a PIN that is too old, before anybody is signed in (`user` is null): the new PIN signs in.
  */
-export function QuickSetupDialog({ user, intent, canFingerprint, onClose, onSignOut, onDone }: {
-  user: User; intent: SetupIntent; canFingerprint: boolean;
+export function QuickSetupDialog({ user, intent, canFingerprint, currentPin = "", why, onOff, onClose, onSignOut, onDone }: {
+  user: User | null; intent: SetupIntent; canFingerprint: boolean;
+  /** The PIN just typed, so it is not asked for again. */
+  currentPin?: string;
+  /** Why this is asked now, instead of the usual text. */
+  why?: string;
+  /** Too many wrong PINs while renewing: PIN sign-in is off now. */
+  onOff?: () => void;
   onClose?: () => void; onSignOut: () => void; onDone: (message: string) => void;
 }) {
-  const steps = STEPS[intent].filter((s) => s !== "fingerprint" || canFingerprint);
+  const [needsCurrent, setNeedsCurrent] = useState(!currentPin);
+  const steps = STEPS[intent].filter((s) => (s === "fingerprint" ? canFingerprint : s !== "current" || needsCurrent));
   const [step, setStep] = useState<Step>(steps[0]!);
-  const [current, setCurrent] = useState("");
+  const [current, setCurrent] = useState(currentPin);
   const [first, setFirst] = useState("");
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -39,30 +51,22 @@ export function QuickSetupDialog({ user, intent, canFingerprint, onClose, onSign
   const [tries, setTries] = useState(0);
   const [doneText, setDoneText] = useState("");
   const box = useRef<HTMLDivElement>(null);
-  const forced = intent === "setup";
+  const forced = intent === "setup" || intent === "renew";
+  const changing = intent === "change" || intent === "renew";
   const pinLength = readDevice()?.pinLength || 6;
 
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = overflow; before?.focus?.(); };
-  }, []);
-  useEffect(() => {
-    if (forced || !onClose) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && fp !== "scanning") onClose(); };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [forced, onClose, fp]);
   useEffect(() => { if (step === "done" || step === "fingerprint") box.current?.focus(); }, [step]);
 
   const go = (next: Step) => { setStep(next); setValue(""); setError(null); };
   const fail = (text: string) => { setError(text); setShake((n) => n + 1); setValue(""); };
   const wrong = (r: Exclude<PinCheck, { ok: true }>) => {
     if ("off" in r) {
+      if (onOff) return onOff();
       setStale(true);
       return fail(tr("Wrong PIN 5 times. PIN sign-in is off on this device: sign out, then sign in with your email and password."));
     }
+    setCurrent("");
+    setNeedsCurrent(true);
     go("current");
     fail(tr("Wrong PIN. {0} tries left.", r.left));
   };
@@ -82,12 +86,15 @@ export function QuickSetupDialog({ user, intent, canFingerprint, onClose, onSign
     if (v !== first) return fail(tr("The two PINs do not match. Try again."));
     setBusy(true);
     try {
-      const r = await setPin(user, v, intent === "change" ? current : undefined);
+      const r = intent === "renew" ? await signInWithPin(current, v) : await setPin(user!, v, changing ? current : undefined);
       if (!r.ok) return wrong(r);
+      if (intent === "renew") return onDone("");
       if (intent === "change") return finish(tr("Your new PIN is set."));
       if (steps.includes("fingerprint")) return go("fingerprint");
       finish(tr("PIN sign-in is on."));
     } catch (e) {
+      // Such as a PIN used before: choose another one.
+      if (e instanceof ApiError && e.code === "invalid-argument") go("choose");
       problem(e);
     } finally {
       setBusy(false);
@@ -97,7 +104,7 @@ export function QuickSetupDialog({ user, intent, canFingerprint, onClose, onSign
     setFp("scanning");
     setError(null);
     try {
-      const r = await addFingerprint(user, intent === "setup" ? first : current);
+      const r = await addFingerprint(user!, intent === "setup" ? first : current);
       if (!r.ok) {
         setFp("idle");
         return wrong(r);
@@ -113,7 +120,7 @@ export function QuickSetupDialog({ user, intent, canFingerprint, onClose, onSign
   };
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (step === "current") { if (value.length >= 4) { setCurrent(value); go(intent === "change" ? "choose" : "fingerprint"); } }
+    if (step === "current") { if (value.length >= 4) { setCurrent(value); go(changing ? "choose" : "fingerprint"); } }
     else if (step === "choose") choose();
     else if (step === "confirm") void confirm();
   };
@@ -121,36 +128,16 @@ export function QuickSetupDialog({ user, intent, canFingerprint, onClose, onSign
   const title =
     step === "done" ? tr("All set")
     : step === "fingerprint" ? tr("Add your fingerprint")
-    : step === "current" ? (intent === "change" ? tr("Change your PIN") : tr("Add your fingerprint"))
+    : step === "current" ? (changing ? tr("Change your PIN") : tr("Add your fingerprint"))
     : step === "confirm" ? tr("Confirm your PIN")
-    : intent === "change" ? tr("Choose a new PIN") : tr("Set up quick sign-in");
+    : changing || why ? tr("Choose a new PIN") : tr("Set up quick sign-in");
   const at = steps.indexOf(step);
   const closable = !forced && !!onClose && fp !== "scanning";
 
   return (
-    <div className="lock-backdrop fixed inset-0 z-[300] flex items-end justify-center bg-navy-950/70 backdrop-blur-[3px] sm:items-center sm:p-4"
-      onMouseDown={(e) => closable && e.target === e.currentTarget && onClose!()}>
-      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="quick-setup-title"
-        className="lock-pop relative max-h-full w-full overflow-y-auto rounded-t-3xl bg-white shadow-[0_30px_70px_-25px_rgba(12,26,46,0.9)] outline-none sm:max-w-md sm:rounded-3xl">
-        <div className="install-sky relative h-24 overflow-hidden">
-          <div className="sunrise-stars absolute inset-0 opacity-80" aria-hidden />
-          <span className="sun-glow absolute -bottom-10 left-1/2 size-28 -translate-x-1/2 rounded-full bg-sun-400/50 blur-2xl" aria-hidden />
-          {closable && (
-            <button type="button" onClick={onClose} aria-label={tr("Close dialog")}
-              className="absolute top-3 right-3 rounded-full p-1.5 text-white/80 transition-colors hover:bg-white/15 hover:text-white">
-              <X className="size-5" />
-            </button>
-          )}
-        </div>
-        <span className={clsx("install-glow relative mx-auto -mt-9 grid size-[4.5rem] place-items-center rounded-2xl shadow-lg ring-4 ring-white transition-colors duration-500",
-          step === "done" ? "bg-linear-to-br from-green-400 to-green-600 text-white" : "bg-linear-to-br from-sun-400 to-dawn-500 text-navy-950")}>
-          <LockIcon open={step === "done"} className="size-9" />
-        </span>
-
-        <div className="space-y-5 px-5 pt-4 pb-6 text-center sm:px-7">
+    <LockDialog title={title} titleId="quick-setup-title" open={step === "done"} onClose={closable ? onClose : undefined} boxRef={box}>
           <div>
-            <h2 id="quick-setup-title" className="text-xl font-bold">{title}</h2>
-            {forced && step === "choose" && (
+            {why && step === steps[0] ? <p className="mx-auto mt-1 max-w-80 text-sm text-muted">{why}</p> : forced && step === "choose" && intent === "setup" && (
               <p className="mx-auto mt-1 max-w-80 text-sm text-muted">
                 {tr("For your safety, Surya Travels signs you out when you close it and after an hour. Sign in again with a PIN or your fingerprint.")}
               </p>
@@ -198,21 +185,21 @@ export function QuickSetupDialog({ user, intent, canFingerprint, onClose, onSign
                 <p className="text-sm text-muted">
                   {step === "current" ? tr("Enter your current PIN.")
                     : step === "confirm" ? tr("Enter the same PIN again.")
-                    : tr("4 to 6 digits. Avoid repeated or consecutive digits.")}
+                    : `${tr("4 to 6 digits. Avoid repeated or consecutive digits.")}${changing || why ? ` ${tr("It must be different from your last {0} PINs.", SECRET_HISTORY)}` : ""}`}
                 </p>
                 <PinSlots
                   label={step === "current" ? tr("Current PIN") : step === "confirm" ? tr("Enter it again") : tr("New PIN")}
                   value={value} onChange={(v) => { setValue(v); setError(null); }} shake={shake} disabled={busy || stale} autoFocus
                   slots={step === "current" ? pinLength : step === "confirm" ? first.length : 6}
                   optionalFrom={step === "choose" ? 4 : undefined}
-                  onComplete={step === "confirm" ? (v) => void confirm(v) : step === "current" ? (v) => { setCurrent(v); go(intent === "change" ? "choose" : "fingerprint"); } : undefined}
+                  onComplete={step === "confirm" ? (v) => void confirm(v) : step === "current" ? (v) => { setCurrent(v); go(changing ? "choose" : "fingerprint"); } : undefined}
                 />
                 <Feedback error={error} />
                 <div className="flex flex-wrap justify-center gap-2">
                   {step === "confirm" && <Button variant="outline" onClick={() => go("choose")} disabled={busy}>{tr("Back")}</Button>}
                   {!stale && (
                     <Button type="submit" loading={busy} className="btn-sunrise" disabled={value.length < 4}>
-                      {step === "confirm" ? (intent === "change" ? tr("Save") : tr("Set PIN")) : tr("Continue")}
+                      {step === "confirm" ? (changing ? tr("Save") : tr("Set PIN")) : tr("Continue")}
                     </Button>
                   )}
                 </div>
@@ -222,12 +209,10 @@ export function QuickSetupDialog({ user, intent, canFingerprint, onClose, onSign
           {(forced || stale) && step !== "done" && (
             <button type="button" onClick={onSignOut} disabled={fp === "scanning"}
               className="mx-auto flex items-center gap-1.5 text-sm font-medium text-royal-700 underline-offset-2 hover:underline">
-              <LogOut className="size-4" aria-hidden />{tr("Sign out")}
+              <LogOut className="size-4" aria-hidden />{user ? tr("Sign out") : tr("Use email and password instead")}
             </button>
           )}
-        </div>
-      </div>
-    </div>
+    </LockDialog>
   );
 }
 

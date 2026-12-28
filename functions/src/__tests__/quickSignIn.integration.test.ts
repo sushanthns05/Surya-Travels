@@ -79,10 +79,10 @@ describe("fingerprint sign-in", () => {
   const authData = Buffer.concat([sha("localhost"), Buffer.from([0x05, 0, 0, 0, 1])]);
 
   it("adds the fingerprint after the PIN, and signs in with it once per challenge", async () => {
-    const made = await cust("quickSignInSetup", { pin: "2580" });
+    const made = await cust("quickSignInSetup", { pin: "4826" });
     device = { deviceId: made.deviceId, deviceKey: made.deviceKey };
     expect(await cust("quickSignInPasskeyStart", { ...device, pin: "1111" })).toEqual({ ok: false, left: 4 });
-    const start = await cust("quickSignInPasskeyStart", { ...device, pin: "2580" });
+    const start = await cust("quickSignInPasskeyStart", { ...device, pin: "4826" });
     const created = Buffer.from(JSON.stringify({ type: "webauthn.create", challenge: start.challenge, origin }));
     await cust("quickSignInPasskeyFinish", {
       ...device, credentialId, alg: -7,
@@ -90,6 +90,7 @@ describe("fingerprint sign-in", () => {
       clientDataJSON: created.toString("base64url"), authenticatorData: authData.toString("base64url"),
     });
 
+    const answer = async () => {
     const begin = await pub("quickSignInStart", device);
     expect(begin).toMatchObject({ ready: true, passkeyId: credentialId });
     const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: begin.challenge, origin }));
@@ -99,6 +100,16 @@ describe("fingerprint sign-in", () => {
       authenticatorData: authData.toString("base64url"),
       signature: sign("sha256", Buffer.concat([authData, sha(client)]), key.privateKey).toString("base64url"),
     };
+    return assertion;
+    };
+    // With a PIN of over 50 days the finger is recognised, but it does not sign in.
+    const saved = db().collection("quickSignIns").doc(device.deviceId);
+    await saved.update({ pinSetAt: Date.now() - 51 * 86_400_000 });
+    expect(await pub("quickSignIn", { ...device, assertion: await answer(), renew: true })).toEqual({ ok: false, expired: true });
+    await expect(pub("quickSignIn", { ...device, assertion: await answer() })).rejects.toThrow(/50 days old/);
+    await saved.update({ pinSetAt: Date.now() });
+
+    const assertion = await answer();
     const got = await pub("quickSignIn", { ...device, assertion });
     expect(got.ok).toBe(true);
     // The same signature cannot be used twice.

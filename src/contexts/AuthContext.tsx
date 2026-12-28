@@ -17,6 +17,7 @@ import { auth } from "@/firebase/config";
 import { customerApi } from "@/services/api";
 import { refreshPush, turnPushOff } from "@/services/push";
 import { startSession } from "@/app/session";
+import { checkSecrets } from "@/app/secretCheck";
 import type { AdminRole } from "@shared";
 
 interface AuthState {
@@ -65,11 +66,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const ensureProfile = useCallback(async (extra: { fullName?: string; phone?: string } = {}) => {
+  const ensureProfile = useCallback(async (extra: { fullName?: string; phone?: string } = {}, signedIn?: { uid: string; password: string }) => {
     // Non-fatal: the profile is retried on the next sign-in. A slow server must not keep somebody at "signing in", so
     // after a few seconds it finishes by itself.
     const saved = customerApi("createUserProfile", extra).catch(() => undefined);
-    await Promise.race([saved, new Promise((r) => setTimeout(r, PROFILE_WAIT_MS))]);
+    // The password goes along once, so the server can tell a new one from one used before (secretCheck.ts).
+    const checked = signedIn ? checkSecrets(signedIn.uid, signedIn.password).catch(() => undefined) : undefined;
+    await Promise.race([Promise.all([saved, checked]), new Promise((r) => setTimeout(r, PROFILE_WAIT_MS))]);
   }, []);
 
   const value = useMemo<AuthState>(
@@ -83,12 +86,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         startSession(cred.user.uid);
         await updateProfile(cred.user, { displayName: fullName });
         await sendEmailVerification(cred.user).catch(() => undefined);
-        await ensureProfile({ fullName, phone });
+        await ensureProfile({ fullName, phone }, { uid: cred.user.uid, password });
       },
       async login(email, password) {
         const cred = await signInWithEmailAndPassword(auth, email, password);
         startSession(cred.user.uid);
-        await ensureProfile();
+        await ensureProfile({}, { uid: cred.user.uid, password });
         void refreshPush();
       },
       async loginWithGoogle() {

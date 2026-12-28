@@ -4,7 +4,9 @@ import { Clock, KeyRound, ShieldCheck } from "lucide-react";
 import { Alert, Button } from "@/components/common/ui";
 import { useAuth } from "@/contexts/AuthContext";
 import { fingerprintAvailable, removeFingerprint, useQuickDevice } from "@/app/quickSignIn";
+import { pinChanged, useSecretState } from "@/app/secretCheck";
 import { errorMessage } from "@/services/api";
+import { formatDateIST, todayIST } from "@shared";
 import { tr, useLang } from "@/i18n";
 import { FingerprintArt } from "./lockParts";
 import { QuickSetupDialog, type SetupIntent } from "./QuickSetupDialog";
@@ -17,6 +19,7 @@ export function QuickSignInSettings() {
   const { user, logout } = useAuth();
   const device = useQuickDevice();
   const mine = device && user && device.uid === user.uid ? device : null;
+  const by = useSecretState()?.pin.by;
   const [dialog, setDialog] = useState<SetupIntent | null>(null);
   const [note, setNote] = useState<Note>(null);
   const [canFp, setCanFp] = useState<boolean | null>(null);
@@ -53,6 +56,7 @@ export function QuickSignInSettings() {
             </span>
           </h2>
           <p className="mt-1 text-muted">{tr("Sign in on this device with your {0}-digit PIN.", mine.pinLength)}</p>
+          {by && <p className="mt-1 text-muted">{tr("Choose a new PIN by {0}.", formatDateIST(todayIST(by)))}</p>}
         </div>
       </div>
 
@@ -87,7 +91,7 @@ export function QuickSignInSettings() {
           canFingerprint={!!canFp}
           onClose={() => setDialog(null)}
           onSignOut={() => { setDialog(null); void logout(); }}
-          onDone={(text) => { setDialog(null); setNote({ kind: "success", text }); }}
+          onDone={(text) => { if (dialog === "change") pinChanged(); setDialog(null); setNote({ kind: "success", text }); }}
         />
       )}
     </section>

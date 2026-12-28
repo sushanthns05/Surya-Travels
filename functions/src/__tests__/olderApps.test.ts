@@ -48,6 +48,13 @@ const REQUESTS: [Group, string, unknown][] = [
   ["customerOps", "quoteCancellation", { bookingId: "b1" }],
   ["customerOps", "cancelBooking", { bookingId: "b1", reason: "Plans changed" }],
   ["customerOps", "cancelBooking", { bookingId: "b1", reason: "Plans changed", passengers: [0] }],
+  // Signing in: 3.0.0, then with the PINs and passwords that have to be changed (3.1.0).
+  ["publicOps", "quickSignIn", { deviceId: "d".repeat(22), deviceKey: "k".repeat(43), pin: "2580" }],
+  ["publicOps", "quickSignIn", { deviceId: "d".repeat(22), deviceKey: "k".repeat(43), pin: "2580", newPin: "8642", renew: true }],
+  ["customerOps", "quickSignInSetup", { pin: "2580" }],
+  ["customerOps", "signInCheck", { deviceId: "d".repeat(22), deviceKey: "k".repeat(43), password: "Local-Test-1!" }],
+  ["customerOps", "signInCheck", {}],
+  ["customerOps", "changePassword", { password: "Local-Test-2!" }],
   ["paymentOps", "createPaymentOrder", { bookingId: "b1" }],
   ["paymentOps", "submitUpiPayment", { bookingId: "b1", utr: "123456789012" }],
   ["paymentOps", "verifyPayment", { bookingId: "b1", razorpayOrderId: "order_1", razorpayPaymentId: "pay_12", razorpaySignature: "0123456789abcdef" }],

@@ -70,7 +70,9 @@ export function pinProblem(pin: string): string | null {
 }
 
 export type PinCheck = { ok: true } | { ok: false; left: number } | { ok: false; off: true };
-type Wrong = { ok: false; left?: number; off?: true };
+/** The PIN (or fingerprint) was right, but the PIN is too old: signing in needs a new one. */
+export type Expired = { ok: false; expired: true };
+type Wrong = { ok: false; left?: number; off?: true; expired?: true };
 const asCheck = (r: Wrong): PinCheck => (r.off ? { ok: false, off: true } : { ok: false, left: r.left ?? 0 });
 
 /**
@@ -88,7 +90,7 @@ export async function setPin(user: User, pin: string, currentPin?: string): Prom
     if (r.off) write(null);
     return asCheck(r);
   }
-  if (r.deviceKey && d && d.uid !== user.uid) void publicApi("quickSignInForget", keyOf(d)).catch(() => undefined);
+  if (r.deviceKey && d) void publicApi("quickSignInForget", keyOf(d)).catch(() => undefined);
   write({
     v: 1, uid: user.uid, name: firstName(user), email: user.email ?? "", deviceId: r.deviceId,
     deviceKey: r.deviceKey ?? mine!.deviceKey, pinLength: r.pinLength, fingerprint: r.deviceKey ? false : !!mine?.fingerprint,
@@ -191,14 +193,19 @@ async function checkDevice(): Promise<Start> {
   return { ready: true, passkeyId: r.passkeyId, challenge: r.challenge };
 }
 
-export async function signInWithPin(pin: string): Promise<PinCheck> {
+/** `newPin` replaces a PIN that is too old. */
+export async function signInWithPin(pin: string, newPin: string): Promise<PinCheck>;
+export async function signInWithPin(pin: string): Promise<PinCheck | Expired>;
+export async function signInWithPin(pin: string, newPin?: string): Promise<PinCheck | Expired> {
   const d = readDevice();
   if (!d) return { ok: false, off: true };
-  const r = await publicApi<{ ok: true; token: string } | Wrong>("quickSignIn", { ...keyOf(d), pin });
+  const r = await publicApi<{ ok: true; token: string } | Wrong>("quickSignIn", { ...keyOf(d), pin, renew: true, ...(newPin ? { newPin } : {}) });
   if (!r.ok) {
+    if ((r as Wrong).expired) return { ok: false, expired: true };
     if ((r as Wrong).off) write(null);
     return asCheck(r as Wrong);
   }
+  if (newPin) write({ ...d, pinLength: newPin.length });
   await finish((r as { token: string }).token);
   return { ok: true };
 }
@@ -207,7 +214,7 @@ export async function signInWithPin(pin: string): Promise<PinCheck> {
  * Asks for the fingerprint and signs in with it. Throws when it is cancelled or not recognised. `onStep` says when the
  * device is asking for the finger, and when the server is checking it.
  */
-export async function signInWithFingerprint(onStep: (step: "asking" | "checking") => void = () => undefined): Promise<void> {
+export async function signInWithFingerprint(onStep: (step: "asking" | "checking") => void = () => undefined): Promise<{ ok: true } | Expired> {
   const d = readDevice();
   const start = await prepareSignIn();
   if (!d || !start.ready || !start.passkeyId || !start.challenge) throw new Error(mark("Fingerprint sign-in is not set up on this device."));
@@ -225,8 +232,9 @@ export async function signInWithFingerprint(onStep: (step: "asking" | "checking"
   onStep("checking");
   prepared = null; // the server takes each one once
   const res = got.response as AuthenticatorAssertionResponse;
-  const r = await publicApi<{ ok: true; token: string }>("quickSignIn", {
+  const r = await publicApi<{ ok: true; token: string } | Expired>("quickSignIn", {
     ...keyOf(d),
+    renew: true,
     assertion: {
       credentialId: toB64url(got.rawId),
       clientDataJSON: toB64url(res.clientDataJSON),
@@ -234,7 +242,9 @@ export async function signInWithFingerprint(onStep: (step: "asking" | "checking"
       signature: toB64url(res.signature),
     },
   });
+  if (!r.ok) return r;
   await finish(r.token);
+  return { ok: true };
 }
 
 /** "Use another account": removes PIN and fingerprint sign-in from this device. */

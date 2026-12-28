@@ -114,16 +114,19 @@ export type TrainBookingInput = z.infer<typeof trainBookingInputSchema>;
 export type BusBookingInput = z.infer<typeof busBookingInputSchema>;
 export type BookingInput = z.infer<typeof bookingInputSchema>;
 
+export const passwordSchema = z
+  .string()
+  .min(8, "Password must be at least 8 characters")
+  .max(4096)
+  .regex(/[A-Za-z]/, "Password must contain a letter")
+  .regex(/\d/, "Password must contain a number");
+
 export const registerSchema = z
   .object({
     fullName: nameSchema,
     email: emailSchema,
     phone: phoneSchema,
-    password: z
-      .string()
-      .min(8, "Password must be at least 8 characters")
-      .regex(/[A-Za-z]/, "Password must contain a letter")
-      .regex(/\d/, "Password must contain a number"),
+    password: passwordSchema,
     confirmPassword: z.string(),
   })
   .refine((v) => v.password === v.confirmPassword, { message: "Passwords do not match", path: ["confirmPassword"] });

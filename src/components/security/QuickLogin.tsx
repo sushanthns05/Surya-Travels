@@ -5,6 +5,8 @@ import { Button } from "@/components/common/ui";
 import { fingerprintAvailable, forgetDevice, prepareSignIn, signInWithFingerprint, signInWithPin, type QuickDevice } from "@/app/quickSignIn";
 import { ApiError } from "@/services/api";
 import { say, tr } from "@/i18n";
+import { SECRET_MAX_AGE_DAYS } from "@shared";
+import { QuickSetupDialog } from "./QuickSetupDialog";
 import { FingerprintArt, LockIcon, PadKey, PinSlots, type FingerprintState } from "./lockParts";
 
 /**
@@ -23,6 +25,8 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
   const [step, setStep] = useState<"preparing" | "asking" | "checking">("preparing");
   const [opened, setOpened] = useState(false);
   const [forgetting, setForgetting] = useState(false);
+  /** The PIN is too old; with the one typed, or "" after a fingerprint. */
+  const [renew, setRenew] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -37,6 +41,7 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
   }, []);
   const fingerprint = canFp && device.fingerprint;
 
+  const wrongFive = () => tr("Wrong PIN 5 times. For your safety PIN sign-in is turned off on this device. Sign in with your email and password.");
   const done = () => {
     setOpened(true);
     window.setTimeout(onSignedIn, 650);
@@ -54,10 +59,11 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
     try {
       const r = await signInWithPin(value);
       if (r.ok) return done();
+      if ("expired" in r) return setRenew(value);
       onBusy(false);
       setPin("");
       setShake((n) => n + 1);
-      if ("off" in r) return onUsePassword(tr("Wrong PIN 5 times. For your safety PIN sign-in is turned off on this device. Sign in with your email and password."));
+      if ("off" in r) return onUsePassword(wrongFive());
       setError(tr("Wrong PIN. {0} tries left.", r.left));
     } catch (e) {
       setPin("");
@@ -73,7 +79,11 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
     setStep("preparing");
     onBusy(true);
     try {
-      await signInWithFingerprint(setStep);
+      const r = await signInWithFingerprint(setStep);
+      if (!r.ok) {
+        setFp("idle");
+        return setRenew("");
+      }
       setFp("success");
       done();
     } catch (e) {
@@ -104,6 +114,13 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
   const onForm = (e: FormEvent) => { e.preventDefault(); void submit(); };
 
   return (
+    <>
+    {renew !== null && (
+      <QuickSetupDialog user={null} intent="renew" canFingerprint={false} currentPin={renew}
+        why={tr("Your PIN is {0} days old. For your safety, choose a new one to sign in.", SECRET_MAX_AGE_DAYS)}
+        onOff={() => { onBusy(false); onUsePassword(wrongFive()); }}
+        onSignOut={() => { onBusy(false); onUsePassword(); }} onDone={onSignedIn} />
+    )}
     <div className="lock-pop relative overflow-hidden rounded-3xl bg-white shadow-[0_24px_60px_-24px_rgba(12,26,46,0.55)] ring-1 ring-line">
       <div className="install-sky relative h-20 overflow-hidden" aria-hidden>
         <div className="sunrise-stars absolute inset-0 opacity-80" />
@@ -171,5 +188,6 @@ export function QuickLogin({ device, onBusy, onSignedIn, onUsePassword }: {
         )}
       </div>
     </div>
+    </>
   );
 }
